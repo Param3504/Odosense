@@ -1,0 +1,259 @@
+import math
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from app.models import (
+    ENERGY_TYPES,
+    UNIT_FOR_ENERGY_TYPE,
+)
+from app.timeutil import to_ist
+
+REQUIRED_COLUMNS = {
+    "vehicles": ("registration", "model", "energy_type", "baseline_efficiency", "efficiency_unit"),
+    "odometer": ("registration", "recorded_at", "reading_km"),
+    "trips": ("registration", "started_at", "ended_at", "distance_km", "source"),
+    "energy": ("registration", "occurred_at", "event_type", "quantity", "unit"),
+}
+
+MAX_SPEED_KMH = 200.0
+EFFICIENCY_UNITS_FOR_TYPE = {
+    "petrol": ("km/l",),
+    "diesel": ("km/l",),
+    "cng": ("km/kg",),
+    "ev": ("km/kWh",),
+    "hybrid": ("km/l", "km/kg"),
+}
+
+
+@dataclass
+class Rejection:
+    reason: str
+
+
+@dataclass
+class ParseContext:
+    vehicles: dict = field(default_factory=dict)
+    sources: set = field(default_factory=set)
+
+
+def _text(row, key):
+    value = row.get(key)
+    if value is None:
+        return None
+    value = value.strip()
+    return value or None
+
+
+def _number(row, key):
+    raw = _text(row, key)
+    if raw is None:
+        return None, f"{key} is missing"
+    try:
+        value = float(raw)
+    except ValueError:
+        return None, f"{key} is not a number"
+    if not math.isfinite(value):
+        return None, f"{key} is not a number"
+    return value, None
+
+
+def _time(row, key):
+    raw = _text(row, key)
+    if raw is None:
+        return None, f"{key} is missing"
+    try:
+        return to_ist(datetime.fromisoformat(raw)), None
+    except ValueError:
+        return None, f"{key} is not an ISO 8601 time"
+
+
+def _flag(raw):
+    if raw is None:
+        return True, None
+    lowered = raw.lower()
+    if lowered in ("true", "1", "yes", "y"):
+        return True, None
+    if lowered in ("false", "0", "no", "n"):
+        return False, None
+    return None, "is_full must be true or false"
+
+
+def parse_row(kind: str, row: dict, context: ParseContext):
+    handler = PARSERS[kind]
+    return handler(row, context)
+
+
+def _vehicle_row(row, context):
+    registration = _text(row, "registration")
+    if registration is None:
+        return Rejection("registration is missing")
+    model = _text(row, "model")
+    if model is None:
+        return Rejection("model is missing")
+    energy_type = (_text(row, "energy_type") or "").lower()
+    if energy_type not in ENERGY_TYPES:
+        return Rejection(f"energy_type must be one of {', '.join(ENERGY_TYPES)}")
+    baseline, error = _number(row, "baseline_efficiency")
+    if error:
+        return Rejection(error)
+    if baseline <= 0:
+        return Rejection("baseline_efficiency must be above 0")
+    unit = _text(row, "efficiency_unit")
+    allowed = EFFICIENCY_UNITS_FOR_TYPE[energy_type]
+    if unit not in allowed:
+        return Rejection(
+            f"efficiency unit {unit} does not fit energy type {energy_type}; use {' or '.join(allowed)}"
+        )
+    return {
+        "registration": registration,
+        "model": model,
+        "energy_type": energy_type,
+        "baseline_efficiency": baseline,
+        "efficiency_unit": unit,
+    }
+
+
+def _vehicle_for(row, context):
+    registration = _text(row, "registration")
+    if registration is None:
+        return None, "registration is missing"
+    vehicle = context.vehicles.get(registration)
+    if vehicle is None:
+        return None, f"unknown registration {registration}"
+    return vehicle, None
+
+
+def _odometer_row(row, context):
+    vehicle, error = _vehicle_for(row, context)
+    if error:
+        return Rejection(error)
+    recorded_at, error = _time(row, "recorded_at")
+    if error:
+        return Rejection(error)
+    reading, error = _number(row, "reading_km")
+    if error:
+        return Rejection(error)
+    if reading < 0:
+        return Rejection("reading_km must be at least 0")
+    return {
+        "vehicle": vehicle,
+        "recorded_at": recorded_at,
+        "reading_km": reading,
+        "source": _text(row, "source") or "manual",
+        "device_serial": _text(row, "device_serial"),
+    }
+
+
+def _trip_row(row, context):
+    vehicle, error = _vehicle_for(row, context)
+    if error:
+        return Rejection(error)
+    started_at, error = _time(row, "started_at")
+    if error:
+        return Rejection(error)
+    ended_at, error = _time(row, "ended_at")
+    if error:
+        return Rejection(error)
+    if ended_at <= started_at:
+        return Rejection("ended_at before started_at")
+    distance, error = _number(row, "distance_km")
+    if error:
+        return Rejection(error)
+    if distance < 0:
+        return Rejection("distance_km must be at least 0")
+    hours = (ended_at - started_at).total_seconds() / 3600
+    if distance / hours > MAX_SPEED_KMH:
+        return Rejection(f"implied speed above {int(MAX_SPEED_KMH)} km/h")
+    source = _text(row, "source")
+    if source is None:
+        return Rejection("source is missing")
+    if source not in context.sources:
+        return Rejection(f"unknown source {source}")
+    return {
+        "vehicle": vehicle,
+        "started_at": started_at,
+        "ended_at": ended_at,
+        "distance_km": distance,
+        "source": source,
+        "device_serial": _text(row, "device_serial"),
+    }
+
+
+def _energy_row(row, context):
+    vehicle, error = _vehicle_for(row, context)
+    if error:
+        return Rejection(error)
+    occurred_at, error = _time(row, "occurred_at")
+    if error:
+        return Rejection(error)
+    event_type = (_text(row, "event_type") or "").lower()
+    if event_type not in ("refuel", "charge"):
+        return Rejection("event_type must be refuel or charge")
+    energy_type = (_text(row, "energy_type") or "").lower() or None
+    if energy_type is None:
+        if vehicle.energy_type == "hybrid":
+            return Rejection("energy_type is required for a hybrid vehicle")
+        energy_type = vehicle.energy_type
+    if energy_type not in UNIT_FOR_ENERGY_TYPE:
+        return Rejection(f"energy_type {energy_type} is not valid for an energy event")
+    if vehicle.energy_type == "hybrid":
+        if energy_type not in ("petrol", "cng"):
+            return Rejection(f"energy type {energy_type} does not fit a hybrid vehicle")
+    elif energy_type != vehicle.energy_type:
+        return Rejection(
+            f"energy type {energy_type} does not fit vehicle energy type {vehicle.energy_type}"
+        )
+    quantity, error = _number(row, "quantity")
+    if error:
+        return Rejection(error)
+    if quantity <= 0:
+        return Rejection("quantity must be above 0")
+    unit = _text(row, "unit")
+    expected_unit = UNIT_FOR_ENERGY_TYPE[energy_type]
+    if unit != expected_unit:
+        return Rejection(
+            f"unit {unit} does not fit energy type {energy_type}; use {expected_unit}"
+        )
+    is_full, error = _flag(_text(row, "is_full"))
+    if error:
+        return Rejection(error)
+    measure_point = (_text(row, "measure_point") or "").lower() or None
+    if measure_point is not None:
+        if energy_type != "ev":
+            return Rejection("measure_point applies to ev only")
+        if measure_point not in ("wall", "battery"):
+            return Rejection("measure_point must be wall or battery")
+    amount = None
+    if _text(row, "amount") is not None:
+        amount, error = _number(row, "amount")
+        if error:
+            return Rejection(error)
+    odometer_km = None
+    if _text(row, "odometer_km") is not None:
+        odometer_km, error = _number(row, "odometer_km")
+        if error:
+            return Rejection(error)
+        if odometer_km < 0:
+            return Rejection("odometer_km must be at least 0")
+    return {
+        "vehicle": vehicle,
+        "occurred_at": occurred_at,
+        "event_type": event_type,
+        "energy_type": energy_type,
+        "quantity": quantity,
+        "unit": unit,
+        "is_full": is_full,
+        "measure_point": measure_point,
+        "amount": amount,
+        "odometer_km": odometer_km,
+        "source": _text(row, "source") or "manual",
+        "device_serial": _text(row, "device_serial"),
+    }
+
+
+PARSERS = {
+    "vehicles": _vehicle_row,
+    "odometer": _odometer_row,
+    "trips": _trip_row,
+    "energy": _energy_row,
+}

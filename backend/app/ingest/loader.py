@@ -1,0 +1,279 @@
+import csv
+import hashlib
+import io
+from datetime import datetime
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import load_settings
+from app.ingest.parsers import REQUIRED_COLUMNS, ParseContext, Rejection, parse_row
+from app.ingest.report import UploadError, UploadTally, build_report
+from app.models import (
+    Device,
+    EnergyEvent,
+    GpsTrip,
+    OdometerReading,
+    TripSource,
+    Upload,
+    UploadIssue,
+    Vehicle,
+)
+
+MAX_BYTES = 5 * 1024 * 1024
+MAX_ROWS = 50000
+
+
+def _read_rows(content: bytes, kind: str):
+    if len(content) > MAX_BYTES:
+        raise UploadError(413, "file is larger than 5 MB")
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise UploadError(422, "file is not valid UTF-8")
+    reader = csv.reader(io.StringIO(text, newline=""))
+    try:
+        header = next(reader)
+    except StopIteration:
+        raise UploadError(422, "file is empty")
+    columns = [c.strip().lower() for c in header]
+    missing = [c for c in REQUIRED_COLUMNS[kind] if c not in columns]
+    if missing:
+        raise UploadError(422, f"missing required columns: {', '.join(missing)}")
+    rows = []
+    previous_line = reader.line_num
+    for values in reader:
+        line = previous_line + 1
+        previous_line = reader.line_num
+        if not any(v.strip() for v in values):
+            continue
+        rows.append((line, dict(zip(columns, values))))
+        if len(rows) > MAX_ROWS:
+            raise UploadError(413, "file has more than 50000 rows")
+    return rows
+
+
+def _check_device(session, owner_id, serial):
+    if serial is None:
+        return None
+    device = session.scalars(select(Device).where(Device.serial == serial)).first()
+    if device is not None and device.owner_id != owner_id:
+        return f"unknown device {serial}"
+    return None
+
+
+def _resolve_device(session, owner_id, vehicle_id, serial):
+    if serial is None:
+        return None
+    device = session.scalars(select(Device).where(Device.serial == serial)).first()
+    if device is None:
+        device = Device(owner_id=owner_id, vehicle_id=vehicle_id, kind="obd", serial=serial)
+        session.add(device)
+        session.flush()
+    return device.id
+
+
+def _load_vehicle(session, owner_id, parsed, tally, line, settings, existing):
+    current = existing.get(parsed["registration"])
+    if current is not None:
+        same = (
+            current.model == parsed["model"]
+            and current.energy_type == parsed["energy_type"]
+            and current.baseline_efficiency == parsed["baseline_efficiency"]
+            and current.efficiency_unit == parsed["efficiency_unit"]
+        )
+        if same:
+            tally.issue(line, "duplicate", f"vehicle {parsed['registration']} already exists")
+        else:
+            tally.issue(
+                line, "conflict", f"vehicle {parsed['registration']} exists with different values"
+            )
+        return
+    limit = int(settings.max_vehicles)
+    if len(existing) >= limit:
+        tally.issue(line, "rejected", f"fleet limit of {limit} cars reached")
+        return
+    vehicle = Vehicle(owner_id=owner_id, **parsed)
+    session.add(vehicle)
+    session.flush()
+    existing[vehicle.registration] = vehicle
+    tally.loaded += 1
+    tally.touch(vehicle.id, None)
+
+
+def _load_odometer(session, owner_id, parsed, tally, line):
+    vehicle = parsed["vehicle"]
+    error = _check_device(session, owner_id, parsed["device_serial"])
+    if error:
+        tally.issue(line, "rejected", error)
+        return
+    current = session.scalars(
+        select(OdometerReading).where(
+            OdometerReading.vehicle_id == vehicle.id,
+            OdometerReading.source == parsed["source"],
+            OdometerReading.recorded_at == parsed["recorded_at"],
+        )
+    ).first()
+    if current is not None:
+        if current.reading_km == parsed["reading_km"]:
+            tally.issue(line, "duplicate", "odometer reading already loaded")
+        else:
+            tally.issue(line, "conflict", "odometer reading exists with a different value")
+        return
+    device_id = _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"])
+    session.add(
+        OdometerReading(
+            owner_id=owner_id,
+            vehicle_id=vehicle.id,
+            device_id=device_id,
+            recorded_at=parsed["recorded_at"],
+            reading_km=parsed["reading_km"],
+            source=parsed["source"],
+        )
+    )
+    session.flush()
+    tally.loaded += 1
+    tally.touch(vehicle.id, parsed["recorded_at"])
+
+
+def _load_trip(session, owner_id, parsed, tally, line):
+    vehicle = parsed["vehicle"]
+    error = _check_device(session, owner_id, parsed["device_serial"])
+    if error:
+        tally.issue(line, "rejected", error)
+        return
+    current = session.scalars(
+        select(GpsTrip).where(
+            GpsTrip.vehicle_id == vehicle.id,
+            GpsTrip.source == parsed["source"],
+            GpsTrip.started_at == parsed["started_at"],
+            GpsTrip.ended_at == parsed["ended_at"],
+        )
+    ).first()
+    if current is not None:
+        if current.distance_km == parsed["distance_km"]:
+            tally.issue(line, "duplicate", "trip already loaded")
+        else:
+            tally.issue(line, "conflict", "trip exists with a different distance")
+        return
+    overlapping = session.scalars(
+        select(GpsTrip).where(
+            GpsTrip.vehicle_id == vehicle.id,
+            GpsTrip.source == parsed["source"],
+            GpsTrip.started_at < parsed["ended_at"],
+            GpsTrip.ended_at > parsed["started_at"],
+        )
+    ).first()
+    if overlapping is not None:
+        tally.issue(
+            line,
+            "overlap",
+            f"trip overlaps an existing trip from {overlapping.started_at.isoformat()} "
+            f"to {overlapping.ended_at.isoformat()} for the same car and source",
+        )
+        return
+    device_id = _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"])
+    session.add(
+        GpsTrip(
+            owner_id=owner_id,
+            vehicle_id=vehicle.id,
+            device_id=device_id,
+            started_at=parsed["started_at"],
+            ended_at=parsed["ended_at"],
+            distance_km=parsed["distance_km"],
+            source=parsed["source"],
+        )
+    )
+    session.flush()
+    tally.loaded += 1
+    tally.touch(vehicle.id, parsed["started_at"])
+
+
+def _load_energy(session, owner_id, parsed, tally, line):
+    vehicle = parsed["vehicle"]
+    error = _check_device(session, owner_id, parsed["device_serial"])
+    if error:
+        tally.issue(line, "rejected", error)
+        return
+    current = session.scalars(
+        select(EnergyEvent).where(
+            EnergyEvent.vehicle_id == vehicle.id,
+            EnergyEvent.source == parsed["source"],
+            EnergyEvent.occurred_at == parsed["occurred_at"],
+            EnergyEvent.event_type == parsed["event_type"],
+            EnergyEvent.energy_type == parsed["energy_type"],
+        )
+    ).first()
+    if current is not None:
+        same = all(
+            getattr(current, name) == parsed[name]
+            for name in ("quantity", "unit", "is_full", "measure_point", "amount", "odometer_km")
+        )
+        if same:
+            tally.issue(line, "duplicate", "energy event already loaded")
+        else:
+            tally.issue(line, "conflict", "energy event exists with different values")
+        return
+    device_id = _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"])
+    values = {k: v for k, v in parsed.items() if k not in ("vehicle", "device_serial")}
+    session.add(
+        EnergyEvent(owner_id=owner_id, vehicle_id=vehicle.id, device_id=device_id, **values)
+    )
+    session.flush()
+    tally.loaded += 1
+    tally.touch(vehicle.id, parsed["occurred_at"])
+
+
+def load_file(session: Session, owner_id: int, kind: str, filename: str, content: bytes) -> dict:
+    rows = _read_rows(content, kind)
+    settings = load_settings(session, owner_id)
+    existing = {
+        v.registration: v
+        for v in session.scalars(select(Vehicle).where(Vehicle.owner_id == owner_id))
+    }
+    context = ParseContext(
+        vehicles=existing,
+        sources={
+            s.name
+            for s in session.scalars(select(TripSource).where(TripSource.owner_id == owner_id))
+        },
+    )
+    tally = UploadTally(total=len(rows))
+    for line, row in rows:
+        parsed = parse_row(kind, row, context)
+        if isinstance(parsed, Rejection):
+            tally.issue(line, "rejected", parsed.reason)
+        elif kind == "vehicles":
+            _load_vehicle(session, owner_id, parsed, tally, line, settings, existing)
+        elif kind == "odometer":
+            _load_odometer(session, owner_id, parsed, tally, line)
+        elif kind == "trips":
+            _load_trip(session, owner_id, parsed, tally, line)
+        else:
+            _load_energy(session, owner_id, parsed, tally, line)
+    upload = Upload(
+        owner_id=owner_id,
+        kind=kind,
+        filename=filename[:255],
+        sha256=hashlib.sha256(content).hexdigest(),
+        uploaded_at=datetime.now(),
+        rows_total=tally.total,
+        rows_loaded=tally.loaded,
+        rows_duplicate=tally.duplicates,
+        rows_rejected=tally.rejected,
+        rows_overlap=tally.overlaps,
+    )
+    session.add(upload)
+    session.flush()
+    for row_number, category, reason in tally.issues:
+        session.add(
+            UploadIssue(
+                owner_id=owner_id,
+                upload_id=upload.id,
+                row_number=row_number,
+                category=category,
+                reason=reason,
+            )
+        )
+    session.commit()
+    return build_report(upload, kind, tally)

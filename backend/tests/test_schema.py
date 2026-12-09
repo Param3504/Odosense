@@ -22,6 +22,9 @@ DATA_TABLES = (
     "gps_trips",
     "energy_events",
     "energy_levels",
+    "trip_sources",
+    "uploads",
+    "upload_issues",
 )
 
 
@@ -75,12 +78,14 @@ def test_petrol_vehicle_roundtrip(session):
                 started_at=datetime(2026, 1, 1, 7),
                 ended_at=datetime(2026, 1, 1, 8),
                 distance_km=22.5,
+                source="platform",
             ),
             EnergyEvent(
                 owner_id=owner.id,
                 vehicle_id=vehicle.id,
                 occurred_at=datetime(2026, 1, 1, 9),
                 event_type="refuel",
+                energy_type="petrol",
                 quantity=20.0,
                 unit="litre",
                 amount=2000.0,
@@ -106,6 +111,7 @@ def test_ev_and_cng_use_the_same_tables(session):
                 vehicle_id=ev.id,
                 occurred_at=datetime(2026, 1, 2, 22),
                 event_type="charge",
+                energy_type="ev",
                 quantity=38.0,
                 unit="kWh",
             ),
@@ -114,6 +120,7 @@ def test_ev_and_cng_use_the_same_tables(session):
                 vehicle_id=cng.id,
                 occurred_at=datetime(2026, 1, 2, 10),
                 event_type="refuel",
+                energy_type="cng",
                 quantity=9.5,
                 unit="kg",
                 amount=855.0,
