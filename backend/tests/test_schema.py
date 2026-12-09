@@ -4,41 +4,63 @@ import pytest
 from sqlalchemy import inspect, select
 from sqlalchemy.exc import IntegrityError
 
-from app.models import FuelFill, GpsTrip, OdometerReading, Owner, Vehicle
+from app.models import (
+    Device,
+    EnergyEvent,
+    EnergyLevel,
+    GpsTrip,
+    OdometerReading,
+    Owner,
+    Vehicle,
+)
+
+DATA_TABLES = (
+    "vehicles",
+    "devices",
+    "drivers",
+    "odometer_readings",
+    "gps_trips",
+    "energy_events",
+    "energy_levels",
+)
+
+
+def make_owner(session):
+    owner = Owner(name="Test Cabs")
+    session.add(owner)
+    session.flush()
+    return owner
+
+
+def make_vehicle(session, owner, registration="KA01AB1234", energy_type="petrol", efficiency=18.0, unit="km/l"):
+    vehicle = Vehicle(
+        owner_id=owner.id,
+        registration=registration,
+        model="Test model",
+        energy_type=energy_type,
+        baseline_efficiency=efficiency,
+        efficiency_unit=unit,
+    )
+    session.add(vehicle)
+    session.flush()
+    return vehicle
 
 
 def test_all_tables_exist(session):
     names = set(inspect(session.get_bind()).get_table_names())
-    assert {
-        "owners",
-        "vehicles",
-        "drivers",
-        "odometer_readings",
-        "gps_trips",
-        "fuel_fills",
-    } <= names
+    assert set(DATA_TABLES) | {"owners"} <= names
 
 
 def test_every_data_table_carries_owner_id(session):
     inspector = inspect(session.get_bind())
-    for table in ("vehicles", "drivers", "odometer_readings", "gps_trips", "fuel_fills"):
+    for table in DATA_TABLES:
         columns = {c["name"] for c in inspector.get_columns(table)}
         assert "owner_id" in columns
 
 
-def test_vehicle_roundtrip_with_readings(session):
-    owner = Owner(name="Test Cabs")
-    session.add(owner)
-    session.flush()
-    vehicle = Vehicle(
-        owner_id=owner.id,
-        registration="KA01AB1234",
-        model="Swift Dzire",
-        fuel_type="petrol",
-        baseline_kmpl=18.0,
-    )
-    session.add(vehicle)
-    session.flush()
+def test_petrol_vehicle_roundtrip(session):
+    owner = make_owner(session)
+    vehicle = make_vehicle(session, owner)
     session.add_all(
         [
             OdometerReading(
@@ -54,11 +76,13 @@ def test_vehicle_roundtrip_with_readings(session):
                 ended_at=datetime(2026, 1, 1, 8),
                 distance_km=22.5,
             ),
-            FuelFill(
+            EnergyEvent(
                 owner_id=owner.id,
                 vehicle_id=vehicle.id,
-                filled_at=datetime(2026, 1, 1, 9),
-                litres=20.0,
+                occurred_at=datetime(2026, 1, 1, 9),
+                event_type="refuel",
+                quantity=20.0,
+                unit="litre",
                 amount=2000.0,
             ),
         ]
@@ -66,24 +90,92 @@ def test_vehicle_roundtrip_with_readings(session):
     session.commit()
 
     stored = session.scalars(select(Vehicle)).one()
-    assert stored.registration == "KA01AB1234"
     assert stored.owner.name == "Test Cabs"
     assert session.scalars(select(GpsTrip)).one().distance_km == 22.5
+    assert session.scalars(select(EnergyEvent)).one().unit == "litre"
+
+
+def test_ev_and_cng_use_the_same_tables(session):
+    owner = make_owner(session)
+    ev = make_vehicle(session, owner, "KA02EV0001", "ev", 6.5, "km/kWh")
+    cng = make_vehicle(session, owner, "KA03CG0002", "cng", 22.0, "km/kg")
+    session.add_all(
+        [
+            EnergyEvent(
+                owner_id=owner.id,
+                vehicle_id=ev.id,
+                occurred_at=datetime(2026, 1, 2, 22),
+                event_type="charge",
+                quantity=38.0,
+                unit="kWh",
+            ),
+            EnergyEvent(
+                owner_id=owner.id,
+                vehicle_id=cng.id,
+                occurred_at=datetime(2026, 1, 2, 10),
+                event_type="refuel",
+                quantity=9.5,
+                unit="kg",
+                amount=855.0,
+            ),
+        ]
+    )
+    session.commit()
+
+    units = {e.unit for e in session.scalars(select(EnergyEvent))}
+    assert units == {"kWh", "kg"}
+
+
+def test_chip_readings_link_to_a_device(session):
+    owner = make_owner(session)
+    vehicle = make_vehicle(session, owner)
+    device = Device(
+        owner_id=owner.id,
+        vehicle_id=vehicle.id,
+        kind="obd",
+        serial="CHIP-0001",
+        installed_at=datetime(2026, 1, 1),
+    )
+    session.add(device)
+    session.flush()
+    session.add_all(
+        [
+            OdometerReading(
+                owner_id=owner.id,
+                vehicle_id=vehicle.id,
+                device_id=device.id,
+                recorded_at=datetime(2026, 1, 3, 6),
+                reading_km=10120.4,
+                source="chip",
+            ),
+            EnergyLevel(
+                owner_id=owner.id,
+                vehicle_id=vehicle.id,
+                device_id=device.id,
+                recorded_at=datetime(2026, 1, 3, 6),
+                level=31.5,
+                unit="litre",
+            ),
+        ]
+    )
+    session.commit()
+
+    reading = session.scalars(select(OdometerReading)).one()
+    level = session.scalars(select(EnergyLevel)).one()
+    assert reading.device_id == device.id and reading.source == "chip"
+    assert level.source == "chip" and level.unit == "litre"
 
 
 def test_registration_is_unique_per_owner(session):
-    owner = Owner(name="Test Cabs")
-    session.add(owner)
-    session.flush()
+    owner = make_owner(session)
+    make_vehicle(session, owner)
+    with pytest.raises(IntegrityError):
+        make_vehicle(session, owner)
+
+
+def test_device_serial_is_unique(session):
+    owner = make_owner(session)
     for _ in range(2):
-        session.add(
-            Vehicle(
-                owner_id=owner.id,
-                registration="KA01AB1234",
-                model="Swift Dzire",
-                fuel_type="petrol",
-                baseline_kmpl=18.0,
-            )
-        )
+        session.add(Device(owner_id=owner.id, kind="obd", serial="CHIP-0001"))
     with pytest.raises(IntegrityError):
         session.commit()
