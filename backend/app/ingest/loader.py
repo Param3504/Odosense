@@ -11,6 +11,7 @@ from app.ingest.parsers import REQUIRED_COLUMNS, ParseContext, Rejection, parse_
 from app.ingest.report import UploadError, UploadTally, build_report
 from app.models import (
     Device,
+    DeviceSeen,
     EnergyEvent,
     GpsTrip,
     OdometerReading,
@@ -18,7 +19,10 @@ from app.models import (
     Upload,
     UploadIssue,
     Vehicle,
+    VehicleEvent,
 )
+from app.services.rebuild import rebuild
+from app.timeutil import now_ist
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 50000
@@ -81,6 +85,10 @@ def _load_vehicle(session, owner_id, parsed, tally, line, settings, existing):
             and current.energy_type == parsed["energy_type"]
             and current.baseline_efficiency == parsed["baseline_efficiency"]
             and current.efficiency_unit == parsed["efficiency_unit"]
+            and (
+                parsed["odometer_max_km"] is None
+                or current.odometer_max_km == parsed["odometer_max_km"]
+            )
         )
         if same:
             tally.issue(line, "duplicate", f"vehicle {parsed['registration']} already exists")
@@ -224,6 +232,72 @@ def _load_energy(session, owner_id, parsed, tally, line):
     tally.touch(vehicle.id, parsed["occurred_at"])
 
 
+def _load_device_seen(session, owner_id, parsed, tally, line):
+    vehicle = parsed["vehicle"]
+    error = _check_device(session, owner_id, parsed["device_serial"])
+    if error:
+        tally.issue(line, "rejected", error)
+        return
+    device_id = _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"])
+    current = session.scalars(
+        select(DeviceSeen).where(
+            DeviceSeen.device_id == device_id, DeviceSeen.seen_on == parsed["seen_on"]
+        )
+    ).first()
+    if current is not None:
+        if current.vehicle_id == vehicle.id:
+            tally.issue(line, "duplicate", "device_seen row already loaded")
+        else:
+            tally.issue(line, "conflict", "device was already seen on that date for another car")
+        return
+    session.add(
+        DeviceSeen(
+            owner_id=owner_id,
+            vehicle_id=vehicle.id,
+            device_id=device_id,
+            seen_on=parsed["seen_on"],
+        )
+    )
+    session.flush()
+    tally.loaded += 1
+    tally.touch(vehicle.id, parsed["seen_on"])
+
+
+def _load_vehicle_event(session, owner_id, parsed, tally, line):
+    vehicle = parsed["vehicle"]
+    error = _check_device(session, owner_id, parsed["device_serial"])
+    if error:
+        tally.issue(line, "rejected", error)
+        return
+    current = session.scalars(
+        select(VehicleEvent).where(
+            VehicleEvent.vehicle_id == vehicle.id,
+            VehicleEvent.kind == parsed["kind"],
+            VehicleEvent.effective_at == parsed["effective_at"],
+        )
+    ).first()
+    if current is not None:
+        if current.note == parsed["note"]:
+            tally.issue(line, "duplicate", "vehicle event already loaded")
+        else:
+            tally.issue(line, "conflict", "vehicle event exists with a different note")
+        return
+    device_id = _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"])
+    session.add(
+        VehicleEvent(
+            owner_id=owner_id,
+            vehicle_id=vehicle.id,
+            kind=parsed["kind"],
+            effective_at=parsed["effective_at"],
+            device_id=device_id,
+            note=parsed["note"],
+        )
+    )
+    session.flush()
+    tally.loaded += 1
+    tally.touch(vehicle.id, parsed["effective_at"])
+
+
 def load_file(session: Session, owner_id: int, kind: str, filename: str, content: bytes) -> dict:
     rows = _read_rows(content, kind)
     settings = load_settings(session, owner_id)
@@ -249,8 +323,12 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
             _load_odometer(session, owner_id, parsed, tally, line)
         elif kind == "trips":
             _load_trip(session, owner_id, parsed, tally, line)
-        else:
+        elif kind == "energy":
             _load_energy(session, owner_id, parsed, tally, line)
+        elif kind == "device_seen":
+            _load_device_seen(session, owner_id, parsed, tally, line)
+        else:
+            _load_vehicle_event(session, owner_id, parsed, tally, line)
     upload = Upload(
         owner_id=owner_id,
         kind=kind,
@@ -276,4 +354,6 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
             )
         )
     session.commit()
+    if tally.vehicle_ids:
+        rebuild(session, owner_id, tally.vehicle_ids, tally.earliest, now_ist(), "data_changed")
     return build_report(upload, kind, tally)

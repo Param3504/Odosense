@@ -10,8 +10,6 @@ from app.models import Owner
 
 router = APIRouter()
 
-DEFERRED_KINDS = ("device_seen", "vehicle_events")
-
 
 @router.post("/uploads/{kind}")
 def upload(
@@ -20,8 +18,6 @@ def upload(
     owner: Owner = Depends(current_owner),
     session: Session = Depends(get_session),
 ):
-    if kind in DEFERRED_KINDS:
-        raise HTTPException(status_code=501, detail=f"upload kind {kind} is not available yet")
     if kind not in REQUIRED_COLUMNS:
         raise HTTPException(status_code=404, detail=f"unknown upload kind {kind}")
     content = file.file.read(MAX_BYTES + 1)

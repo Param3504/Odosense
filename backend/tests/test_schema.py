@@ -25,6 +25,11 @@ DATA_TABLES = (
     "trip_sources",
     "uploads",
     "upload_issues",
+    "device_seen",
+    "vehicle_events",
+    "reconciliation_intervals",
+    "daily_reconciliations",
+    "day_revisions",
 )
 
 

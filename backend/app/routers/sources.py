@@ -16,10 +16,16 @@ router = APIRouter()
 class SourceIn(BaseModel):
     name: str = Field(min_length=1, max_length=32)
     coverage: Literal["all_movement", "paid_only"]
+    priority: int = 100
 
 
 def shape(source: TripSource) -> dict:
-    return {"id": source.id, "name": source.name, "coverage": source.coverage}
+    return {
+        "id": source.id,
+        "name": source.name,
+        "coverage": source.coverage,
+        "priority": source.priority,
+    }
 
 
 @router.get("/sources")
@@ -36,7 +42,12 @@ def create_source(
     owner: Owner = Depends(current_owner),
     session: Session = Depends(get_session),
 ):
-    source = TripSource(owner_id=owner.id, name=body.name.strip(), coverage=body.coverage)
+    source = TripSource(
+        owner_id=owner.id,
+        name=body.name.strip(),
+        coverage=body.coverage,
+        priority=body.priority,
+    )
     session.add(source)
     try:
         session.commit()

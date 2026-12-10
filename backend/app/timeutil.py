@@ -15,3 +15,7 @@ def ist_day(dt: datetime) -> date:
 
 def day_start(day: date) -> datetime:
     return datetime(day.year, day.month, day.day)
+
+
+def now_ist() -> datetime:
+    return datetime.now(IST).replace(tzinfo=None)

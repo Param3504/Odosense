@@ -244,9 +244,9 @@ def test_non_utf8_file_returns_422(client, auth):
     assert response.status_code == 422
 
 
-def test_unknown_and_deferred_kinds(client, auth):
+def test_unknown_kind_is_404(client, auth):
     assert post(client, auth, "nothing", "a\n").status_code == 404
-    assert post(client, auth, "device_seen", "a\n").status_code == 501
+    assert post(client, auth, "device_seen", "a\n").status_code == 422
 
 
 def test_owner_b_cannot_see_owner_a_vehicles(client, auth):
@@ -327,3 +327,90 @@ def test_cli_creates_owner_with_working_token(tmp_path, monkeypatch, capsys):
         owner = s.query(Owner).one()
     assert owner.token_hash == hash_token(token) and token not in owner.token_hash
     assert cli.main(["app.cli"]) == 2
+
+
+def test_device_seen_duplicate_unknown_and_cross_owner(client, auth):
+    add_vehicles(client, auth)
+    other = make_owner(client, "B Cabs", "token-b")
+    header = "registration,device_serial,seen_on\n"
+    text = header + (
+        "KA01AA0001,CHIP-1,2026-11-01\n"
+        "KA01AA0001,CHIP-1,2026-11-01\n"
+        "NOPE,CHIP-1,2026-11-02\n"
+        "KA01AA0001,CHIP-1,not-a-date\n"
+    )
+    report = post(client, auth, "device_seen", text).json()
+    assert report["loaded"] == 1 and report["duplicates"] == 1 and report["rejected"] == 2
+    rows = {i["row"]: i for i in report["issues"]}
+    assert rows[3]["category"] == "duplicate"
+    assert rows[4]["category"] == "rejected" and "unknown registration" in rows[4]["reason"]
+    assert rows[5]["category"] == "rejected"
+    foreign = post(client, other, "device_seen", header + "KA01AA0001,CHIP-1,2026-11-03\n").json()
+    assert foreign["loaded"] == 0 and foreign["rejected"] == 1
+
+
+def test_vehicle_events_rules(client, auth):
+    add_vehicles(client, auth)
+    other = make_owner(client, "B Cabs", "token-b")
+    header = "registration,kind,effective_at,device_serial,note\n"
+    text = header + (
+        "KA01AA0001,odometer_reset,2026-11-02T06:00:00,,cluster replaced\n"
+        "KA01AA0001,odometer_reset,2026-11-02T06:00:00,,cluster replaced\n"
+        "KA01AA0001,odometer_reset,2026-11-02T06:00:00,,different note\n"
+        "KA01AA0001,tracker_swap,2026-11-03T06:00:00,,swap\n"
+        "NOPE,odometer_reset,2026-11-03T06:00:00,,x\n"
+        "KA01AA0001,tracker_swap,2026-11-03T06:00:00,CHIP-9,swap\n"
+        "KA01AA0001,teleport,2026-11-03T06:00:00,,x\n"
+    )
+    report = post(client, auth, "vehicle_events", text).json()
+    assert report["loaded"] == 2 and report["duplicates"] == 1 and report["rejected"] == 3
+    by_row = {i["row"]: i for i in report["issues"]}
+    assert by_row[3]["category"] == "duplicate"
+    assert by_row[4]["category"] == "conflict"
+    assert by_row[5]["category"] == "rejected" and "device_serial" in by_row[5]["reason"]
+    assert by_row[6]["category"] == "rejected"
+    assert by_row[8]["category"] == "rejected"
+    foreign = post(
+        client, other, "vehicle_events", header + "KA01AA0001,odometer_reset,2026-11-04T06:00:00,,x\n"
+    ).json()
+    assert foreign["loaded"] == 0 and foreign["rejected"] == 1
+
+
+def test_swap_with_other_owners_device_is_rejected(client, auth):
+    add_vehicles(client, auth)
+    other = make_owner(client, "B Cabs", "token-b")
+    add_vehicles(client, other, ("KA09ZZ0009,Dzire,petrol,18,km/l",))
+    post(client, other, "device_seen", "registration,device_serial,seen_on\nKA09ZZ0009,CHIP-B,2026-11-01\n")
+    report = post(
+        client,
+        auth,
+        "vehicle_events",
+        "registration,kind,effective_at,device_serial\nKA01AA0001,tracker_swap,2026-11-03T06:00:00,CHIP-B\n",
+    ).json()
+    assert report["loaded"] == 0 and report["rejected"] == 1
+
+
+def test_vehicles_file_accepts_odometer_max_km(client, auth):
+    header = VEHICLE_HEADER.strip() + ",odometer_max_km\n"
+    text = header + "KA01AA0001,Dzire,petrol,18,km/l,1000000\nKA01AA0002,Dzire,petrol,18,km/l,0\n"
+    report = post(client, auth, "vehicles", text).json()
+    assert report["loaded"] == 1 and report["rejected"] == 1
+    assert client.get("/vehicles", headers=auth).json()[0]["odometer_max_km"] == 1000000
+    again = post(client, auth, "vehicles", header + "KA01AA0001,Dzire,petrol,18,km/l,1000000\n").json()
+    assert again["duplicates"] == 1
+
+
+def test_device_seen_feeds_offline_state(client, auth):
+    add_vehicles(client, auth)
+    vid = client.get("/vehicles", headers=auth).json()[0]["id"]
+    post(
+        client,
+        auth,
+        "odometer",
+        "registration,recorded_at,reading_km\n"
+        "KA01AA0001,2026-11-01T12:00:00,0\nKA01AA0001,2026-11-02T12:00:00,100\n",
+    )
+    post(client, auth, "device_seen", "registration,device_serial,seen_on\nKA01AA0001,CHIP-1,2026-11-01\n")
+    row = client.get(f"/vehicles/{vid}/days", headers=auth).json()["days"][-1]
+    assert row["problem"] == "tracker_offline"
+    assert row["revision_count"] == 1 and row["revisions"][0]["old_problem"] == "gps_shortfall"

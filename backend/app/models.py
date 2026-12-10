@@ -1,6 +1,6 @@
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -35,6 +35,7 @@ class Vehicle(Base):
     energy_type: Mapped[str] = mapped_column(String(16))
     baseline_efficiency: Mapped[float] = mapped_column(Float)
     efficiency_unit: Mapped[str] = mapped_column(String(16))
+    odometer_max_km: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     owner: Mapped[Owner] = relationship(back_populates="vehicles")
 
@@ -138,6 +139,7 @@ class TripSource(Base):
     owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
     name: Mapped[str] = mapped_column(String(32))
     coverage: Mapped[str] = mapped_column(String(16))
+    priority: Mapped[int] = mapped_column(default=100)
 
 
 class Upload(Base):
@@ -165,3 +167,109 @@ class UploadIssue(Base):
     row_number: Mapped[int] = mapped_column()
     category: Mapped[str] = mapped_column(String(16))
     reason: Mapped[str] = mapped_column(Text)
+
+
+class DeviceSeen(Base):
+    __tablename__ = "device_seen"
+    __table_args__ = (UniqueConstraint("device_id", "seen_on"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id"))
+    seen_on: Mapped[date] = mapped_column(Date)
+    source: Mapped[str] = mapped_column(String(16), default="import")
+
+
+class VehicleEvent(Base):
+    __tablename__ = "vehicle_events"
+    __table_args__ = (UniqueConstraint("vehicle_id", "kind", "effective_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(24))
+    effective_at: Mapped[datetime] = mapped_column(DateTime)
+    device_id: Mapped[int | None] = mapped_column(ForeignKey("devices.id"), nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
+class ReconciliationInterval(Base):
+    __tablename__ = "reconciliation_intervals"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
+    start_at: Mapped[datetime] = mapped_column(DateTime)
+    end_at: Mapped[datetime] = mapped_column(DateTime)
+    start_day: Mapped[date] = mapped_column(Date)
+    end_day: Mapped[date] = mapped_column(Date)
+    days: Mapped[int] = mapped_column()
+    odo_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    gps_km: Mapped[float] = mapped_column(Float)
+    gps_surplus_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    unexplained_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    excess_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    state: Mapped[str] = mapped_column(String(16))
+    problem: Mapped[str] = mapped_column(String(24))
+    reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    coverage: Mapped[str] = mapped_column(String(16))
+    odometer_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    trip_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    crosscheck_km: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class DailyReconciliation(Base):
+    __tablename__ = "daily_reconciliations"
+    __table_args__ = (UniqueConstraint("vehicle_id", "day"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
+    day: Mapped[date] = mapped_column(Date)
+    window_start: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    window_end: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    odo_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    gps_km: Mapped[float] = mapped_column(Float, default=0.0)
+    gps_surplus_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    unexplained_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    excess_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    state: Mapped[str] = mapped_column(String(16))
+    problem: Mapped[str] = mapped_column(String(24), default="none")
+    reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    coverage: Mapped[str] = mapped_column(String(16), default="none")
+    odometer_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    trip_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    crosscheck_km: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    interval_id: Mapped[int | None] = mapped_column(
+        ForeignKey("reconciliation_intervals.id"), nullable=True
+    )
+    energy_window_id: Mapped[int | None] = mapped_column(nullable=True)
+    energy_state: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    counts_for_persistence: Mapped[bool] = mapped_column(Boolean, default=False)
+    revised_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    revision_count: Mapped[int] = mapped_column(default=0)
+
+
+class DayRevision(Base):
+    __tablename__ = "day_revisions"
+    __table_args__ = (Index("ix_revision_vehicle_day", "vehicle_id", "day"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    day: Mapped[date] = mapped_column(Date)
+    revised_at: Mapped[datetime] = mapped_column(DateTime)
+    reason: Mapped[str] = mapped_column(String(24))
+    old_state: Mapped[str] = mapped_column(String(16))
+    new_state: Mapped[str] = mapped_column(String(16))
+    old_problem: Mapped[str] = mapped_column(String(24))
+    new_problem: Mapped[str] = mapped_column(String(24))
+    old_odo_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    new_odo_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    old_gps_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    new_gps_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    old_unexplained_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    new_unexplained_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    old_trip_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    new_trip_source: Mapped[str | None] = mapped_column(String(32), nullable=True)

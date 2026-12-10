@@ -28,6 +28,7 @@ class Settings:
     ev_wall_loss: float = 0.12
     fleet_notice_share: float = 0.6
     fleet_notice_min_cars: float = 3
+    max_daily_km: float = 1500
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))

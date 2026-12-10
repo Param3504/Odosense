@@ -1,6 +1,6 @@
 import math
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 
 from app.models import (
     ENERGY_TYPES,
@@ -13,7 +13,11 @@ REQUIRED_COLUMNS = {
     "odometer": ("registration", "recorded_at", "reading_km"),
     "trips": ("registration", "started_at", "ended_at", "distance_km", "source"),
     "energy": ("registration", "occurred_at", "event_type", "quantity", "unit"),
+    "device_seen": ("registration", "device_serial", "seen_on"),
+    "vehicle_events": ("registration", "kind", "effective_at"),
 }
+
+EVENT_KINDS = ("odometer_reset", "tracker_swap", "ownership_change")
 
 MAX_SPEED_KMH = 200.0
 EFFICIENCY_UNITS_FOR_TYPE = {
@@ -104,12 +108,20 @@ def _vehicle_row(row, context):
         return Rejection(
             f"efficiency unit {unit} does not fit energy type {energy_type}; use {' or '.join(allowed)}"
         )
+    capacity = None
+    if _text(row, "odometer_max_km") is not None:
+        capacity, error = _number(row, "odometer_max_km")
+        if error:
+            return Rejection(error)
+        if capacity <= 0:
+            return Rejection("odometer_max_km must be above 0")
     return {
         "registration": registration,
         "model": model,
         "energy_type": energy_type,
         "baseline_efficiency": baseline,
         "efficiency_unit": unit,
+        "odometer_max_km": capacity,
     }
 
 
@@ -251,9 +263,50 @@ def _energy_row(row, context):
     }
 
 
+def _device_seen_row(row, context):
+    vehicle, error = _vehicle_for(row, context)
+    if error:
+        return Rejection(error)
+    serial = _text(row, "device_serial")
+    if serial is None:
+        return Rejection("device_serial is missing")
+    raw = _text(row, "seen_on")
+    if raw is None:
+        return Rejection("seen_on is missing")
+    try:
+        seen_on = date.fromisoformat(raw)
+    except ValueError:
+        return Rejection("seen_on is not an ISO 8601 date")
+    return {"vehicle": vehicle, "device_serial": serial, "seen_on": seen_on}
+
+
+def _vehicle_event_row(row, context):
+    vehicle, error = _vehicle_for(row, context)
+    if error:
+        return Rejection(error)
+    kind = (_text(row, "kind") or "").lower()
+    if kind not in EVENT_KINDS:
+        return Rejection(f"kind must be one of {', '.join(EVENT_KINDS)}")
+    effective_at, error = _time(row, "effective_at")
+    if error:
+        return Rejection(error)
+    serial = _text(row, "device_serial")
+    if kind == "tracker_swap" and serial is None:
+        return Rejection("device_serial is required for tracker_swap")
+    return {
+        "vehicle": vehicle,
+        "kind": kind,
+        "effective_at": effective_at,
+        "device_serial": serial,
+        "note": _text(row, "note") or "",
+    }
+
+
 PARSERS = {
     "vehicles": _vehicle_row,
     "odometer": _odometer_row,
     "trips": _trip_row,
     "energy": _energy_row,
+    "device_seen": _device_seen_row,
+    "vehicle_events": _vehicle_event_row,
 }
