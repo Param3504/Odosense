@@ -30,6 +30,10 @@ DATA_TABLES = (
     "reconciliation_intervals",
     "daily_reconciliations",
     "day_revisions",
+    "energy_windows",
+    "energy_event_results",
+    "energy_event_reviews",
+    "energy_notices",
 )
 
 

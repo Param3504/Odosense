@@ -89,6 +89,10 @@ def _load_vehicle(session, owner_id, parsed, tally, line, settings, existing):
                 parsed["odometer_max_km"] is None
                 or current.odometer_max_km == parsed["odometer_max_km"]
             )
+            and (
+                parsed["capacity_qty"] is None
+                or current.capacity_qty == parsed["capacity_qty"]
+            )
         )
         if same:
             tally.issue(line, "duplicate", f"vehicle {parsed['registration']} already exists")

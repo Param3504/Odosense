@@ -36,6 +36,7 @@ class Vehicle(Base):
     baseline_efficiency: Mapped[float] = mapped_column(Float)
     efficiency_unit: Mapped[str] = mapped_column(String(16))
     odometer_max_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    capacity_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     owner: Mapped[Owner] = relationship(back_populates="vehicles")
 
@@ -273,3 +274,93 @@ class DayRevision(Base):
     new_unexplained_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     old_trip_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
     new_trip_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class EnergyWindow(Base):
+    __tablename__ = "energy_windows"
+    __table_args__ = (Index("ix_window_vehicle_open", "vehicle_id", "open_day"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    energy_type: Mapped[str] = mapped_column(String(16))
+    unit: Mapped[str] = mapped_column(String(8))
+    measure_point: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    open_basis: Mapped[str] = mapped_column(String(16))
+    open_day: Mapped[date] = mapped_column(Date)
+    close_day: Mapped[date | None] = mapped_column(Date, nullable=True)
+    event_ids: Mapped[list] = mapped_column(JSON, default=list)
+    held_event_ids: Mapped[list] = mapped_column(JSON, default=list)
+    used_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    distance_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    uncertainty_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    boundary_estimated: Mapped[bool] = mapped_column(Boolean, default=False)
+    distance_basis: Mapped[str] = mapped_column(String(16), default="odometer")
+    expected_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    expected_uncertainty_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    efficiency: Mapped[float | None] = mapped_column(Float, nullable=True)
+    efficiency_unit: Mapped[str] = mapped_column(String(16))
+    efficiency_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    gap_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    gap_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    is_estimate: Mapped[bool] = mapped_column(Boolean, default=False)
+    state: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    no_distance: Mapped[bool] = mapped_column(Boolean, default=False)
+    netted_with_id: Mapped[int | None] = mapped_column(nullable=True)
+    net_gap_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    net_state: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    estimate_suspect: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    revised_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    revision_count: Mapped[int] = mapped_column(default=0)
+    previous_state: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    previous_gap_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class EnergyEventResult(Base):
+    __tablename__ = "energy_event_results"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
+    energy_event_id: Mapped[int] = mapped_column(ForeignKey("energy_events.id"), unique=True)
+    window_id: Mapped[int | None] = mapped_column(ForeignKey("energy_windows.id"), nullable=True)
+    quantity_used: Mapped[float] = mapped_column(Float)
+    unit: Mapped[str] = mapped_column(String(8))
+    held: Mapped[bool] = mapped_column(Boolean, default=False)
+    held_reason: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    capacity_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    capacity_effective_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    reviewed: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    distance_since_previous_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    distance_uncertainty_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    no_distance: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class EnergyEventReview(Base):
+    __tablename__ = "energy_event_reviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    energy_event_id: Mapped[int] = mapped_column(ForeignKey("energy_events.id"), unique=True)
+    status: Mapped[str] = mapped_column(String(12))
+    corrected_quantity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class EnergyNotice(Base):
+    __tablename__ = "energy_notices"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    window_ids: Mapped[list] = mapped_column(JSON, default=list)
+    as_of_day: Mapped[date] = mapped_column(Date)
+    unit: Mapped[str] = mapped_column(String(8))
+    net_gap_qty: Mapped[float] = mapped_column(Float)
+    code: Mapped[str] = mapped_column(String(32))

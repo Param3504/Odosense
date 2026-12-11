@@ -1,0 +1,435 @@
+import statistics
+from bisect import bisect_left, bisect_right
+from datetime import date
+
+from app.engine.distance import choose_series, reset_times, step_distance
+
+MIN_KEY = {"litre": "energy_min_litre", "kg": "energy_min_kg", "kWh": "energy_min_kwh"}
+WALL_LIKE = ("wall", "unspecified")
+
+
+def _round(value, places=4):
+    return None if value is None else round(value, places)
+
+
+def _minimum(unit, settings):
+    return getattr(settings, MIN_KEY[unit])
+
+
+class _Walk:
+    def __init__(self, readings, events, resets, vehicle, settings):
+        series = choose_series(readings)
+        points = [(r.recorded_at, r.reading_km, None) for r in readings if r.source == series]
+        if series != "chip":
+            points += [
+                (e.occurred_at, e.odometer_km, e.id) for e in events if e.odometer_km is not None
+            ]
+        points.sort(key=lambda p: (p[0], p[2] is not None))
+        self.times = [p[0] for p in points]
+        self.virtual = {p[2]: i for i, p in enumerate(points) if p[2] is not None}
+        self.cum = [0.0]
+        self.resets = [0]
+        self.backs = [0]
+        for i in range(1, len(points)):
+            status, distance = step_distance(
+                (points[i - 1][0], points[i - 1][1]),
+                (points[i][0], points[i][1]),
+                resets,
+                vehicle,
+                settings,
+            )
+            self.cum.append(self.cum[-1] + (distance or 0.0))
+            self.resets.append(self.resets[-1] + (1 if status == "reset" else 0))
+            self.backs.append(self.backs[-1] + (1 if status == "backward" else 0))
+
+    def bounds(self, event):
+        index = self.virtual.get(event.id)
+        if index is not None:
+            return index, index
+        high = bisect_right(self.times, event.occurred_at)
+        low = bisect_left(self.times, event.occurred_at)
+        before = high - 1 if high > 0 else None
+        after = low if low < len(self.times) else None
+        return before, after
+
+    def latest(self):
+        if not self.times:
+            return None, None
+        return len(self.times) - 1, len(self.times) - 1
+
+    def between(self, first, second):
+        open_before, open_after = first
+        close_before, close_after = second
+        if None in (open_before, open_after, close_before, close_after):
+            return "no_odometer_at_fill", None, None
+        start, end = open_before, close_after
+        if end < start:
+            start, end = end, start
+        if self.resets[end] - self.resets[start] > 0:
+            return "reset_in_window", None, None
+        if self.backs[end] - self.backs[start] > 0:
+            return "odometer_problem", None, None
+        high = self.cum[end] - self.cum[start]
+        low = self.cum[close_before] - self.cum[open_after] if close_before >= open_after else 0.0
+        low = max(0.0, min(low, high))
+        return None, low, high
+
+
+def _clusters(events, settings):
+    limit = settings.energy_dup_minutes * 60
+    groups = []
+    for event in events:
+        if groups and (event.occurred_at - groups[-1][-1].occurred_at).total_seconds() <= limit:
+            groups[-1].append(event)
+        else:
+            groups.append([event])
+    return groups
+
+
+def _effective_capacity(vehicle, cluster, settings):
+    capacity = getattr(vehicle, "capacity_qty", None)
+    if not capacity or vehicle.energy_type == "hybrid":
+        return None
+    if all(e.energy_type == "ev" and e.measure_point in (None, "wall") for e in cluster):
+        return capacity * (1 + settings.ev_wall_loss)
+    return capacity
+
+
+def _classify_events(events, reviews, vehicle, settings):
+    by_event = {r.energy_event_id: r for r in reviews}
+    quantity = {}
+    for event in events:
+        review = by_event.get(event.id)
+        corrected = review is not None and review.status == "corrected"
+        quantity[event.id] = review.corrected_quantity if corrected else event.quantity
+    info = {}
+    streams = {}
+    for event in sorted(events, key=lambda e: (e.occurred_at, e.id)):
+        streams.setdefault(event.energy_type, []).append(event)
+    for stream in streams.values():
+        for cluster in _clusters(stream, settings):
+            effective = _effective_capacity(vehicle, cluster, settings)
+            over = effective is not None and sum(quantity[e.id] for e in cluster) > effective
+            for event in cluster:
+                review = by_event.get(event.id)
+                confirmed = review is not None and review.status == "confirmed"
+                held = over and not confirmed
+                info[event.id] = {
+                    "held": held,
+                    "held_reason": (
+                        ("over_capacity" if len(cluster) == 1 else "cluster_over_capacity")
+                        if held
+                        else None
+                    ),
+                    "capacity_checked": effective is not None,
+                    "capacity_effective_qty": _round(effective),
+                    "reviewed": review.status if review is not None else None,
+                }
+    return streams, quantity, info
+
+
+def _stream_spans(active):
+    fulls = [i for i, e in enumerate(active) if e.is_full]
+    if fulls:
+        spans = []
+        for k, i in enumerate(fulls):
+            end = fulls[k + 1] if k + 1 < len(fulls) else None
+            members = active[i + 1 : (end + 1 if end is not None else None)]
+            spans.append((active[i], members, end is not None))
+        return spans
+    if active:
+        return [(None, list(active), False)]
+    return []
+
+
+def _measure_point(members, opener, energy_type):
+    if energy_type != "ev":
+        return None
+    points = {e.measure_point or "unspecified" for e in members}
+    if not points and opener is not None:
+        points = {opener.measure_point or "unspecified"}
+    if len(points) > 1:
+        return "mixed"
+    return next(iter(points), "unspecified")
+
+
+def _efficiency(history, vehicle, settings):
+    if len(history) >= settings.own_history_windows:
+        return statistics.median(value for _, value in history), "own"
+    return vehicle.baseline_efficiency, "model_baseline"
+
+
+def _gap_state(gap, pct, uncertainty, minimum, settings):
+    if pct is None or pct <= settings.energy_tol_pct or gap < minimum:
+        return "ok"
+    if gap > uncertainty:
+        return "gap"
+    return "uncertain"
+
+
+def _new_window(index, energy_type, unit, opener, members, closed, held_ids, vehicle):
+    first = opener if opener is not None else members[0]
+    last = members[-1] if members else None
+    return {
+        "index": index,
+        "energy_type": energy_type,
+        "unit": unit,
+        "measure_point": None,
+        "opened_at": opener.occurred_at if opener is not None else None,
+        "closed_at": last.occurred_at if closed else None,
+        "open_basis": "full_fill" if opener is not None else "first_event",
+        "open_day": first.occurred_at.date(),
+        "close_day": last.occurred_at.date() if closed else None,
+        "event_ids": [e.id for e in members],
+        "held_event_ids": held_ids,
+        "used_qty": 0.0,
+        "distance_km": None,
+        "uncertainty_km": None,
+        "boundary_estimated": False,
+        "distance_basis": "odometer",
+        "expected_qty": None,
+        "expected_uncertainty_qty": None,
+        "efficiency": None,
+        "efficiency_unit": vehicle.efficiency_unit,
+        "efficiency_source": None,
+        "gap_qty": None,
+        "gap_pct": None,
+        "is_estimate": False,
+        "state": "pending",
+        "reason": None,
+        "no_distance": False,
+        "netted_with_index": None,
+        "net_gap_qty": None,
+        "net_state": None,
+        "estimate_suspect": None,
+    }
+
+
+def _judge(window, opener, members, closed, walk, quantity, results, history, ctx):
+    vehicle, settings, latest_day = ctx["vehicle"], ctx["settings"], ctx["latest_day"]
+    unit = window["unit"]
+    window["used_qty"] = sum(quantity[e.id] for e in members)
+    window["measure_point"] = _measure_point(members, opener, window["energy_type"])
+    held = bool(window["held_event_ids"])
+    default_reason = "held_event_excluded" if held else None
+    window["reason"] = default_reason
+    if window["measure_point"] == "mixed":
+        window.update(state="not_assessable", reason="mixed_measure_point")
+        return
+    stale = (
+        not closed
+        and latest_day is not None
+        and (latest_day - window["open_day"]).days > settings.energy_open_days
+    )
+    if not closed and not stale:
+        if opener is None:
+            window["reason"] = "no_full_fill"
+        return
+    if closed:
+        first_bounds = walk.bounds(opener)
+        second_bounds = walk.bounds(members[-1])
+    else:
+        first_bounds = walk.bounds(opener if opener is not None else members[0])
+        second_bounds = walk.latest()
+    reason, low, high = walk.between(first_bounds, second_bounds)
+    if not closed:
+        window["state"] = "unverifiable"
+        window["is_estimate"] = True
+        window["reason"] = "no_full_fill" if opener is None else (reason or default_reason)
+    if reason is not None:
+        if closed:
+            window.update(state="not_assessable", reason=reason)
+        return
+    distance = (low + high) / 2
+    uncertainty = (high - low) / 2
+    efficiency, source = _efficiency(history, vehicle, settings)
+    factor = 1 + settings.ev_wall_loss if window["measure_point"] in WALL_LIKE else 1
+    expected = distance / efficiency * factor
+    expected_uncertainty = uncertainty / efficiency * factor
+    gap = window["used_qty"] - expected
+    pct = gap / expected if expected > 0 else None
+    window.update(
+        distance_km=_round(distance),
+        uncertainty_km=_round(uncertainty),
+        boundary_estimated=uncertainty > 0,
+        expected_qty=_round(expected),
+        expected_uncertainty_qty=_round(expected_uncertainty),
+        efficiency=_round(efficiency),
+        efficiency_source=source,
+        gap_qty=_round(gap),
+        gap_pct=_round(pct),
+        _gap=gap,
+        _expected=expected,
+        _expected_uncertainty=expected_uncertainty,
+    )
+    minimum = _minimum(unit, settings)
+    state = _gap_state(gap, pct, expected_uncertainty, minimum, settings)
+    if not closed:
+        if opener is None:
+            capacity = getattr(vehicle, "capacity_qty", None)
+            window["estimate_suspect"] = None if capacity is None else gap > capacity
+        else:
+            window["estimate_suspect"] = state == "gap"
+        return
+    zero = distance + uncertainty <= settings.energy_zero_km
+    if zero and window["used_qty"] >= minimum:
+        window.update(state="gap", reason="no_distance", gap_pct=None, no_distance=True)
+        return
+    window["no_distance"] = any(results[e.id]["no_distance"] for e in members)
+    if state == "uncertain":
+        window.update(state="uncertain", reason="within_uncertainty")
+    else:
+        window["state"] = state
+    if state == "ok" and not held and window["used_qty"] > 0 and distance > 0:
+        history.append((window["index"], distance * factor / window["used_qty"]))
+
+
+def _try_net(previous, window, history, notices, settings):
+    unit = window["unit"]
+    minimum = _minimum(unit, settings)
+
+    def eligible(w):
+        gap = w.get("_gap")
+        if gap is None or w["reason"] == "no_distance":
+            return False
+        return w["state"] == "gap" or (gap < 0 and abs(gap) >= minimum)
+
+    if previous is None or not eligible(previous) or not eligible(window):
+        return False
+    first, second = previous["_gap"], window["_gap"]
+    if (first > 0) == (second > 0) or first == 0 or second == 0:
+        return False
+    net = first + second
+    if abs(net) > settings.energy_net_pct * max(abs(first), abs(second)):
+        return False
+    expected = previous["_expected"] + window["_expected"]
+    uncertainty = previous["_expected_uncertainty"] + window["_expected_uncertainty"]
+    pct = net / expected if expected > 0 else None
+    net_state = _gap_state(net, pct, uncertainty, minimum, settings)
+    for w, other in ((previous, window), (window, previous)):
+        w["state"] = "netted"
+        w["netted_with_index"] = other["index"]
+        w["net_gap_qty"] = _round(net)
+        w["net_state"] = "gap" if net_state == "gap" else "ok"
+    history[:] = [(i, v) for i, v in history if i not in (previous["index"], window["index"])]
+    notices.append(
+        {
+            "kind": "fullfill_flag_suspect",
+            "window_indexes": [previous["index"], window["index"]],
+            "as_of_day": window["close_day"],
+            "unit": unit,
+            "net_gap_qty": _round(net),
+            "code": "netted_adjacent_windows",
+        }
+    )
+    return True
+
+
+def _held_in_span(held, opener, members, closed):
+    start = opener.occurred_at if opener is not None else members[0].occurred_at
+    end = members[-1].occurred_at if closed else None
+    return [
+        e.id
+        for e in held
+        if e.occurred_at > start and (end is None or e.occurred_at < end)
+    ]
+
+
+def build_energy(events, reviews, readings, vehicle_events, vehicle, settings, latest_day):
+    events = list(events)
+    streams, quantity, info = _classify_events(events, list(reviews), vehicle, settings)
+    walk = _Walk(list(readings), events, reset_times(vehicle_events), vehicle, settings)
+    hybrid = vehicle.energy_type == "hybrid"
+    results = {}
+    windows = []
+    notices = []
+    for event in events:
+        results[event.id] = {
+            "energy_event_id": event.id,
+            "window_index": None,
+            "quantity_used": _round(quantity[event.id]),
+            "unit": event.unit,
+            "distance_since_previous_km": None,
+            "distance_uncertainty_km": None,
+            "no_distance": False,
+            **info[event.id],
+        }
+    ctx = {"vehicle": vehicle, "settings": settings, "latest_day": latest_day}
+    for energy_type, stream in sorted(streams.items()):
+        active = [e for e in stream if not info[e.id]["held"]]
+        held = [e for e in stream if info[e.id]["held"]]
+        for previous, event in zip(active, active[1:]):
+            reason, low, high = walk.between(walk.bounds(previous), walk.bounds(event))
+            if reason is not None:
+                continue
+            distance = (low + high) / 2
+            uncertainty = (high - low) / 2
+            row = results[event.id]
+            row["distance_since_previous_km"] = _round(distance)
+            row["distance_uncertainty_km"] = _round(uncertainty)
+            row["no_distance"] = (
+                distance + uncertainty <= settings.energy_zero_km
+                and quantity[event.id] >= _minimum(event.unit, settings)
+            )
+        if hybrid:
+            continue
+        history = []
+        previous_window = None
+        for opener, members, closed in _stream_spans(active):
+            window = _new_window(
+                len(windows),
+                energy_type,
+                (opener or members[0]).unit,
+                opener,
+                members,
+                closed,
+                _held_in_span(held, opener, members, closed) if members or opener else [],
+                vehicle,
+            )
+            windows.append(window)
+            for member in members:
+                results[member.id]["window_index"] = window["index"]
+            _judge(window, opener, members, closed, walk, quantity, results, history, ctx)
+            if closed and previous_window is not None and _try_net(
+                previous_window, window, history, notices, settings
+            ):
+                previous_window = None
+            else:
+                previous_window = window if closed else None
+    for window in windows:
+        for key in [k for k in window if k.startswith("_")]:
+            del window[key]
+    return windows, [results[e.id] for e in events], notices
+
+
+def apply_overlay(days, windows, settings, hybrid=False):
+    ordered = sorted(
+        windows,
+        key=lambda w: (w["close_day"] is None, w["close_day"] or date.max, w["open_day"]),
+    )
+    rows = []
+    for source in days:
+        row = dict(source)
+        if hybrid:
+            row["energy_window_index"] = None
+            row["energy_state"] = "not_assessable"
+            rows.append(row)
+            continue
+        match = next(
+            (
+                w
+                for w in ordered
+                if w["open_day"] <= row["day"]
+                and (w["close_day"] is None or row["day"] <= w["close_day"])
+            ),
+            None,
+        )
+        row["energy_window_index"] = match["index"] if match else None
+        row["energy_state"] = match["state"] if match else None
+        if match is not None and row["state"] == "ok":
+            if match["state"] == "pending":
+                row["state"] = "energy_pending"
+            elif match["state"] == "unverifiable":
+                row.update(state="problem", problem="energy_unverifiable")
+        rows.append(row)
+    return rows

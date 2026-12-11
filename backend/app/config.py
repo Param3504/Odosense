@@ -29,6 +29,9 @@ class Settings:
     fleet_notice_share: float = 0.6
     fleet_notice_min_cars: float = 3
     max_daily_km: float = 1500
+    energy_open_days: float = 14
+    energy_dup_minutes: float = 30
+    energy_net_pct: float = 0.25
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))

@@ -127,6 +127,22 @@ def _odometer_distance(raw, count, vehicle, settings):
     return None, False, True
 
 
+def reset_times(events):
+    return sorted(e.effective_at for e in events if e.kind in RESET_KINDS)
+
+
+def step_distance(previous, current, resets, vehicle, settings):
+    start, previous_km = previous
+    end, current_km = current
+    if any(start < moment <= end for moment in resets):
+        return "reset", None
+    count = max(1, (end.date() - start.date()).days)
+    distance, _, backward = _odometer_distance(current_km - previous_km, count, vehicle, settings)
+    if backward:
+        return "backward", None
+    return "ok", distance
+
+
 def _assess(unit, grouped, source_map, settings):
     primary = _primary(grouped, source_map, unit["start"], unit["end"])
     unit.update(
@@ -237,7 +253,7 @@ def build_days(readings, trips, sources, device_seen, events, vehicle, settings,
     source_map = {s.name: s for s in sources}
     grouped = _group_trips(trips)
     seen_days = {d.seen_on for d in device_seen}
-    resets = sorted(e.effective_at for e in events if e.kind in RESET_KINDS)
+    resets = reset_times(events)
     series = choose_series(readings)
     closes = _day_closes(readings, series) if series else {}
 

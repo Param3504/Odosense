@@ -11,6 +11,10 @@ from app.models import (
     UNIT_FOR_EFFICIENCY,
     DailyReconciliation,
     DayRevision,
+    EnergyEvent,
+    EnergyEventResult,
+    EnergyNotice,
+    EnergyWindow,
     Owner,
     ReconciliationInterval,
     Vehicle,
@@ -24,8 +28,12 @@ DEFAULT_RANGE_DAYS = 30
 REVISIONS_SHOWN = 3
 
 
+HELD_LABEL = "more than the car can hold"
+
+
 class VehiclePatch(BaseModel):
-    odometer_max_km: float | None = Field(gt=0)
+    odometer_max_km: float | None = Field(default=None, gt=0)
+    capacity_qty: float | None = Field(default=None, gt=0)
 
 
 def shape(v: Vehicle) -> dict:
@@ -38,6 +46,8 @@ def shape(v: Vehicle) -> dict:
         "baseline_efficiency": v.baseline_efficiency,
         "efficiency_unit": v.efficiency_unit,
         "odometer_max_km": v.odometer_max_km,
+        "capacity_qty": v.capacity_qty,
+        "capacity_unit": UNIT_FOR_EFFICIENCY.get(v.efficiency_unit),
     }
 
 
@@ -94,6 +104,46 @@ def shape_day(row: DailyReconciliation, revisions: list) -> dict:
     }
 
 
+def shape_window(w: EnergyWindow) -> dict:
+    return {
+        "id": w.id,
+        "energy_type": w.energy_type,
+        "unit": w.unit,
+        "measure_point": w.measure_point,
+        "opened_at": w.opened_at.isoformat() if w.opened_at else None,
+        "closed_at": w.closed_at.isoformat() if w.closed_at else None,
+        "open_basis": w.open_basis,
+        "open_day": w.open_day.isoformat(),
+        "close_day": w.close_day.isoformat() if w.close_day else None,
+        "event_ids": w.event_ids,
+        "held_event_ids": w.held_event_ids,
+        "used_qty": w.used_qty,
+        "distance_km": w.distance_km,
+        "uncertainty_km": w.uncertainty_km,
+        "boundary_estimated": w.boundary_estimated,
+        "distance_basis": w.distance_basis,
+        "expected_qty": w.expected_qty,
+        "expected_uncertainty_qty": w.expected_uncertainty_qty,
+        "efficiency": w.efficiency,
+        "efficiency_unit": w.efficiency_unit,
+        "efficiency_source": w.efficiency_source,
+        "gap_qty": w.gap_qty,
+        "gap_pct": w.gap_pct,
+        "is_estimate": w.is_estimate,
+        "state": w.state,
+        "reason": w.reason,
+        "no_distance": w.no_distance,
+        "netted_with_id": w.netted_with_id,
+        "net_gap_qty": w.net_gap_qty,
+        "net_state": w.net_state,
+        "estimate_suspect": w.estimate_suspect,
+        "revised_at": w.revised_at.isoformat() if w.revised_at else None,
+        "revision_count": w.revision_count,
+        "previous_state": w.previous_state,
+        "previous_gap_qty": w.previous_gap_qty,
+    }
+
+
 def shape_interval(row: ReconciliationInterval) -> dict:
     return {
         "id": row.id,
@@ -117,6 +167,68 @@ def shape_interval(row: ReconciliationInterval) -> dict:
     }
 
 
+def energy_extras(session: Session, vehicle: Vehicle, from_day, to_day) -> dict:
+    windows = list(
+        session.scalars(
+            select(EnergyWindow)
+            .where(EnergyWindow.vehicle_id == vehicle.id)
+            .order_by(EnergyWindow.open_day, EnergyWindow.id)
+        )
+    )
+    held = session.execute(
+        select(EnergyEventResult, EnergyEvent)
+        .join(EnergyEvent, EnergyEvent.id == EnergyEventResult.energy_event_id)
+        .where(EnergyEventResult.vehicle_id == vehicle.id, EnergyEventResult.held.is_(True))
+        .order_by(EnergyEvent.occurred_at)
+    ).all()
+    notices = list(
+        session.scalars(
+            select(EnergyNotice)
+            .where(EnergyNotice.vehicle_id == vehicle.id)
+            .order_by(EnergyNotice.as_of_day, EnergyNotice.id)
+        )
+    )
+    if to_day is not None:
+        windows = [
+            w
+            for w in windows
+            if w.open_day <= to_day and (w.close_day is None or w.close_day >= from_day)
+        ]
+        held = [(r, e) for r, e in held if from_day <= e.occurred_at.date() <= to_day]
+        notices = [n for n in notices if from_day <= n.as_of_day <= to_day]
+    unit = UNIT_FOR_EFFICIENCY.get(vehicle.efficiency_unit)
+    return {
+        "energy_windows": [shape_window(w) for w in windows],
+        "held_events": [
+            {
+                "event_id": e.id,
+                "occurred_at": e.occurred_at.isoformat(),
+                "quantity": r.quantity_used,
+                "unit": r.unit,
+                "measure_point": e.measure_point,
+                "capacity_qty": vehicle.capacity_qty,
+                "capacity_effective_qty": r.capacity_effective_qty,
+                "capacity_unit": unit,
+                "reason": r.held_reason,
+                "label": HELD_LABEL,
+            }
+            for r, e in held
+        ],
+        "energy_notices": [
+            {
+                "kind": n.kind,
+                "window_ids": n.window_ids,
+                "as_of_day": n.as_of_day.isoformat(),
+                "unit": n.unit,
+                "net_gap_qty": n.net_gap_qty,
+            }
+            for n in notices
+        ],
+        "capacity_recorded": vehicle.capacity_qty is not None,
+        "energy_reason": "bifuel_baseline_missing" if vehicle.energy_type == "hybrid" else None,
+    }
+
+
 @router.get("/vehicles")
 def list_vehicles(owner: Owner = Depends(current_owner), session: Session = Depends(get_session)):
     rows = session.scalars(select(Vehicle).where(Vehicle.owner_id == owner.id).order_by(Vehicle.id))
@@ -131,7 +243,13 @@ def patch_vehicle(
     session: Session = Depends(get_session),
 ):
     vehicle = owned_vehicle(session, owner, vehicle_id)
-    vehicle.odometer_max_km = body.odometer_max_km
+    if "capacity_qty" in body.model_fields_set and body.capacity_qty is not None:
+        if vehicle.energy_type == "hybrid":
+            raise HTTPException(status_code=422, detail="capacity is not accepted for a hybrid car")
+    if "odometer_max_km" in body.model_fields_set:
+        vehicle.odometer_max_km = body.odometer_max_km
+    if "capacity_qty" in body.model_fields_set:
+        vehicle.capacity_qty = body.capacity_qty
     session.commit()
     rebuild(session, owner.id, {vehicle.id}, None, now_ist(), "data_changed")
     return shape(vehicle)
@@ -154,8 +272,9 @@ def vehicle_days(
         )
     if from_day is None and to_day is not None:
         from_day = to_day - timedelta(days=DEFAULT_RANGE_DAYS - 1)
+    extras = energy_extras(session, vehicle, from_day, to_day)
     if to_day is None:
-        return {"days": [], "intervals": [], "energy_windows": []}
+        return {"days": [], "intervals": [], **extras}
     rows = list(
         session.scalars(
             select(DailyReconciliation)
@@ -192,5 +311,5 @@ def vehicle_days(
     return {
         "days": [shape_day(row, revisions.get(row.day, [])) for row in rows],
         "intervals": [shape_interval(i) for i in intervals],
-        "energy_windows": [],
+        **extras,
     }

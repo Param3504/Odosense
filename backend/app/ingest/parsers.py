@@ -115,6 +115,15 @@ def _vehicle_row(row, context):
             return Rejection(error)
         if capacity <= 0:
             return Rejection("odometer_max_km must be above 0")
+    tank = None
+    if _text(row, "capacity") is not None:
+        tank, error = _number(row, "capacity")
+        if error:
+            return Rejection(error)
+        if tank <= 0:
+            return Rejection("capacity must be above 0")
+        if energy_type == "hybrid":
+            return Rejection("capacity is not accepted for a hybrid car")
     return {
         "registration": registration,
         "model": model,
@@ -122,6 +131,7 @@ def _vehicle_row(row, context):
         "baseline_efficiency": baseline,
         "efficiency_unit": unit,
         "odometer_max_km": capacity,
+        "capacity_qty": tank,
     }
 
 
