@@ -34,6 +34,9 @@ DATA_TABLES = (
     "energy_event_results",
     "energy_event_reviews",
     "energy_notices",
+    "owner_settings",
+    "flags",
+    "fleet_notices",
 )
 
 

@@ -1,5 +1,6 @@
 from dataclasses import dataclass, fields
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 
@@ -32,10 +33,172 @@ class Settings:
     energy_open_days: float = 14
     energy_dup_minutes: float = 30
     energy_net_pct: float = 0.25
+    cum_min_units: float = 6
+    repeat_window_days: float = 9
+    repeat_share: float = 0.6
+    repeat_min_gap_days: float = 6
+    episode_close_days: float = 3
+    notice_standing_days: float = 7
+    checked_growth_pct: float = 0.5
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
 
 
+SETTING_RANGES = {
+    "tol_abs_km": (1, 50, False),
+    "tol_pct": (0.02, 0.30, False),
+    "persistence_days": (2, 14, True),
+    "window_days": (3, 31, True),
+    "cum_pct": (0.01, 0.30, False),
+    "cum_min_km": (5, 500, False),
+    "cum_min_units": (3, 14, True),
+    "lean_share": (0.5, 1.0, False),
+    "lean_min_km": (0.1, 10, False),
+    "offline_flag_days": (1, 14, True),
+    "stall_km": (0, 5, False),
+    "calibration_days": (7, 60, True),
+    "baseline_lag_days": (0, 30, True),
+    "energy_tol_pct": (0.05, 0.50, False),
+    "energy_min_litre": (0.5, 20, False),
+    "energy_min_kg": (0.3, 15, False),
+    "energy_min_kwh": (1, 50, False),
+    "energy_persistence_windows": (1, 5, True),
+    "energy_zero_km": (0, 10, False),
+    "own_history_windows": (2, 10, True),
+    "ev_wall_loss": (0, 0.30, False),
+    "fleet_notice_share": (0.5, 1.0, False),
+    "fleet_notice_min_cars": (2, 10, True),
+    "max_daily_km": (300, 3000, False),
+    "energy_open_days": (7, 90, True),
+    "energy_dup_minutes": (0, 240, True),
+    "energy_net_pct": (0.05, 0.50, False),
+    "repeat_window_days": (6, 30, True),
+    "repeat_share": (0.5, 0.9, False),
+    "repeat_min_gap_days": (4, 15, True),
+    "episode_close_days": (1, 14, True),
+    "notice_standing_days": (2, 60, True),
+    "checked_growth_pct": (0.1, 2.0, False),
+}
+
+READ_ONLY_KEYS = ("max_vehicles",)
+
+CROSS_RULES = (
+    ("persistence_days", "window_days", "at most"),
+    ("offline_flag_days", "window_days", "at most"),
+    ("cum_min_units", "window_days", "at most"),
+    ("repeat_window_days", "window_days", "at least"),
+)
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _plain(value):
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+def _range_message(key, low, high, integer, got):
+    kind = "a whole number" if integer else "a number"
+    return f"{key} must be {kind} from {_plain(low)} to {_plain(high)}, got {_plain(got)}"
+
+
+def _coerce(key, value):
+    low, high, integer = SETTING_RANGES[key]
+    if not _is_number(value):
+        return None, _range_message(key, low, high, integer, value)
+    if integer and float(value) != int(value):
+        return None, _range_message(key, low, high, integer, value)
+    if value < low or value > high:
+        return None, _range_message(key, low, high, integer, value)
+    return (int(value) if integer else float(value)), None
+
+
+def effective_settings(overrides: dict) -> Settings:
+    return Settings(**overrides)
+
+
+def validate_settings(current: dict, changes: dict):
+    errors = []
+    merged = dict(current)
+    for key, value in changes.items():
+        if key in READ_ONLY_KEYS:
+            errors.append(
+                {
+                    "key": key,
+                    "message": f"{key} is a hard cap and cannot be changed",
+                    "min": None,
+                    "max": None,
+                    "got": value,
+                }
+            )
+            continue
+        if key not in SETTING_RANGES:
+            errors.append(
+                {"key": key, "message": f"{key} is not a setting", "min": None, "max": None, "got": value}
+            )
+            continue
+        if value is None:
+            merged.pop(key, None)
+            continue
+        coerced, message = _coerce(key, value)
+        low, high, _ = SETTING_RANGES[key]
+        if message:
+            errors.append({"key": key, "message": message, "min": low, "max": high, "got": value})
+        else:
+            merged[key] = coerced
+    if not errors:
+        effective = effective_settings(merged)
+        for first, second, relation in CROSS_RULES:
+            a = getattr(effective, first)
+            b = getattr(effective, second)
+            bad = a > b if relation == "at most" else a < b
+            if bad:
+                blamed = first if first in changes else second
+                if blamed not in changes:
+                    continue
+                errors.append(
+                    {
+                        "key": blamed,
+                        "message": f"{first} must be {relation} {second} ({_plain(b)}), got {_plain(a)}",
+                        "min": SETTING_RANGES[blamed][0],
+                        "max": SETTING_RANGES[blamed][1],
+                        "got": changes[blamed],
+                    }
+                )
+        a = effective.repeat_min_gap_days
+        b = effective.repeat_window_days
+        if a >= b:
+            blamed = "repeat_min_gap_days" if "repeat_min_gap_days" in changes else "repeat_window_days"
+            if blamed in changes:
+                errors.append(
+                    {
+                        "key": blamed,
+                        "message": (
+                            f"repeat_min_gap_days must be less than repeat_window_days ({_plain(b)}),"
+                            f" got {_plain(a)}"
+                        ),
+                        "min": SETTING_RANGES[blamed][0],
+                        "max": SETTING_RANGES[blamed][1],
+                        "got": changes[blamed],
+                    }
+                )
+    return errors, merged
+
+
+def stored_overrides(session: Session, owner_id: int) -> dict:
+    from app.models import OwnerSetting
+
+    result = {}
+    for row in session.scalars(select(OwnerSetting).where(OwnerSetting.owner_id == owner_id)):
+        if row.key in SETTING_RANGES:
+            integer = SETTING_RANGES[row.key][2]
+            result[row.key] = int(row.value) if integer else float(row.value)
+    return result
+
+
 def load_settings(session: Session, owner_id: int) -> Settings:
-    return Settings()
+    return effective_settings(stored_overrides(session, owner_id))

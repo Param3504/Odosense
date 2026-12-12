@@ -1,0 +1,596 @@
+from datetime import timedelta
+
+DAY_KINDS = (
+    "distance_persistent",
+    "distance_cumulative",
+    "distance_repeating",
+    "tracker_offline",
+    "odometer_problem",
+    "gps_exceeds_odometer",
+)
+HOLDABLE_KINDS = (
+    "distance_persistent",
+    "distance_cumulative",
+    "distance_repeating",
+    "tracker_offline",
+)
+CODES = {
+    "distance_persistent": "persistent",
+    "distance_cumulative": "slow_surplus",
+    "distance_repeating": "repeating",
+    "tracker_offline": "tracker_offline",
+    "odometer_problem": "odometer_problem",
+    "gps_exceeds_odometer": "gps_exceeds_odometer",
+    "energy_gap": "energy_gap",
+    "energy_without_distance": "energy_without_distance",
+    "energy_unverifiable": "energy_unverifiable",
+    "energy_event_held": "energy_event_held",
+}
+MIN_BY_UNIT = {"litre": "energy_min_litre", "kg": "energy_min_kg", "kWh": "energy_min_kwh"}
+
+
+def _r1(value):
+    return None if value is None else round(value, 1)
+
+
+def _r2(value):
+    return None if value is None else round(value, 2)
+
+
+def build_units(day_rows, intervals):
+    units = []
+    for row in day_rows:
+        if row.interval_id is not None:
+            continue
+        counting = bool(row.counts_for_persistence)
+        state = row.state
+        if counting:
+            state = "gap" if row.state == "gap" else "ok"
+        units.append(
+            {
+                "day": row.day,
+                "days": [row.day],
+                "interval": False,
+                "state": state,
+                "problem": row.problem,
+                "counting": counting,
+                "held": row.fleet_hold is not None,
+                "excess_km": row.excess_km,
+                "odo_km": row.odo_km,
+                "gps_surplus_km": row.gps_surplus_km,
+                "coverage": row.coverage,
+            }
+        )
+    for row in intervals:
+        counting = row.state in ("ok", "gap")
+        units.append(
+            {
+                "day": row.end_day,
+                "days": [row.start_day + timedelta(days=i) for i in range(row.days)],
+                "interval": True,
+                "state": row.state,
+                "problem": row.problem,
+                "counting": counting,
+                "held": False,
+                "excess_km": row.excess_km,
+                "odo_km": row.odo_km,
+                "gps_surplus_km": row.gps_surplus_km,
+                "coverage": row.coverage,
+            }
+        )
+    units.sort(key=lambda u: u["day"])
+    return units
+
+
+def _age(d, unit):
+    return (d - unit["day"]).days
+
+
+def _persistent(counting, i, settings):
+    d = counting[i]["day"]
+    run = []
+    j = i
+    while j >= 0 and counting[j]["state"] == "gap" and _age(d, counting[j]) < settings.window_days:
+        run.append(counting[j])
+        j -= 1
+    run.reverse()
+    return run if len(run) >= settings.persistence_days else None
+
+
+def _cumulative(counting, i, settings):
+    d = counting[i]["day"]
+    window = [u for u in counting[: i + 1] if _age(d, u) < settings.window_days]
+    if len(window) < settings.cum_min_units:
+        return None
+    total = sum(u["excess_km"] or 0 for u in window)
+    odo = sum(u["odo_km"] or 0 for u in window)
+    lean = [u for u in window if (u["excess_km"] or 0) >= settings.lean_min_km]
+    if total < settings.cum_min_km or total < settings.cum_pct * odo:
+        return None
+    if len(lean) / len(window) < settings.lean_share:
+        return None
+    return lean, {"window_units": len(window)}
+
+
+def _repeating(counting, i, settings):
+    d = counting[i]["day"]
+    window = [u for u in counting[: i + 1] if _age(d, u) < settings.repeat_window_days]
+    gaps = [u for u in window if u["state"] == "gap"]
+    if len(gaps) < settings.repeat_min_gap_days:
+        return None
+    if len(gaps) / len(window) < settings.repeat_share:
+        return None
+    if sum(u["excess_km"] or 0 for u in gaps) < settings.cum_min_km:
+        return None
+    if _persistent(counting, i, settings) is not None:
+        return None
+    return gaps, {"gap_units": len(gaps), "counting_units": len(window)}
+
+
+def _offline(counting, i, settings):
+    d = counting[i]["day"]
+    window = [
+        u
+        for u in counting[: i + 1]
+        if _age(d, u) < settings.window_days and u["problem"] == "tracker_offline"
+    ]
+    return window if len(window) >= settings.offline_flag_days else None
+
+
+def _unit_key(unit):
+    return (unit["day"], unit["interval"])
+
+
+def _episodes(kind, hits, settings, latest_day, facts_for):
+    if not hits:
+        return []
+    groups = [[hits[0]]]
+    for hit in hits[1:]:
+        if (hit[0] - groups[-1][-1][0]).days <= settings.episode_close_days:
+            groups[-1].append(hit)
+        else:
+            groups.append([hit])
+    episodes = []
+    for group in groups:
+        union = {}
+        for _, evidence, _ in group:
+            for unit in evidence:
+                union[_unit_key(unit)] = unit
+        units = sorted(union.values(), key=lambda u: u["day"])
+        days = sorted({day for u in units for day in u["days"]})
+        first, last = group[0][0], group[-1][0]
+        extra = group[-1][2]
+        facts = facts_for(units, extra)
+        km = None
+        if kind in ("distance_persistent", "distance_cumulative", "distance_repeating", "tracker_offline"):
+            km = _r1(sum(u["excess_km"] or 0 for u in units))
+            facts["unexplained_km"] = km
+        reference = latest_day or last
+        figures = []
+        if km is not None:
+            figures = [
+                {"day": u["day"], "value": u["excess_km"] or 0, "days": list(u["days"])} for u in units
+            ]
+        episodes.append(
+            {
+                "kind": kind,
+                "subject": None,
+                "figures": figures,
+                "first_as_of": first,
+                "last_as_of": last,
+                "window_start": days[0],
+                "window_end": days[-1],
+                "unexplained_km": km,
+                "unexplained_energy": None,
+                "energy_unit": None,
+                "evidence_days": days,
+                "evidence_windows": [],
+                "evidence_events": [],
+                "code": CODES[kind],
+                "facts": facts,
+                "status": "open" if (reference - last).days < settings.episode_close_days else "ended",
+                "suppressed_by_notice": False,
+                "held_state": None,
+            }
+        )
+    return episodes
+
+
+def _distance_facts(kind, settings, heartbeat):
+    def build(units, extra):
+        facts = {
+            "units": len(units),
+            "first_day": units[0]["day"].isoformat(),
+            "last_day": units[-1]["day"].isoformat(),
+            "paid_only": any(u["coverage"] == "paid_only" for u in units),
+            "held": False,
+            "subject": None,
+        }
+        if kind == "distance_persistent":
+            facts.update(tol_abs_km=settings.tol_abs_km, tol_pct=settings.tol_pct)
+        elif kind == "distance_cumulative":
+            facts.update(window_days=settings.window_days)
+        elif kind == "distance_repeating":
+            facts.update(
+                gap_units=extra["gap_units"],
+                window_days=settings.repeat_window_days,
+                persistence_days=settings.persistence_days,
+            )
+        elif kind == "tracker_offline":
+            facts.update(days=len(units), heartbeat=heartbeat)
+        return facts
+
+    return build
+
+
+def _problem_facts(kind):
+    def build(units, extra):
+        facts = {
+            "units": len(units),
+            "first_day": units[0]["day"].isoformat(),
+            "last_day": units[-1]["day"].isoformat(),
+            "paid_only": False,
+            "held": False,
+            "subject": None,
+        }
+        if kind == "odometer_problem":
+            facts.update(
+                backward_days=sum(1 for u in units if u["problem"] == "odometer_backward"),
+                stalled_days=sum(1 for u in units if u["problem"] == "odometer_stalled"),
+            )
+        else:
+            facts.update(
+                surplus_km=_r1(sum(u["gps_surplus_km"] or 0 for u in units)),
+                days=len(units),
+            )
+        return facts
+
+    return build
+
+
+def build_distance_flags(units, settings, latest_day, heartbeat=True, shadow=False):
+    def eligible(u):
+        return u["counting"] and (shadow or not u["held"])
+
+    counting = [u for u in units if eligible(u)]
+    episodes = []
+    rules = (
+        ("distance_persistent", _persistent),
+        ("distance_cumulative", _cumulative),
+        ("distance_repeating", _repeating),
+        ("tracker_offline", _offline),
+    )
+    for kind, rule in rules:
+        hits = []
+        for i, unit in enumerate(counting):
+            result = rule(counting, i, settings)
+            if result is None:
+                continue
+            extra = {}
+            if isinstance(result, tuple):
+                result, extra = result
+            hits.append((unit["day"], result, extra))
+        episodes += _episodes(kind, hits, settings, latest_day, _distance_facts(kind, settings, heartbeat))
+    if shadow:
+        return episodes
+
+    hits = [
+        (u["day"], [u], {})
+        for u in units
+        if u["problem"] in ("odometer_backward", "odometer_stalled")
+    ]
+    episodes += _episodes("odometer_problem", hits, settings, latest_day, _problem_facts("odometer_problem"))
+
+    sequence = [u for u in units if u["problem"] == "gps_exceeds_odometer" or eligible(u)]
+    hits = []
+    run = []
+    for unit in sequence:
+        if unit["problem"] != "gps_exceeds_odometer":
+            run = []
+            continue
+        run.append(unit)
+        trailing = [u for u in run if _age(unit["day"], u) < settings.window_days]
+        if len(trailing) >= settings.persistence_days:
+            hits.append((unit["day"], trailing, {}))
+    episodes += _episodes(
+        "gps_exceeds_odometer", hits, settings, latest_day, _problem_facts("gps_exceeds_odometer")
+    )
+    return episodes
+
+
+def _energy_episode(kind, subject, first, last, window_start, window_end, status, **values):
+    base = {
+        "kind": kind,
+        "subject": subject,
+        "figures": [],
+        "first_as_of": first,
+        "last_as_of": last,
+        "window_start": window_start,
+        "window_end": window_end,
+        "unexplained_km": None,
+        "unexplained_energy": None,
+        "energy_unit": None,
+        "evidence_days": [],
+        "evidence_windows": [],
+        "evidence_events": [],
+        "code": CODES[kind],
+        "facts": {},
+        "status": status,
+        "suppressed_by_notice": False,
+        "held_state": None,
+    }
+    base.update(values)
+    base["facts"]["subject"] = subject
+    base["facts"]["held"] = False
+    base["facts"]["paid_only"] = False
+    return base
+
+
+def _gap_units(windows):
+    closed = [w for w in windows if w.closed_at is not None]
+    closed.sort(key=lambda w: (w.closed_at, w.id))
+    by_id = {w.id: w for w in closed}
+    seen = set()
+    units = []
+    for window in closed:
+        if window.id in seen:
+            continue
+        seen.add(window.id)
+        if window.state == "netted":
+            partner = by_id.get(window.netted_with_id)
+            members = [window] + ([partner] if partner is not None else [])
+            if partner is not None:
+                seen.add(partner.id)
+            day = max(m.close_day for m in members)
+            gap = window.net_gap_qty
+            state = "gap" if window.net_state == "gap" else "ok"
+            units.append({"state": state, "day": day, "windows": members, "gap": gap})
+            continue
+        if window.no_distance or window.state in ("uncertain", "not_assessable"):
+            continue
+        if window.state == "gap":
+            units.append({"state": "gap", "day": window.close_day, "windows": [window], "gap": window.gap_qty})
+        elif window.state == "ok":
+            units.append({"state": "ok", "day": window.close_day, "windows": [window], "gap": window.gap_qty})
+    return units
+
+
+def _energy_gap_flags(windows, settings, latest_day):
+    flags = []
+    by_type = {}
+    for window in windows:
+        by_type.setdefault(window.energy_type, []).append(window)
+    need = settings.energy_persistence_windows
+    for energy_type, group in sorted(by_type.items()):
+        units = _gap_units(group)
+        runs = []
+        current = []
+        for unit in units:
+            if unit["state"] == "gap":
+                current.append(unit)
+            else:
+                if current:
+                    runs.append(current)
+                current = []
+        if current:
+            runs.append(current)
+        for run in runs:
+            if len(run) < need:
+                continue
+            members = [w for unit in run for w in unit["windows"]]
+            last = run[-1]["day"]
+            first = run[need - 1]["day"]
+            unit_name = members[0].unit
+            used = sum(w.used_qty or 0 for w in members)
+            expected = sum(w.expected_qty or 0 for w in members)
+            gap = sum(max(unit["gap"] or 0, 0) for unit in run)
+            reference = latest_day or last
+            flags.append(
+                _energy_episode(
+                    "energy_gap",
+                    energy_type,
+                    first,
+                    last,
+                    min(w.open_day for w in members),
+                    last,
+                    "open" if (reference - last).days < settings.episode_close_days else "ended",
+                    unexplained_energy=_r2(gap),
+                    energy_unit=unit_name,
+                    figures=[
+                        {
+                            "day": unit["day"],
+                            "value": max(unit["gap"] or 0, 0),
+                            "days": [w.close_day for w in unit["windows"]],
+                            "windows": [w.id for w in unit["windows"]],
+                            "used": sum(w.used_qty or 0 for w in unit["windows"]),
+                            "expected": sum(w.expected_qty or 0 for w in unit["windows"]),
+                        }
+                        for unit in run
+                    ],
+                    evidence_days=sorted({w.close_day for w in members}),
+                    evidence_windows=[w.id for w in members],
+                    facts={
+                        "windows": len(run),
+                        "used_qty": _r2(used),
+                        "expected_qty": _r2(expected),
+                        "gap_qty": _r2(gap),
+                        "unit": unit_name,
+                        "measure_point": members[-1].measure_point,
+                        "energy_type": energy_type,
+                    },
+                )
+            )
+    return flags
+
+
+def _without_distance_flags(results, settings, latest_day):
+    rows = sorted(
+        (r for r in results if r.no_distance and not r.held), key=lambda r: (r.occurred_at, r.energy_event_id)
+    )
+    groups = []
+    for row in rows:
+        if groups and (row.occurred_at.date() - groups[-1][-1].occurred_at.date()).days <= settings.window_days:
+            groups[-1].append(row)
+        else:
+            groups.append([row])
+    flags = []
+    for group in groups:
+        first = group[0].occurred_at.date()
+        last = group[-1].occurred_at.date()
+        quantity = sum(r.quantity_used for r in group)
+        unit = group[0].unit
+        reference = latest_day or last
+        flags.append(
+            _energy_episode(
+                "energy_without_distance",
+                None,
+                first,
+                last,
+                first,
+                last,
+                "open" if (reference - last).days < settings.episode_close_days else "ended",
+                unexplained_energy=_r2(quantity),
+                energy_unit=unit,
+                figures=[
+                    {
+                        "day": r.occurred_at.date(),
+                        "value": r.quantity_used,
+                        "days": [r.occurred_at.date()],
+                        "events": [r.energy_event_id],
+                        "windows": [r.window_id] if r.window_id is not None else [],
+                    }
+                    for r in group
+                ],
+                evidence_days=sorted({r.occurred_at.date() for r in group}),
+                evidence_windows=sorted({r.window_id for r in group if r.window_id is not None}),
+                evidence_events=[r.energy_event_id for r in group],
+                facts={"quantity": _r2(quantity), "unit": unit, "fills": len(group)},
+            )
+        )
+    return flags
+
+
+def _unverifiable_flags(windows, settings, latest_day):
+    flags = []
+    for window in windows:
+        if window.state != "unverifiable" or latest_day is None:
+            continue
+        first = window.open_day + timedelta(days=int(settings.energy_open_days) + 1)
+        suspect = bool(window.estimate_suspect)
+        gap = window.gap_qty if suspect and window.gap_qty is not None and window.gap_qty > 0 else None
+        subject = f"{window.energy_type}:{window.open_day.isoformat()}"
+        flags.append(
+            _energy_episode(
+                "energy_unverifiable",
+                subject,
+                first,
+                max(first, latest_day),
+                window.open_day,
+                latest_day,
+                "open",
+                unexplained_energy=_r2(gap),
+                energy_unit=window.unit if gap is not None else None,
+                evidence_days=[window.open_day],
+                evidence_windows=[window.id],
+                facts={
+                    "days_open": (latest_day - window.open_day).days,
+                    "used_qty": _r2(window.used_qty),
+                    "expected_qty": _r2(window.expected_qty),
+                    "gap_qty": _r2(window.gap_qty) if suspect else None,
+                    "unit": window.unit,
+                    "estimate_suspect": suspect,
+                    "no_full_fill": window.open_basis == "first_event",
+                },
+            )
+        )
+    return flags
+
+
+def _held_flags(results, latest_day):
+    flags = []
+    for result in results:
+        if not result.held or latest_day is None:
+            continue
+        day = result.occurred_at.date()
+        flags.append(
+            _energy_episode(
+                "energy_event_held",
+                str(result.energy_event_id),
+                day,
+                max(day, latest_day),
+                day,
+                latest_day,
+                "open",
+                evidence_days=[day],
+                evidence_windows=[result.window_id] if result.window_id is not None else [],
+                evidence_events=[result.energy_event_id],
+                facts={
+                    "quantity": _r2(result.quantity_used),
+                    "unit": result.unit,
+                    "capacity_qty": _r2(result.capacity_effective_qty),
+                    "event_id": result.energy_event_id,
+                },
+            )
+        )
+    return flags
+
+
+def build_energy_flags(windows, results, settings, latest_day):
+    return (
+        _energy_gap_flags(windows, settings, latest_day)
+        + _without_distance_flags(results, settings, latest_day)
+        + _unverifiable_flags(windows, settings, latest_day)
+        + _held_flags(results, latest_day)
+    )
+
+
+def figure_after(episode, floor):
+    return sum(f["value"] for f in episode["figures"] if f["day"] > floor)
+
+
+def growth_threshold(kind, checked, settings, unit):
+    if kind in ("energy_gap", "energy_without_distance"):
+        minimum = getattr(settings, MIN_BY_UNIT[unit])
+    else:
+        minimum = settings.cum_min_km
+    return max(settings.checked_growth_pct * (checked or 0), minimum)
+
+
+def restrict(episode, floor):
+    if not episode["figures"]:
+        return episode
+    figures = [f for f in episode["figures"] if f["day"] > floor]
+    if not figures:
+        return None
+    days = sorted({d for f in figures for d in f["days"] if d > floor})
+    total = sum(f["value"] for f in figures)
+    facts = dict(episode["facts"])
+    for key in ("units", "days", "gap_units", "windows", "fills"):
+        if key in facts:
+            facts[key] = len(figures)
+    if "first_day" in facts:
+        facts["first_day"] = days[0].isoformat()
+        facts["last_day"] = days[-1].isoformat()
+    result = dict(episode)
+    result.update(
+        figures=figures,
+        facts=facts,
+        first_as_of=max(episode["first_as_of"], floor + timedelta(days=1)),
+        window_start=days[0],
+        window_end=days[-1],
+        evidence_days=days,
+    )
+    if episode["kind"] in ("energy_gap", "energy_without_distance"):
+        facts["gap_qty" if episode["kind"] == "energy_gap" else "quantity"] = _r2(total)
+        if episode["kind"] == "energy_gap":
+            facts["used_qty"] = _r2(sum(f["used"] for f in figures))
+            facts["expected_qty"] = _r2(sum(f["expected"] for f in figures))
+            result["evidence_windows"] = [w for f in figures for w in f["windows"]]
+        else:
+            result["evidence_windows"] = sorted({w for f in figures for w in f["windows"]})
+            result["evidence_events"] = [e for f in figures for e in f["events"]]
+        result["unexplained_energy"] = _r2(total)
+    else:
+        result["unexplained_km"] = _r1(total)
+        facts["unexplained_km"] = _r1(total)
+    return result

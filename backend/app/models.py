@@ -248,6 +248,7 @@ class DailyReconciliation(Base):
     energy_window_id: Mapped[int | None] = mapped_column(nullable=True)
     energy_state: Mapped[str | None] = mapped_column(String(16), nullable=True)
     counts_for_persistence: Mapped[bool] = mapped_column(Boolean, default=False)
+    fleet_hold: Mapped[str | None] = mapped_column(String(16), nullable=True)
     revised_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     revision_count: Mapped[int] = mapped_column(default=0)
 
@@ -364,3 +365,72 @@ class EnergyNotice(Base):
     unit: Mapped[str] = mapped_column(String(8))
     net_gap_qty: Mapped[float] = mapped_column(Float)
     code: Mapped[str] = mapped_column(String(32))
+
+
+class OwnerSetting(Base):
+    __tablename__ = "owner_settings"
+    __table_args__ = (UniqueConstraint("owner_id", "key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    key: Mapped[str] = mapped_column(String(48))
+    value: Mapped[float] = mapped_column(Float)
+    updated_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class Flag(Base):
+    __tablename__ = "flags"
+    __table_args__ = (Index("ix_flag_vehicle_kind_first", "vehicle_id", "kind", "first_as_of"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    kind: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(12))
+    first_as_of: Mapped[date] = mapped_column(Date)
+    last_as_of: Mapped[date] = mapped_column(Date)
+    window_start: Mapped[date] = mapped_column(Date)
+    window_end: Mapped[date] = mapped_column(Date)
+    unexplained_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    unexplained_energy: Mapped[float | None] = mapped_column(Float, nullable=True)
+    energy_unit: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    evidence_days: Mapped[list] = mapped_column(JSON, default=list)
+    evidence_windows: Mapped[list] = mapped_column(JSON, default=list)
+    evidence_events: Mapped[list] = mapped_column(JSON, default=list)
+    code: Mapped[str] = mapped_column(String(32))
+    facts: Mapped[dict] = mapped_column(JSON, default=dict)
+    explanation: Mapped[str] = mapped_column(Text)
+    suppressed_by_notice: Mapped[bool] = mapped_column(Boolean, default=False)
+    held_state: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    raised_at: Mapped[datetime] = mapped_column(DateTime)
+    updated_at: Mapped[datetime] = mapped_column(DateTime)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    withdrawn_reason: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    withdrawn_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    superseded_by_id: Mapped[int | None] = mapped_column(nullable=True)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    checked_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    checked_through: Mapped[date | None] = mapped_column(Date, nullable=True)
+    checked_unexplained_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    checked_unexplained_energy: Mapped[float | None] = mapped_column(Float, nullable=True)
+    follows_flag_id: Mapped[int | None] = mapped_column(nullable=True)
+
+
+class FleetNotice(Base):
+    __tablename__ = "fleet_notices"
+    __table_args__ = (UniqueConstraint("owner_id", "day", "problem", "cars_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    day: Mapped[date] = mapped_column(Date)
+    problem: Mapped[str] = mapped_column(String(24))
+    kind: Mapped[str] = mapped_column(String(8))
+    vehicle_ids: Mapped[list] = mapped_column(JSON, default=list)
+    cars_key: Mapped[str] = mapped_column(String(120))
+    cars_affected: Mapped[int] = mapped_column()
+    cars_assessed: Mapped[int] = mapped_column()
+    run_start: Mapped[date] = mapped_column(Date)
+    run_days: Mapped[int] = mapped_column()
+    standing: Mapped[bool] = mapped_column(Boolean, default=False)
+    code: Mapped[str] = mapped_column(String(32))
+    message: Mapped[str] = mapped_column(Text)

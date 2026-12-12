@@ -1,9 +1,10 @@
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app.config import load_settings
+from app.config import Settings, load_settings
 from app.engine.distance import build_days
 from app.engine.energy import apply_overlay, build_energy
+from app.services.flags import run_flag_pass, run_fleet_pass
 from app.models import (
     DailyReconciliation,
     DayRevision,
@@ -13,6 +14,7 @@ from app.models import (
     EnergyEventReview,
     EnergyNotice,
     EnergyWindow,
+    Flag,
     GpsTrip,
     OdometerReading,
     ReconciliationInterval,
@@ -265,8 +267,72 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
     return len(days)
 
 
-def rebuild(session: Session, owner_id: int, vehicle_ids, from_day, now, reason: str) -> dict:
-    settings = load_settings(session, owner_id)
+def _day_states(session, owner_id):
+    return {
+        (row.vehicle_id, row.day): (row.state, row.problem)
+        for row in session.scalars(
+            select(DailyReconciliation).where(DailyReconciliation.owner_id == owner_id)
+        )
+    }
+
+
+def _longest_counting_run(session, owner_id):
+    rows = session.execute(
+        select(DailyReconciliation.vehicle_id, DailyReconciliation.day)
+        .where(
+            DailyReconciliation.owner_id == owner_id,
+            DailyReconciliation.counts_for_persistence.is_(True),
+        )
+        .order_by(DailyReconciliation.vehicle_id, DailyReconciliation.day)
+    )
+    longest = 0
+    run = 0
+    previous = None
+    for vehicle_id, day in rows:
+        if previous is not None and previous[0] == vehicle_id and (day - previous[1]).days == 1:
+            run += 1
+        else:
+            run = 1
+        longest = max(longest, run)
+        previous = (vehicle_id, day)
+    return longest
+
+
+def _open_flag_count(session, owner_id):
+    return len(
+        list(
+            session.scalars(
+                select(Flag.id).where(Flag.owner_id == owner_id, Flag.status == "open")
+            )
+        )
+    )
+
+
+def _shape_flag(item, with_reason=False):
+    shaped = {
+        "vehicle_id": item["vehicle_id"],
+        "registration": item["registration"],
+        "kind": item["kind"],
+        "first_as_of": item["first_as_of"].isoformat(),
+        "last_as_of": item["last_as_of"].isoformat(),
+    }
+    if with_reason:
+        shaped["reason"] = item["reason"]
+    return shaped
+
+
+def rebuild_with_summary(
+    session: Session,
+    owner_id: int,
+    vehicle_ids,
+    from_day,
+    now,
+    reason: str,
+    settings=None,
+    dry_run=False,
+    change_note=None,
+) -> dict:
+    settings = settings or load_settings(session, owner_id)
     sources = list(session.scalars(select(TripSource).where(TripSource.owner_id == owner_id)))
     latest = _owner_latest_day(session, owner_id)
     ids = set(vehicle_ids)
@@ -278,8 +344,70 @@ def rebuild(session: Session, owner_id: int, vehicle_ids, from_day, now, reason:
             .order_by(Vehicle.id)
         )
     )
+    before_days = _day_states(session, owner_id)
+    open_before = _open_flag_count(session, owner_id)
     total = 0
     for vehicle in vehicles:
         total += _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason)
-    session.commit()
-    return {"vehicles": len(vehicles), "days": total}
+    session.flush()
+    fleet = run_fleet_pass(session, owner_id, settings, latest)
+    notice_open = any(
+        n["kind"] == "notice" and n["day"] == latest and latest is not None
+        for n in fleet["notices"]
+    )
+    diff = run_flag_pass(
+        session, owner_id, settings, latest, now, reason, change_note, notice_open
+    )
+    after_days = _day_states(session, owner_id)
+    days_changed = sum(
+        1 for key, value in after_days.items() if key in before_days and before_days[key] != value
+    )
+    open_after = _open_flag_count(session, owner_id)
+    warnings = []
+    longest = _longest_counting_run(session, owner_id)
+    if longest:
+        if settings.persistence_days > longest:
+            warnings.append(
+                f"persistence_days is {settings.persistence_days} but the longest run of counting "
+                f"days any car has in the data is {longest}, so no persistent flag can be raised"
+            )
+        if settings.repeat_min_gap_days != Settings().repeat_min_gap_days and settings.repeat_min_gap_days > longest:
+            warnings.append(
+                f"repeat_min_gap_days is {settings.repeat_min_gap_days} but the longest run of "
+                f"counting days any car has in the data is {longest}"
+            )
+    if open_before > 0 and open_after == 0:
+        warnings.append("these settings would clear every open flag")
+    summary = {
+        "flags_added": len(diff["added"]),
+        "flags_withdrawn": len(diff["withdrawn"]),
+        "flags_changed": len(diff["changed"]),
+        "added": [_shape_flag(i) for i in diff["added"]],
+        "withdrawn": [_shape_flag(i, True) for i in diff["withdrawn"]],
+        "notices_added": fleet["notices_added"],
+        "notices_removed": fleet["notices_removed"],
+        "days_changed": days_changed,
+        "warnings": warnings,
+    }
+    if dry_run:
+        session.rollback()
+    else:
+        session.commit()
+    return {"vehicles": len(vehicles), "days": total, "summary": summary}
+
+
+def rebuild(
+    session: Session,
+    owner_id: int,
+    vehicle_ids,
+    from_day,
+    now,
+    reason: str,
+    settings=None,
+    dry_run=False,
+    change_note=None,
+) -> dict:
+    result = rebuild_with_summary(
+        session, owner_id, vehicle_ids, from_day, now, reason, settings, dry_run, change_note
+    )
+    return {"vehicles": result["vehicles"], "days": result["days"]}
