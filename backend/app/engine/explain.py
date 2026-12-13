@@ -2,10 +2,43 @@ PAID_ONLY_TEXT = (
     " The gap includes empty running; the baseline is learned per car and never shared."
 )
 HELD_TEXT = (
-    " Held back by a fleet notice: GPS was lost on the same days on most of your cars;"
-    " check this car when the notice ends."
+    " Held back by a fleet notice: GPS was missing or very low on the same days on most of your"
+    " cars; check this car when the notice ends."
 )
-NOTE_TEXT = "all your cars show this today; likely a data issue"
+NOTE_TEXT = (
+    "all your cars show this today; likely a data issue. "
+    "GPS is missing or very low on these cars."
+)
+CAUSE_UNKNOWN_TEXT = (
+    " The cause is unknown: the tracker may have lost signal or been unplugged, or the car may "
+    "have made trips that were not recorded. Connecting a tracker heartbeat feed would tell "
+    "these apart."
+)
+
+
+def _cause(f):
+    if not f.get("heartbeat", True) and f.get("gps_shortfall_days", 0) >= 1:
+        return CAUSE_UNKNOWN_TEXT
+    return ""
+
+
+def _percent(value):
+    return f"{value:g}"
+
+
+def _steady(f):
+    if f.get("steady_ratio_applied_pct") is not None:
+        return (
+            " Judged after taking off the car's confirmed steady difference of "
+            f"{_percent(f['steady_ratio_applied_pct'])} percent."
+        )
+    if f.get("steady_ratio_proposed_pct") is not None:
+        return (
+            f" This car's GPS has been about {_percent(f['steady_ratio_proposed_pct'])} percent "
+            f"below its odometer for {f['steady_ratio_days']} days. If that is normal for this "
+            "car, confirm it and the car will be judged against it."
+        )
+    return ""
 
 
 def km(value):
@@ -20,6 +53,8 @@ def _persistent(f):
     return (
         f"{f['units']} days in a row where the odometer showed more distance than the GPS trips, "
         f"{km(f['unexplained_km'])} km in total. Days with no data or problems were not counted."
+        + _cause(f)
+        + _steady(f)
     )
 
 
@@ -28,6 +63,8 @@ def _repeating(f):
         f"Repeating pattern: {f['gap_units']} of the last {f['window_days']} days had unexplained "
         f"distance, though never {f['persistence_days']} days in a row. "
         f"{km(f['unexplained_km'])} km in total across the flagged days."
+        + _cause(f)
+        + _steady(f)
     )
 
 
@@ -35,17 +72,16 @@ def _slow_surplus(f):
     return (
         f"A small surplus on most of the last {f['window_days']} days adds up to "
         f"{km(f['unexplained_km'])} km, though no single day was large."
+        + _cause(f)
+        + _steady(f)
     )
 
 
 def _tracker_offline(f):
-    text = (
+    return (
         f"The tracker was not seen on {f['days']} days while the odometer kept rising, "
         f"{km(f['unexplained_km'])} km unexplained."
     )
-    if not f.get("heartbeat", True):
-        text += " The cause is unknown: this car has no tracker heartbeat feed."
-    return text
 
 
 def _odometer_problem(f):
@@ -141,7 +177,7 @@ def notice_text(kind, affected, assessed, run_days, standing, ended):
     if kind == "note":
         return NOTE_TEXT
     text = (
-        f"GPS was lost on the same day on {affected} of your {assessed} cars. "
+        f"GPS missing or very low on {affected} of {assessed} cars. "
         "Those cars are held back and not judged on this day."
     )
     if standing:
@@ -152,3 +188,20 @@ def notice_text(kind, affected, assessed, run_days, standing, ended):
     if ended:
         text += f" The notice ended after {run_days} days."
     return text
+
+
+def steady_line(status, confirmed_percent):
+    if confirmed_percent is None:
+        return None
+    line = (
+        f"A confirmed steady difference of {_percent(confirmed_percent)} percent between "
+        "the odometer and GPS is taken off this car's days."
+    )
+    if status == "changed":
+        line += " The car's own pattern has since moved away from it; confirm again or remove it."
+    return line
+
+
+HELD_LABEL = "GPS missing or very low"
+SETTLING_LABEL = "data may still arrive"
+UNCHECKED = "unchecked"

@@ -1,7 +1,7 @@
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -17,6 +17,8 @@ from app.models import (
     EnergyWindow,
     Owner,
     ReconciliationInterval,
+    SteadyRatio,
+    SteadyRatioConfirmation,
     Vehicle,
 )
 from app.services.rebuild import rebuild
@@ -29,11 +31,35 @@ REVISIONS_SHOWN = 3
 
 
 HELD_LABEL = "more than the car can hold"
+SETTLING_LABEL = "data may still arrive"
 
 
 class VehiclePatch(BaseModel):
     odometer_max_km: float | None = Field(default=None, gt=0)
     capacity_qty: float | None = Field(default=None, gt=0)
+
+
+class SteadyConfirm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = Field(default=None, max_length=500)
+
+
+def shape_steady(session: Session, vehicle: Vehicle) -> dict:
+    stored = session.scalars(select(SteadyRatio).where(SteadyRatio.vehicle_id == vehicle.id)).first()
+    confirmation = session.scalars(
+        select(SteadyRatioConfirmation).where(SteadyRatioConfirmation.vehicle_id == vehicle.id)
+    ).first()
+    return {
+        "status": stored.status if stored else "none",
+        "proposed_ratio": stored.proposed_ratio if stored else None,
+        "days_used": stored.days_used if stored else 0,
+        "stable_share": stored.stable_share if stored else None,
+        "computed_on": stored.computed_on.isoformat() if stored and stored.computed_on else None,
+        "confirmed_ratio": confirmation.ratio if confirmation else None,
+        "confirmed_at": confirmation.confirmed_at.isoformat() if confirmation else None,
+        "note": confirmation.note if confirmation else None,
+    }
 
 
 def shape(v: Vehicle) -> dict:
@@ -101,6 +127,9 @@ def shape_day(row: DailyReconciliation, revisions: list) -> dict:
         "revisions": [shape_revision(r) for r in revisions],
         "energy_state": row.energy_state,
         "energy_window_id": row.energy_window_id,
+        "settling": row.settling,
+        "settling_label": SETTLING_LABEL if row.settling else None,
+        "steady_ratio": row.steady_ratio,
     }
 
 
@@ -164,6 +193,7 @@ def shape_interval(row: ReconciliationInterval) -> dict:
         "odometer_source": row.odometer_source,
         "trip_source": row.trip_source,
         "crosscheck_km": row.crosscheck_km,
+        "steady_ratio": row.steady_ratio,
     }
 
 
@@ -253,6 +283,78 @@ def patch_vehicle(
     session.commit()
     rebuild(session, owner.id, {vehicle.id}, None, now_ist(), "data_changed")
     return shape(vehicle)
+
+
+@router.get("/vehicles/{vehicle_id}/steady-ratio")
+def get_steady_ratio(
+    vehicle_id: int,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    return shape_steady(session, owned_vehicle(session, owner, vehicle_id))
+
+
+@router.post("/vehicles/{vehicle_id}/steady-ratio")
+def confirm_steady_ratio(
+    vehicle_id: int,
+    body: SteadyConfirm | None = None,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    stored = session.scalars(select(SteadyRatio).where(SteadyRatio.vehicle_id == vehicle.id)).first()
+    if stored is None or stored.status not in ("proposed", "changed") or stored.proposed_ratio is None:
+        raise HTTPException(status_code=409, detail="no proposal to confirm")
+    now = now_ist()
+    existing = session.scalars(
+        select(SteadyRatioConfirmation).where(SteadyRatioConfirmation.vehicle_id == vehicle.id)
+    ).first()
+    note = body.note if body else None
+    if existing is None:
+        session.add(
+            SteadyRatioConfirmation(
+                owner_id=owner.id,
+                vehicle_id=vehicle.id,
+                ratio=stored.proposed_ratio,
+                confirmed_at=now,
+                note=note,
+            )
+        )
+    else:
+        existing.ratio = stored.proposed_ratio
+        existing.confirmed_at = now
+        existing.note = note
+    session.commit()
+    rebuild(
+        session, owner.id, {vehicle.id}, None, now, "data_changed", change_note="steady ratio confirmed"
+    )
+    return shape_steady(session, vehicle)
+
+
+@router.delete("/vehicles/{vehicle_id}/steady-ratio")
+def remove_steady_ratio(
+    vehicle_id: int,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    existing = session.scalars(
+        select(SteadyRatioConfirmation).where(SteadyRatioConfirmation.vehicle_id == vehicle.id)
+    ).first()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="no confirmed steady ratio")
+    session.delete(existing)
+    session.commit()
+    rebuild(
+        session,
+        owner.id,
+        {vehicle.id},
+        None,
+        now_ist(),
+        "data_changed",
+        change_note="steady ratio removed",
+    )
+    return shape_steady(session, vehicle)
 
 
 @router.get("/vehicles/{vehicle_id}/days")

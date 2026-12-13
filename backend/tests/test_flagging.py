@@ -386,7 +386,7 @@ def test_paid_only_and_offline_wording():
     offline = [unit(1, "gap", 20, problem="tracker_offline"), unit(2, "gap", 20, problem="tracker_offline")]
     flag = flags_of(offline, "tracker_offline")[0]
     flag["facts"]["heartbeat"] = False
-    assert "cause is unknown" in flag_text(flag["code"], flag["facts"])
+    assert "cause is unknown" not in flag_text(flag["code"], flag["facts"])
 
 
 def test_flags_api_lists_only_the_callers(client, auth):

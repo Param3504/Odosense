@@ -131,13 +131,7 @@ def check_flag(
     return shape_flag(flag, registrations.get(flag.vehicle_id, ""), detail=True)
 
 
-@router.get("/fleet/notices")
-def list_notices(
-    from_: date | None = Query(default=None, alias="from"),
-    to: date | None = None,
-    owner: Owner = Depends(current_owner),
-    session: Session = Depends(get_session),
-):
+def notice_rows(session: Session, owner: Owner, from_: date | None, to: date | None) -> list:
     query = select(FleetNotice).where(FleetNotice.owner_id == owner.id)
     if from_ is not None:
         query = query.where(FleetNotice.day >= from_)
@@ -186,3 +180,13 @@ def list_notices(
             }
         )
     return result
+
+
+@router.get("/fleet/notices")
+def list_notices(
+    from_: date | None = Query(default=None, alias="from"),
+    to: date | None = None,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    return notice_rows(session, owner, from_, to)

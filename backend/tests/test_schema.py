@@ -37,6 +37,8 @@ DATA_TABLES = (
     "owner_settings",
     "flags",
     "fleet_notices",
+    "steady_ratios",
+    "steady_ratio_confirmations",
 )
 
 

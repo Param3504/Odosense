@@ -3,7 +3,15 @@ from datetime import timedelta
 from app.engine.explain import notice_text
 
 GPS_LOSS = "gps_loss"
-AFFECTED_PROBLEMS = ("tracker_offline", "gps_shortfall")
+
+
+def lost_gps(row, settings):
+    if row.problem == "tracker_offline":
+        return True
+    if row.problem == "gps_shortfall":
+        odo = row.odo_km
+        return bool(odo) and odo > 0 and row.gps_km <= settings.gps_lost_share * odo + 1e-9
+    return False
 
 
 def build_fleet(rows, settings, latest_day):
@@ -14,7 +22,7 @@ def build_fleet(rows, settings, latest_day):
     entries = []
     for day in sorted(by_day):
         assessed = by_day[day]
-        affected = [r for r in assessed if r.problem in AFFECTED_PROBLEMS]
+        affected = [r for r in assessed if lost_gps(r, settings)]
         count = len(assessed)
         kind = None
         if count >= settings.fleet_notice_min_cars:

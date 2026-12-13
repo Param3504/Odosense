@@ -113,6 +113,7 @@ def _blank_row(day, series):
         "crosscheck_km": None,
         "interval_index": None,
         "counts_for_persistence": False,
+        "steady_ratio": None,
     }
 
 
@@ -189,7 +190,7 @@ def _baseline(ratios, end_day, settings):
     return statistics.median(eligible)
 
 
-def _finalize(unit, ratios, seen_days, settings):
+def _finalize(unit, ratios, seen_days, settings, steady_ratio=None):
     result = {
         "state": "ok",
         "problem": "none",
@@ -198,6 +199,7 @@ def _finalize(unit, ratios, seen_days, settings):
         "unexplained_km": None,
         "excess_km": None,
         "gps_surplus_km": None,
+        "steady_ratio": None,
     }
     kind = unit["kind"]
     if kind == "backward":
@@ -243,13 +245,17 @@ def _finalize(unit, ratios, seen_days, settings):
         if excess > tol:
             result.update(state="gap", problem="gps_shortfall")
         return result
-    result["excess_km"] = unexplained
-    if unexplained > tol:
+    excess = unexplained
+    if steady_ratio:
+        excess = max(0.0, unexplained - steady_ratio * odo)
+        result["steady_ratio"] = steady_ratio
+    result["excess_km"] = excess
+    if excess > tol:
         result.update(state="gap", problem="gps_shortfall")
     return result
 
 
-def build_days(readings, trips, sources, device_seen, events, vehicle, settings, span):
+def build_days(readings, trips, sources, device_seen, events, vehicle, settings, span, steady_ratio=None):
     source_map = {s.name: s for s in sources}
     grouped = _group_trips(trips)
     seen_days = {d.seen_on for d in device_seen}
@@ -309,7 +315,7 @@ def build_days(readings, trips, sources, device_seen, events, vehicle, settings,
     ratios = _baseline_ratios(units, settings)
     intervals = []
     for unit in units:
-        verdict = _finalize(unit, ratios, seen_days, settings)
+        verdict = _finalize(unit, ratios, seen_days, settings, steady_ratio)
         common = {
             "window_start": unit["start"],
             "window_end": unit["end"],
@@ -329,6 +335,7 @@ def build_days(readings, trips, sources, device_seen, events, vehicle, settings,
                 coverage=unit["coverage"],
                 trip_source=unit["trip_source"],
                 crosscheck_km=unit["crosscheck"],
+                steady_ratio=verdict["steady_ratio"],
                 counts_for_persistence=verdict["state"] in ("ok", "gap"),
             )
             continue
@@ -352,6 +359,7 @@ def build_days(readings, trips, sources, device_seen, events, vehicle, settings,
                 "odometer_source": series,
                 "trip_source": unit["trip_source"],
                 "crosscheck_km": unit["crosscheck"],
+                "steady_ratio": verdict["steady_ratio"],
             }
         )
         is_problem = verdict["state"] == "problem"

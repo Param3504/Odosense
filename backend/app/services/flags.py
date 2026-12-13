@@ -23,6 +23,7 @@ from app.models import (
     Flag,
     FleetNotice,
     ReconciliationInterval,
+    SteadyRatio,
     Vehicle,
 )
 
@@ -132,15 +133,26 @@ def _vehicle_inputs(session, vehicle):
         session.scalars(select(DeviceSeen.id).where(DeviceSeen.vehicle_id == vehicle.id)).first()
         is not None
     )
-    return rows, intervals, windows, results, heartbeat
+    stored = session.scalars(select(SteadyRatio).where(SteadyRatio.vehicle_id == vehicle.id)).first()
+    steady = None
+    if stored is not None:
+        steady = {
+            "status": stored.status,
+            "proposed_ratio": stored.proposed_ratio,
+            "days_used": stored.days_used,
+            "confirmed_ratio": stored.confirmed_ratio,
+        }
+    return rows, intervals, windows, results, heartbeat, steady
 
 
 def _episodes_for(vehicle, inputs, settings, latest_day, notice_open):
-    rows, intervals, windows, results, heartbeat = inputs
+    rows, intervals, windows, results, heartbeat, steady = inputs
     units = build_units(rows, intervals)
-    episodes = build_distance_flags(units, settings, latest_day, heartbeat)
+    episodes = build_distance_flags(units, settings, latest_day, heartbeat, steady=steady)
     if any(u["held"] and u["counting"] for u in units):
-        shadow = build_distance_flags(units, settings, latest_day, heartbeat, shadow=True)
+        shadow = build_distance_flags(
+            units, settings, latest_day, heartbeat, shadow=True, steady=steady
+        )
         for episode in shadow:
             if episode["kind"] not in HOLDABLE_KINDS:
                 continue

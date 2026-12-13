@@ -39,6 +39,7 @@ def _r2(value):
 
 def build_units(day_rows, intervals):
     units = []
+    settling_days = {r.day for r in day_rows if getattr(r, "settling", False)}
     for row in day_rows:
         if row.interval_id is not None:
             continue
@@ -55,6 +56,7 @@ def build_units(day_rows, intervals):
                 "problem": row.problem,
                 "counting": counting,
                 "held": row.fleet_hold is not None,
+                "settling": bool(getattr(row, "settling", False)),
                 "excess_km": row.excess_km,
                 "odo_km": row.odo_km,
                 "gps_surplus_km": row.gps_surplus_km,
@@ -72,6 +74,7 @@ def build_units(day_rows, intervals):
                 "problem": row.problem,
                 "counting": counting,
                 "held": False,
+                "settling": row.end_day in settling_days,
                 "excess_km": row.excess_km,
                 "odo_km": row.odo_km,
                 "gps_surplus_km": row.gps_surplus_km,
@@ -169,7 +172,13 @@ def _episodes(kind, hits, settings, latest_day, facts_for):
         figures = []
         if km is not None:
             figures = [
-                {"day": u["day"], "value": u["excess_km"] or 0, "days": list(u["days"])} for u in units
+                {
+                    "day": u["day"],
+                    "value": u["excess_km"] or 0,
+                    "days": list(u["days"]),
+                    "shortfall": u["problem"] == "gps_shortfall",
+                }
+                for u in units
             ]
         episodes.append(
             {
@@ -196,7 +205,22 @@ def _episodes(kind, hits, settings, latest_day, facts_for):
     return episodes
 
 
-def _distance_facts(kind, settings, heartbeat):
+def _steady_facts(steady):
+    if not steady:
+        return {}
+    applied = steady.get("confirmed_ratio")
+    if applied is not None:
+        return {"steady_ratio_applied": applied, "steady_ratio_applied_pct": round(applied * 100, 1)}
+    if steady.get("status") == "proposed" and steady.get("proposed_ratio") is not None:
+        return {
+            "steady_ratio_proposed": steady["proposed_ratio"],
+            "steady_ratio_proposed_pct": round(steady["proposed_ratio"] * 100, 1),
+            "steady_ratio_days": steady["days_used"],
+        }
+    return {}
+
+
+def _distance_facts(kind, settings, heartbeat, steady=None):
     def build(units, extra):
         facts = {
             "units": len(units),
@@ -206,6 +230,12 @@ def _distance_facts(kind, settings, heartbeat):
             "held": False,
             "subject": None,
         }
+        if kind in ("distance_persistent", "distance_cumulative", "distance_repeating"):
+            facts.update(
+                heartbeat=heartbeat,
+                gps_shortfall_days=sum(1 for u in units if u["problem"] == "gps_shortfall"),
+            )
+            facts.update(_steady_facts(steady))
         if kind == "distance_persistent":
             facts.update(tol_abs_km=settings.tol_abs_km, tol_pct=settings.tol_pct)
         elif kind == "distance_cumulative":
@@ -248,7 +278,8 @@ def _problem_facts(kind):
     return build
 
 
-def build_distance_flags(units, settings, latest_day, heartbeat=True, shadow=False):
+def build_distance_flags(units, settings, latest_day, heartbeat=True, shadow=False, steady=None):
+    units = [u for u in units if not u.get("settling")]
     def eligible(u):
         return u["counting"] and (shadow or not u["held"])
 
@@ -270,7 +301,7 @@ def build_distance_flags(units, settings, latest_day, heartbeat=True, shadow=Fal
             if isinstance(result, tuple):
                 result, extra = result
             hits.append((unit["day"], result, extra))
-        episodes += _episodes(kind, hits, settings, latest_day, _distance_facts(kind, settings, heartbeat))
+        episodes += _episodes(kind, hits, settings, latest_day, _distance_facts(kind, settings, heartbeat, steady))
     if shadow:
         return episodes
 
@@ -568,6 +599,8 @@ def restrict(episode, floor):
     for key in ("units", "days", "gap_units", "windows", "fills"):
         if key in facts:
             facts[key] = len(figures)
+    if "gps_shortfall_days" in facts:
+        facts["gps_shortfall_days"] = sum(1 for f in figures if f.get("shortfall"))
     if "first_day" in facts:
         facts["first_day"] = days[0].isoformat()
         facts["last_day"] = days[-1].isoformat()

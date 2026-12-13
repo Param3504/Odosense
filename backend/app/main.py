@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.db import init_db
-from app.routers import energy, flags, rebuild, settings, sources, uploads, vehicles
+from app.routers import energy, fleet, flags, rebuild, settings, sources, uploads, vehicles
 
 
 @asynccontextmanager
@@ -29,6 +29,7 @@ app.include_router(rebuild.router)
 app.include_router(energy.router)
 app.include_router(flags.router)
 app.include_router(settings.router)
+app.include_router(fleet.router)
 
 
 @app.get("/health")

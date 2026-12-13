@@ -1,9 +1,12 @@
+from datetime import timedelta
+
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings, load_settings
 from app.engine.distance import build_days
 from app.engine.energy import apply_overlay, build_energy
+from app.engine.ratio import propose_ratio
 from app.services.flags import run_flag_pass, run_fleet_pass
 from app.models import (
     DailyReconciliation,
@@ -17,7 +20,10 @@ from app.models import (
     Flag,
     GpsTrip,
     OdometerReading,
+    Owner,
     ReconciliationInterval,
+    SteadyRatio,
+    SteadyRatioConfirmation,
     TripSource,
     Vehicle,
     VehicleEvent,
@@ -170,6 +176,42 @@ def _store_energy(session, vehicle, windows, results, notices, old_windows, now)
     return ids
 
 
+def _mark_settling(days, intervals, settings, now):
+    if settings.settling_days <= 0:
+        for row in days:
+            row["settling"] = False
+        return
+    cutoff = now.date() - timedelta(days=int(settings.settling_days) - 1)
+    for row in days:
+        index = row["interval_index"]
+        end = intervals[index]["end_day"] if index is not None else row["day"]
+        row["settling"] = end >= cutoff
+
+
+def _store_steady(session, vehicle, proposal, confirmation, settings, latest):
+    status = proposal["status"]
+    if confirmation is not None:
+        close = (
+            status == "proposed"
+            and abs(proposal["proposed_ratio"] - confirmation.ratio) <= settings.steady_ratio_band + 1e-9
+        )
+        status = "confirmed" if close else "changed"
+    session.execute(delete(SteadyRatio).where(SteadyRatio.vehicle_id == vehicle.id))
+    session.add(
+        SteadyRatio(
+            owner_id=vehicle.owner_id,
+            vehicle_id=vehicle.id,
+            status=status,
+            proposed_ratio=proposal["proposed_ratio"],
+            days_used=proposal["days_used"],
+            stable_share=proposal["stable_share"],
+            computed_on=latest,
+            confirmed_ratio=confirmation.ratio if confirmation is not None else None,
+            confirmed_at=confirmation.confirmed_at if confirmation is not None else None,
+        )
+    )
+
+
 def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
     owner_id = vehicle.owner_id
     readings = list(
@@ -183,6 +225,24 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
     days, intervals = build_days(
         readings, trips, sources, seen, events, vehicle, settings, (None, latest)
     )
+    proposal = propose_ratio(days, settings, latest)
+    confirmation = session.scalars(
+        select(SteadyRatioConfirmation).where(SteadyRatioConfirmation.vehicle_id == vehicle.id)
+    ).first()
+    if confirmation is not None:
+        days, intervals = build_days(
+            readings,
+            trips,
+            sources,
+            seen,
+            events,
+            vehicle,
+            settings,
+            (None, latest),
+            steady_ratio=confirmation.ratio,
+        )
+    _mark_settling(days, intervals, settings, now)
+    _store_steady(session, vehicle, proposal, confirmation, settings, latest)
     energy_events = list(
         session.scalars(select(EnergyEvent).where(EnergyEvent.vehicle_id == vehicle.id))
     )
@@ -358,6 +418,9 @@ def rebuild_with_summary(
     diff = run_flag_pass(
         session, owner_id, settings, latest, now, reason, change_note, notice_open
     )
+    owner = session.get(Owner, owner_id)
+    if owner is not None:
+        owner.last_rebuilt_at = now
     after_days = _day_states(session, owner_id)
     days_changed = sum(
         1 for key, value in after_days.items() if key in before_days and before_days[key] != value

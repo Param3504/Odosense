@@ -20,6 +20,7 @@ class Owner(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    last_rebuilt_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     vehicles: Mapped[list["Vehicle"]] = relationship(back_populates="owner")
 
@@ -218,6 +219,7 @@ class ReconciliationInterval(Base):
     odometer_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     trip_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
     crosscheck_km: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    steady_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class DailyReconciliation(Base):
@@ -249,6 +251,8 @@ class DailyReconciliation(Base):
     energy_state: Mapped[str | None] = mapped_column(String(16), nullable=True)
     counts_for_persistence: Mapped[bool] = mapped_column(Boolean, default=False)
     fleet_hold: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    settling: Mapped[bool] = mapped_column(Boolean, default=False)
+    steady_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
     revised_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     revision_count: Mapped[int] = mapped_column(default=0)
 
@@ -434,3 +438,29 @@ class FleetNotice(Base):
     standing: Mapped[bool] = mapped_column(Boolean, default=False)
     code: Mapped[str] = mapped_column(String(32))
     message: Mapped[str] = mapped_column(Text)
+
+
+class SteadyRatioConfirmation(Base):
+    __tablename__ = "steady_ratio_confirmations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), unique=True)
+    ratio: Mapped[float] = mapped_column(Float)
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+class SteadyRatio(Base):
+    __tablename__ = "steady_ratios"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), unique=True)
+    status: Mapped[str] = mapped_column(String(16))
+    proposed_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
+    days_used: Mapped[int] = mapped_column(default=0)
+    stable_share: Mapped[float | None] = mapped_column(Float, nullable=True)
+    computed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    confirmed_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

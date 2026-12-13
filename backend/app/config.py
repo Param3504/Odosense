@@ -40,6 +40,13 @@ class Settings:
     episode_close_days: float = 3
     notice_standing_days: float = 7
     checked_growth_pct: float = 0.5
+    gps_lost_share: float = 0.2
+    settling_days: float = 1
+    steady_ratio_days: float = 14
+    steady_ratio_min: float = 0.03
+    steady_ratio_max: float = 0.20
+    steady_ratio_band: float = 0.04
+    steady_ratio_stable: float = 0.7
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -79,6 +86,13 @@ SETTING_RANGES = {
     "episode_close_days": (1, 14, True),
     "notice_standing_days": (2, 60, True),
     "checked_growth_pct": (0.1, 2.0, False),
+    "gps_lost_share": (0.05, 0.5, False),
+    "settling_days": (0, 7, True),
+    "steady_ratio_days": (7, 60, True),
+    "steady_ratio_min": (0.01, 0.10, False),
+    "steady_ratio_max": (0.05, 0.30, False),
+    "steady_ratio_band": (0.01, 0.10, False),
+    "steady_ratio_stable": (0.5, 1.0, False),
 }
 
 READ_ONLY_KEYS = ("max_vehicles",)
@@ -180,6 +194,21 @@ def validate_settings(current: dict, changes: dict):
                         "message": (
                             f"repeat_min_gap_days must be less than repeat_window_days ({_plain(b)}),"
                             f" got {_plain(a)}"
+                        ),
+                        "min": SETTING_RANGES[blamed][0],
+                        "max": SETTING_RANGES[blamed][1],
+                        "got": changes[blamed],
+                    }
+                )
+        if effective.steady_ratio_min >= effective.steady_ratio_max:
+            blamed = "steady_ratio_min" if "steady_ratio_min" in changes else "steady_ratio_max"
+            if blamed in changes:
+                errors.append(
+                    {
+                        "key": blamed,
+                        "message": (
+                            f"steady_ratio_min must be less than steady_ratio_max "
+                            f"({_plain(effective.steady_ratio_max)}), got {_plain(effective.steady_ratio_min)}"
                         ),
                         "min": SETTING_RANGES[blamed][0],
                         "max": SETTING_RANGES[blamed][1],
