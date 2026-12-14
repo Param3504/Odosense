@@ -132,17 +132,6 @@ def test_gps_exceeds_odometer_rules():
     assert flag["facts"]["surplus_km"] == 90.0 and flag["unexplained_km"] is None
 
 
-def test_repeating_pattern_rule_does_what_the_design_says():
-    three_cycles = pattern_units("GGOGGOGGO")[:8]
-    flags = flags_of(three_cycles, "distance_repeating")
-    assert len(flags) == 1 and flags[0]["first_as_of"] == START + timedelta(days=7)
-    assert "distance_persistent" not in kinds(three_cycles)
-    assert "distance_repeating" not in kinds(pattern_units("GGOGGO"))
-    singles = pattern_units("GOOGOOGOOGOOGOOGOOGOO")
-    assert "distance_repeating" not in kinds(singles)
-    assert kinds(pattern_units("GGOGG")) == set()
-
-
 def test_episode_grows_and_closes():
     units = pattern_units("GGGGGG")
     flags = flags_of(units, "distance_persistent")
@@ -371,12 +360,8 @@ def test_wording_uses_only_numbers_from_facts():
     flag = flags_of(drip, "distance_cumulative")[0]
     text = flag_text(flag["code"], flag["facts"])
     assert numbers(text) <= fact_numbers(flag["facts"])
-    repeating = flags_of(pattern_units("GGOGGOGGO")[:8], "distance_repeating")[0]
-    text = flag_text(repeating["code"], repeating["facts"])
-    assert numbers(text) <= fact_numbers(repeating["facts"])
-    for flag in (repeating, flag):
-        text = flag_text(flag["code"], flag["facts"]).lower()
-        assert "theft" not in text and "steal" not in text and "driver" not in text
+    text = flag_text(flag["code"], flag["facts"]).lower()
+    assert "theft" not in text and "steal" not in text and "driver" not in text
 
 
 def test_paid_only_and_offline_wording():

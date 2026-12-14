@@ -1,3 +1,4 @@
+import math
 import statistics
 from bisect import bisect_left, bisect_right
 from datetime import date
@@ -16,14 +17,74 @@ def _minimum(unit, settings):
     return getattr(settings, MIN_KEY[unit])
 
 
+def _neighbours(series_points, when):
+    times = [p[0] for p in series_points]
+    high = bisect_right(times, when)
+    low = bisect_left(times, when)
+    before = series_points[high - 1] if high > 0 else None
+    after = series_points[low] if low < len(series_points) else None
+    return before, after
+
+
+def _event_conflict(figure, when, before, after, resets, settings):
+    tolerance = settings.tol_abs_km
+    if before is not None and not any(before[0] < moment <= when for moment in resets):
+        if figure < before[1] - tolerance:
+            return True
+        elapsed = max(1, math.ceil((when - before[0]).total_seconds() / 86400))
+        if figure - before[1] > settings.max_daily_km * elapsed:
+            return True
+    if after is not None and not any(when <= moment < after[0] for moment in resets):
+        if figure > after[1] + tolerance:
+            return True
+    return False
+
+
+def _judge_event_odometer(event, review, series_points, resets, settings):
+    before, after = _neighbours(series_points, event.occurred_at)
+    base = {
+        "odometer_before_km": None if before is None else before[1],
+        "odometer_after_km": None if after is None else after[1],
+    }
+    figure = event.odometer_km
+    if review is not None and review.status == "confirmed":
+        return {**base, "odometer_state": "confirmed", "odometer_used_km": figure}
+    if review is not None and review.status == "corrected" and review.corrected_km is not None:
+        figure = review.corrected_km
+        bad = _event_conflict(figure, event.occurred_at, before, after, resets, settings)
+        return {
+            **base,
+            "odometer_state": "conflict" if bad else "corrected",
+            "odometer_used_km": None if bad else figure,
+        }
+    bad = _event_conflict(figure, event.occurred_at, before, after, resets, settings)
+    return {
+        **base,
+        "odometer_state": "conflict" if bad else "ok",
+        "odometer_used_km": None if bad else figure,
+    }
+
+
 class _Walk:
-    def __init__(self, readings, events, resets, vehicle, settings):
+    def __init__(self, readings, events, resets, vehicle, settings, odometer_reviews=None):
         series = choose_series(readings)
-        points = [(r.recorded_at, r.reading_km, None) for r in readings if r.source == series]
+        series_points = sorted(
+            ((r.recorded_at, r.reading_km) for r in readings if r.source == series),
+            key=lambda p: p[0],
+        )
+        points = [(t, km, None) for t, km in series_points]
+        self.event_odometer = {}
         if series != "chip":
-            points += [
-                (e.occurred_at, e.odometer_km, e.id) for e in events if e.odometer_km is not None
-            ]
+            reviews = odometer_reviews or {}
+            for e in events:
+                if e.odometer_km is None:
+                    continue
+                outcome = _judge_event_odometer(
+                    e, reviews.get(e.id), series_points, resets, settings
+                )
+                self.event_odometer[e.id] = outcome
+                if outcome["odometer_used_km"] is not None:
+                    points.append((e.occurred_at, outcome["odometer_used_km"], e.id))
         points.sort(key=lambda p: (p[0], p[2] is not None))
         self.times = [p[0] for p in points]
         self.virtual = {p[2]: i for i, p in enumerate(points) if p[2] is not None}
@@ -335,10 +396,19 @@ def _held_in_span(held, opener, members, closed):
     ]
 
 
-def build_energy(events, reviews, readings, vehicle_events, vehicle, settings, latest_day):
+def build_energy(
+    events, reviews, readings, vehicle_events, vehicle, settings, latest_day, odometer_reviews=None
+):
     events = list(events)
     streams, quantity, info = _classify_events(events, list(reviews), vehicle, settings)
-    walk = _Walk(list(readings), events, reset_times(vehicle_events), vehicle, settings)
+    walk = _Walk(
+        list(readings),
+        events,
+        reset_times(vehicle_events),
+        vehicle,
+        settings,
+        {r.energy_event_id: r for r in (odometer_reviews or [])},
+    )
     hybrid = vehicle.energy_type == "hybrid"
     results = {}
     windows = []
@@ -352,7 +422,12 @@ def build_energy(events, reviews, readings, vehicle_events, vehicle, settings, l
             "distance_since_previous_km": None,
             "distance_uncertainty_km": None,
             "no_distance": False,
+            "odometer_state": None,
+            "odometer_used_km": None,
+            "odometer_before_km": None,
+            "odometer_after_km": None,
             **info[event.id],
+            **walk.event_odometer.get(event.id, {}),
         }
     ctx = {"vehicle": vehicle, "settings": settings, "latest_day": latest_day}
     for energy_type, stream in sorted(streams.items()):
@@ -433,3 +508,54 @@ def apply_overlay(days, windows, settings, hybrid=False):
                 row.update(state="problem", problem="energy_unverifiable")
         rows.append(row)
     return rows
+
+
+def baseline_check(windows, vehicle, settings, confirmation=None):
+    result = {
+        "state": "insufficient",
+        "own_efficiency": None,
+        "model_efficiency": vehicle.baseline_efficiency,
+        "efficiency_unit": vehicle.efficiency_unit,
+        "worse_share": None,
+        "windows_used": 0,
+        "measure_point": None,
+    }
+    if vehicle.energy_type == "hybrid":
+        return result
+    usable = [
+        w
+        for w in windows
+        if w["closed_at"] is not None
+        and w["state"] == "ok"
+        and not w["held_event_ids"]
+        and w["used_qty"] > 0
+        and w["distance_km"]
+    ]
+    result["windows_used"] = len(usable)
+    if len(usable) < settings.own_history_windows:
+        return result
+    points = {w["measure_point"] for w in usable}
+    if len(points) > 1:
+        return result
+    point = next(iter(points))
+    values = []
+    for w in usable:
+        factor = 1 + settings.ev_wall_loss if point in WALL_LIKE else 1
+        values.append(w["distance_km"] * factor / w["used_qty"])
+    own = statistics.median(values)
+    model = vehicle.baseline_efficiency
+    share = (model - own) / model if model else None
+    result.update(
+        own_efficiency=round(own, 4),
+        worse_share=None if share is None else round(share, 4),
+        measure_point=point if vehicle.energy_type == "ev" else None,
+        state="worse" if share is not None and share > settings.own_worse_pct else "none",
+    )
+    if (
+        result["state"] == "worse"
+        and confirmation is not None
+        and confirmation.own_efficiency
+        and (confirmation.own_efficiency - own) / confirmation.own_efficiency <= settings.own_worse_pct
+    ):
+        result["state"] = "confirmed"
+    return result

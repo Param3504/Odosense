@@ -1,3 +1,4 @@
+import statistics
 from datetime import timedelta
 
 from app.engine.explain import notice_text
@@ -14,7 +15,49 @@ def lost_gps(row, settings):
     return False
 
 
+def _usual_pool(rows, settings):
+    pool = {}
+    for row in rows:
+        if (
+            row.counts_for_persistence
+            and row.odo_km is not None
+            and not lost_gps(row, settings)
+            and not getattr(row, "settling", False)
+        ):
+            pool.setdefault(row.vehicle_id, []).append((row.day, row.odo_km))
+    return pool
+
+
+def _car_checks(entry, pool, settings):
+    checks = []
+    first = entry["run_start"] - timedelta(days=int(settings.usual_day_days))
+    for row in sorted(entry["affected"], key=lambda r: r.vehicle_id):
+        values = [
+            odo for day, odo in pool.get(row.vehicle_id, []) if first <= day < entry["run_start"]
+        ]
+        usual = None
+        multiple = None
+        high = None
+        if len(values) >= settings.usual_day_min_days and row.odo_km is not None:
+            usual = round(statistics.median(values), 1)
+            if usual > 0:
+                multiple = round(row.odo_km / usual, 2)
+                high = row.odo_km >= settings.held_odo_multiple * usual - 1e-9
+        checks.append(
+            {
+                "vehicle_id": row.vehicle_id,
+                "day": entry["day"].isoformat(),
+                "odo_km": None if row.odo_km is None else round(row.odo_km, 1),
+                "usual_day_km": usual if multiple is not None else None,
+                "multiple": multiple,
+                "high": high,
+            }
+        )
+    return checks
+
+
 def build_fleet(rows, settings, latest_day):
+    pool = _usual_pool(rows, settings)
     by_day = {}
     for row in rows:
         if row.counts_for_persistence:
@@ -39,6 +82,7 @@ def build_fleet(rows, settings, latest_day):
                 "vehicle_ids": sorted(r.vehicle_id for r in affected),
                 "cars_affected": len(affected),
                 "cars_assessed": count,
+                "affected": affected,
             }
         )
 
@@ -76,6 +120,7 @@ def build_fleet(rows, settings, latest_day):
                 "run_days": entry["run_days"],
                 "standing": standing,
                 "code": "gps_loss_" + entry["kind"],
+                "car_checks": _car_checks(entry, pool, settings) if entry["kind"] == "notice" else [],
                 "message": notice_text(
                     entry["kind"],
                     entry["cars_affected"],

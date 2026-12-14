@@ -560,22 +560,18 @@ def shortfall_units(units, indexes=None):
     return units
 
 
-def test_e1_cumulative_and_repeating_flags_carry_the_cause_unknown_sentence():
+def test_e1_cumulative_flags_carry_the_cause_unknown_sentence():
     drip = shortfall_units([unit(i, "ok", 8.0, odo=120.0) for i in range(7)], {1, 4})
     cumulative = [e for e in build_distance_flags(drip, Settings(), drip[-1]["day"], heartbeat=False)
                   if e["kind"] == "distance_cumulative"][0]
     assert cumulative["facts"]["gps_shortfall_days"] == 2 and cumulative["facts"]["heartbeat"] is False
     assert CAUSE in flag_text(cumulative["code"], cumulative["facts"])
-    units = shortfall_units(pattern_units("GGOGGOGGO")[:8])
-    repeating = [e for e in build_distance_flags(units, Settings(), units[-1]["day"], heartbeat=False)
-                 if e["kind"] == "distance_repeating"][0]
-    assert CAUSE in flag_text(repeating["code"], repeating["facts"])
-    with_beat = [e for e in build_distance_flags(units, Settings(), units[-1]["day"], heartbeat=True)
-                 if e["kind"] == "distance_repeating"][0]
+    with_beat = [e for e in build_distance_flags(drip, Settings(), drip[-1]["day"], heartbeat=True)
+                 if e["kind"] == "distance_cumulative"][0]
     assert CAUSE not in flag_text(with_beat["code"], with_beat["facts"])
-    plain = pattern_units("GGOGGOGGO")[:8]
+    plain = [unit(i, "ok", 8.0, odo=120.0) for i in range(7)]
     none = [e for e in build_distance_flags(plain, Settings(), plain[-1]["day"], heartbeat=False)
-            if e["kind"] == "distance_repeating"][0]
+            if e["kind"] == "distance_cumulative"][0]
     assert CAUSE not in flag_text(none["code"], none["facts"])
 
 
@@ -584,3 +580,235 @@ def test_e1_tracker_offline_text_has_no_cause_unknown_sentence():
     flag = [e for e in build_distance_flags(offline, Settings(), offline[-1]["day"], heartbeat=False)
             if e["kind"] == "tracker_offline"][0]
     assert CAUSE not in flag_text(flag["code"], flag["facts"])
+
+
+CHECK_START = date(2026, 11, 1)
+
+
+def add_series(session, owner, car, series, first=1000.0):
+    session.add(
+        OdometerReading(
+            owner_id=owner.id,
+            vehicle_id=car.id,
+            recorded_at=datetime.combine(CHECK_START - timedelta(days=1), datetime.min.time()) + timedelta(hours=12),
+            reading_km=first,
+        )
+    )
+    total = first
+    for i, (odo, gps) in enumerate(series):
+        noon = datetime.combine(CHECK_START + timedelta(days=i), datetime.min.time()) + timedelta(hours=12)
+        total += odo
+        session.add(OdometerReading(owner_id=owner.id, vehicle_id=car.id, recorded_at=noon, reading_km=total))
+        if gps:
+            session.add(
+                GpsTrip(
+                    owner_id=owner.id,
+                    vehicle_id=car.id,
+                    started_at=noon - timedelta(hours=4),
+                    ended_at=noon - timedelta(hours=3),
+                    distance_km=gps,
+                    source="platform",
+                )
+            )
+    session.flush()
+
+
+def outage_cars(session, series_list, now=datetime(2026, 12, 20, 9), extra=None, settings=None):
+    owner, first = seed_car(session)
+    cars = [first]
+    for i in range(1, len(series_list)):
+        car = Vehicle(
+            owner_id=owner.id,
+            registration=f"KA01AA00{i + 1:02d}",
+            model="Dzire",
+            energy_type="petrol",
+            baseline_efficiency=18,
+            efficiency_unit="km/l",
+        )
+        session.add(car)
+        session.flush()
+        cars.append(car)
+    for car, series in zip(cars, series_list):
+        add_series(session, owner, car, series)
+    if extra:
+        extra(session, owner, cars)
+    session.commit()
+    rebuild(session, owner.id, {c.id for c in cars}, None, now, "data_changed", settings=settings)
+    session.commit()
+    return owner, cars
+
+
+def outage_series(usual=10, outage_odo=300.0, count=3):
+    normal = [(100.0, 100.0)] * usual
+    return normal + [(outage_odo, 0.0)] * count
+
+
+def five_cars(first_outage_odo=300.0, usual=10):
+    return [outage_series(usual, first_outage_odo)] + [outage_series(usual, 100.0)] * 3 + [
+        [(100.0, 100.0)] * (usual + 3)
+    ]
+
+
+def checks_of(session):
+    return {n.day: {c["vehicle_id"]: c for c in n.car_checks} for n in notices_of(session) if n.kind == "notice"}
+
+
+def test_i3_car_checks_compare_each_held_day_with_the_cars_usual_day(session):
+    owner, cars = outage_cars(session, five_cars())
+    checks = checks_of(session)
+    assert len(checks) == 3
+    for by_car in checks.values():
+        first = by_car[cars[0].id]
+        assert first["odo_km"] == 300.0 and first["usual_day_km"] == 100.0
+        assert first["multiple"] == 3.0 and first["high"] is True
+        for car in cars[1:4]:
+            assert by_car[car.id]["high"] is False and by_car[car.id]["multiple"] == 1.0
+        assert cars[4].id not in by_car
+    flag = [f for f in stored_flags(session, cars[0]) if f.suppressed_by_notice][0]
+    assert flag.facts["held_days"] == 3 and flag.facts["held_high_days"] == 3
+    assert flag.facts["usual_day_km"] == 100.0 and flag.facts["held_odo_multiple"] == 2.0
+    assert (
+        "On 3 of the 3 held days the odometer showed at least 2 times this car's usual 100 km a day "
+        "while GPS was lost. The cause is unknown."
+    ) in flag.explanation
+    text = flag.explanation.lower()
+    for word in ("theft", "steal", "driver", "offline"):
+        assert word not in text
+    assert numbers(flag.explanation) <= fact_numbers(flag.facts)
+    quiet = [f for f in stored_flags(session, cars[1]) if f.suppressed_by_notice][0]
+    assert quiet.facts["held_high_days"] == 0 and "odometer showed at least" not in quiet.explanation
+
+
+def test_i3_a_car_without_enough_usual_days_has_none_and_says_so(session):
+    owner, cars = outage_cars(session, five_cars(usual=6))
+    for by_car in checks_of(session).values():
+        entry = by_car[cars[0].id]
+        assert entry["usual_day_km"] is None and entry["multiple"] is None and entry["high"] is None
+    flag = [f for f in stored_flags(session, cars[0]) if f.suppressed_by_notice][0]
+    assert "No usual day is known for this car yet" in flag.explanation
+    assert flag.facts["held_high_days"] == 0 and flag.facts["usual_day_km"] is None
+
+
+def history_rows(vehicle_id, normal, normal_odo=100.0, settling_days=()):
+    rows = []
+    for offset in range(normal):
+        r = row(vehicle_id, offset, odo_km=normal_odo)
+        r.settling = offset in settling_days
+        rows.append(r)
+    return rows
+
+
+def outage_rows(start, odo_by_car):
+    rows = []
+    for vehicle_id, odo in odo_by_car.items():
+        rows.append(row(vehicle_id, start, "tracker_offline", state="gap", odo_km=odo, gps_km=0.0))
+    return rows
+
+
+def first_check(rows, vehicle_id=1):
+    notices, _ = build_fleet(rows, Settings(), D0 + timedelta(days=60))
+    return [c for n in notices if n["kind"] == "notice" for c in n["car_checks"] if c["vehicle_id"] == vehicle_id][0]
+
+
+def test_i3_usual_day_excludes_settling_and_held_days_and_later_days():
+    rows = []
+    for vid in range(1, 6):
+        rows += history_rows(vid, 12, normal_odo=100.0)
+    rows += outage_rows(12, {1: 250.0, 2: 100.0, 3: 100.0, 4: 100.0})
+    rows.append(row(5, 12, odo_km=100.0))
+    for vid in range(1, 6):
+        for offset in range(13, 20):
+            rows.append(row(vid, offset, odo_km=900.0))
+    check = first_check(rows)
+    assert check["usual_day_km"] == 100.0 and check["multiple"] == 2.5 and check["high"] is True
+    settling_rows = []
+    for vid in range(1, 6):
+        settling_rows += history_rows(vid, 12, normal_odo=100.0, settling_days=range(4, 12) if vid == 1 else ())
+    settling_rows += outage_rows(12, {1: 250.0, 2: 100.0, 3: 100.0, 4: 100.0})
+    settling_rows.append(row(5, 12, odo_km=100.0))
+    assert first_check(settling_rows)["usual_day_km"] is None
+    earlier_held = []
+    for vid in range(1, 6):
+        earlier_held += history_rows(vid, 4, normal_odo=100.0)
+    for offset in range(4, 12):
+        earlier_held += outage_rows(offset, {1: 100.0, 2: 100.0, 3: 100.0, 4: 100.0})
+        earlier_held.append(row(5, offset, odo_km=100.0))
+    earlier_held += outage_rows(12, {1: 250.0, 2: 100.0, 3: 100.0, 4: 100.0})
+    earlier_held.append(row(5, 12, odo_km=100.0))
+    notices, _ = build_fleet(earlier_held, Settings(), D0 + timedelta(days=60))
+    last = [n for n in notices if n["day"] == D0 + timedelta(days=12)][0]
+    assert [c for c in last["car_checks"] if c["vehicle_id"] == 1][0]["usual_day_km"] is None
+
+
+def test_i3_a_car_whose_earlier_days_were_far_above_today_is_not_high():
+    rows = []
+    for vid in range(1, 6):
+        rows += history_rows(vid, 12, normal_odo=400.0 if vid == 1 else 100.0)
+    rows += outage_rows(12, {1: 150.0, 2: 100.0, 3: 100.0, 4: 100.0})
+    rows.append(row(5, 12, odo_km=100.0))
+    check = first_check(rows)
+    assert check["usual_day_km"] == 400.0 and check["high"] is False and check["multiple"] == 0.38
+
+
+def test_i3_the_boundary_is_at_or_above_the_multiple(session):
+    owner, cars = outage_cars(session, five_cars(first_outage_odo=200.0))
+    assert all(by_car[cars[0].id]["high"] is True for by_car in checks_of(session).values())
+
+
+def test_i3_just_below_the_multiple_is_not_high(session):
+    owner, cars = outage_cars(session, five_cars(first_outage_odo=199.0))
+    assert all(by_car[cars[0].id]["high"] is False for by_car in checks_of(session).values())
+
+
+def test_i3_the_report_lists_high_held_cars_first_and_does_not_count_them_flagged(client, auth):
+    with client.session_factory() as s:
+        owner = s.scalars(select(Owner)).one()
+        s.add(TripSource(owner_id=owner.id, name="platform", coverage="all_movement"))
+        s.flush()
+        series_list = [outage_series(10, 100.0)] * 3 + [outage_series(10, 300.0), [(100.0, 100.0)] * 13]
+        cars = []
+        for i, series in enumerate(series_list):
+            car = Vehicle(owner_id=owner.id, registration=f"KA01AA00{i + 1:02d}", model="Dzire",
+                          energy_type="petrol", baseline_efficiency=18, efficiency_unit="km/l")
+            s.add(car)
+            s.flush()
+            cars.append(car)
+            add_series(s, owner, car, series)
+        high_id = cars[3].id
+        s.commit()
+        rebuild(s, owner.id, {c.id for c in cars}, None, datetime(2026, 12, 20, 9), "data_changed")
+        s.commit()
+    body = client.get("/fleet/report", headers=auth).json()
+    notice = [n for n in body["notices"] if n["kind"] == "notice"][0]
+    assert notice["car_checks"][0]["vehicle_id"] == high_id and notice["car_checks"][0]["high"] is True
+    assert "usual 100 km a day" in notice["car_checks"][0]["text"]
+    assert all(c["high"] is not True for c in notice["car_checks"][1:])
+    assert body["checks"]["held_odometer_high"] == [high_id]
+    by_id = {c["vehicle_id"]: c for c in body["cars"]}
+    assert by_id[high_id]["flagged"] is False
+    assert body["cars_flagged"] == 0
+    assert any(f["suppressed_by_notice"] for f in by_id[high_id]["flags"])
+    listed = client.get("/fleet/notices", headers=auth).json()
+    assert listed[0]["car_checks"]
+
+
+def test_i3_energy_flags_for_a_held_car_are_not_held(session):
+    def fills(s, owner, cars):
+        add_event(s, owner, cars[0], datetime(2026, 11, 12, 13), 20, odo=2600)
+        add_event(s, owner, cars[0], datetime(2026, 11, 12, 14), 20, odo=2600)
+
+    owner, cars = outage_cars(session, five_cars(), extra=fills)
+    flags = list(session.scalars(select(Flag).where(Flag.vehicle_id == cars[0].id)))
+    energy = [f for f in flags if f.kind == "energy_without_distance"]
+    assert energy and all(f.suppressed_by_notice is False for f in energy)
+    assert any(f.suppressed_by_notice for f in flags if f.kind == "distance_persistent")
+
+
+def test_i3_the_new_settings_have_ranges(client, auth):
+    items = {i["key"]: i for i in client.get("/settings", headers=auth).json()}
+    assert (items["held_odo_multiple"]["min"], items["held_odo_multiple"]["max"]) == (1.2, 10)
+    assert (items["usual_day_days"]["min"], items["usual_day_days"]["max"]) == (7, 90)
+    assert (items["usual_day_min_days"]["min"], items["usual_day_min_days"]["max"]) == (3, 28)
+    assert client.put("/settings", json={"held_odo_multiple": 1.0}, headers=auth).status_code == 422
+    cross = client.put("/settings", json={"usual_day_min_days": 20, "usual_day_days": 10}, headers=auth)
+    assert cross.status_code == 422

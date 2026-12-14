@@ -3,7 +3,6 @@ from datetime import timedelta
 DAY_KINDS = (
     "distance_persistent",
     "distance_cumulative",
-    "distance_repeating",
     "tracker_offline",
     "odometer_problem",
     "gps_exceeds_odometer",
@@ -11,13 +10,11 @@ DAY_KINDS = (
 HOLDABLE_KINDS = (
     "distance_persistent",
     "distance_cumulative",
-    "distance_repeating",
     "tracker_offline",
 )
 CODES = {
     "distance_persistent": "persistent",
     "distance_cumulative": "slow_surplus",
-    "distance_repeating": "repeating",
     "tracker_offline": "tracker_offline",
     "odometer_problem": "odometer_problem",
     "gps_exceeds_odometer": "gps_exceeds_odometer",
@@ -26,6 +23,7 @@ CODES = {
     "energy_unverifiable": "energy_unverifiable",
     "energy_event_held": "energy_event_held",
 }
+WATCH_KINDS = ("distance_cumulative",)
 MIN_BY_UNIT = {"litre": "energy_min_litre", "kg": "energy_min_kg", "kWh": "energy_min_kwh"}
 
 
@@ -115,21 +113,6 @@ def _cumulative(counting, i, settings):
     return lean, {"window_units": len(window)}
 
 
-def _repeating(counting, i, settings):
-    d = counting[i]["day"]
-    window = [u for u in counting[: i + 1] if _age(d, u) < settings.repeat_window_days]
-    gaps = [u for u in window if u["state"] == "gap"]
-    if len(gaps) < settings.repeat_min_gap_days:
-        return None
-    if len(gaps) / len(window) < settings.repeat_share:
-        return None
-    if sum(u["excess_km"] or 0 for u in gaps) < settings.cum_min_km:
-        return None
-    if _persistent(counting, i, settings) is not None:
-        return None
-    return gaps, {"gap_units": len(gaps), "counting_units": len(window)}
-
-
 def _offline(counting, i, settings):
     d = counting[i]["day"]
     window = [
@@ -165,7 +148,7 @@ def _episodes(kind, hits, settings, latest_day, facts_for):
         extra = group[-1][2]
         facts = facts_for(units, extra)
         km = None
-        if kind in ("distance_persistent", "distance_cumulative", "distance_repeating", "tracker_offline"):
+        if kind in ("distance_persistent", "distance_cumulative", "tracker_offline"):
             km = _r1(sum(u["excess_km"] or 0 for u in units))
             facts["unexplained_km"] = km
         reference = latest_day or last
@@ -200,9 +183,62 @@ def _episodes(kind, hits, settings, latest_day, facts_for):
                 "status": "open" if (reference - last).days < settings.episode_close_days else "ended",
                 "suppressed_by_notice": False,
                 "held_state": None,
+                "tier": "flag",
+                "promotion_reason": None,
+                "promoted_on": None,
             }
         )
     return episodes
+
+
+def _promotion(episode, settings, steady):
+    first = episode["first_as_of"]
+    last = episode["last_as_of"]
+    needed = int(settings.watch_promote_days)
+    if steady and steady.get("status") == "proposed":
+        needed *= int(settings.watch_ratio_factor)
+    persisted = first + timedelta(days=needed - 1)
+    if persisted > last:
+        persisted = None
+    grew = None
+    figures = sorted(episode["figures"], key=lambda f: f["day"])
+    window = int(settings.window_days)
+    if figures:
+        origin = figures[0]["day"]
+        early = sum(f["value"] for f in figures if (f["day"] - origin).days < window)
+        if early > 0:
+            day = first + timedelta(days=2 * window - 1)
+            while day <= last:
+                late = sum(f["value"] for f in figures if f["day"] <= day and (day - f["day"]).days < window)
+                if late >= settings.watch_growth_mult * early:
+                    grew = day
+                    break
+                day += timedelta(days=1)
+    options = [(d, r) for d, r in ((persisted, "persisted"), (grew, "grew")) if d is not None]
+    if not options:
+        return None, None, needed
+    day, reason = min(options, key=lambda o: o[0])
+    return day, reason, needed
+
+
+def apply_tier(episode, settings, steady):
+    if episode["kind"] not in WATCH_KINDS:
+        return
+    day, reason, needed = _promotion(episode, settings, steady)
+    facts = episode["facts"]
+    facts["watch_days"] = (episode["last_as_of"] - episode["first_as_of"]).days + 1
+    facts["watch_promote_days"] = needed
+    facts["persistence_days"] = int(settings.persistence_days)
+    episode["promoted_on"] = day
+    episode["promotion_reason"] = reason
+    if day is None:
+        episode["tier"] = "watch"
+        facts["tier"] = "watch"
+    else:
+        episode["tier"] = "flag"
+        facts["tier"] = "flag"
+        facts["promotion_reason"] = reason
+        facts["promotion_days"] = (day - episode["first_as_of"]).days + 1
 
 
 def _steady_facts(steady):
@@ -210,13 +246,21 @@ def _steady_facts(steady):
         return {}
     applied = steady.get("confirmed_ratio")
     if applied is not None:
-        return {"steady_ratio_applied": applied, "steady_ratio_applied_pct": round(applied * 100, 1)}
+        facts = {"steady_ratio_applied": applied, "steady_ratio_applied_pct": round(applied * 100, 1)}
+        if steady.get("ignored_km_week") is not None:
+            facts["steady_ratio_ignored_km_week"] = steady["ignored_km_week"]
+        if steady.get("review_state") in ("due", "outside_band"):
+            facts["steady_ratio_review"] = steady["review_state"]
+        return facts
     if steady.get("status") == "proposed" and steady.get("proposed_ratio") is not None:
-        return {
+        facts = {
             "steady_ratio_proposed": steady["proposed_ratio"],
             "steady_ratio_proposed_pct": round(steady["proposed_ratio"] * 100, 1),
             "steady_ratio_days": steady["days_used"],
         }
+        if steady.get("proposed_ignored_km_week") is not None:
+            facts["steady_ratio_proposed_ignored_km_week"] = steady["proposed_ignored_km_week"]
+        return facts
     return {}
 
 
@@ -230,7 +274,7 @@ def _distance_facts(kind, settings, heartbeat, steady=None):
             "held": False,
             "subject": None,
         }
-        if kind in ("distance_persistent", "distance_cumulative", "distance_repeating"):
+        if kind in ("distance_persistent", "distance_cumulative"):
             facts.update(
                 heartbeat=heartbeat,
                 gps_shortfall_days=sum(1 for u in units if u["problem"] == "gps_shortfall"),
@@ -240,12 +284,6 @@ def _distance_facts(kind, settings, heartbeat, steady=None):
             facts.update(tol_abs_km=settings.tol_abs_km, tol_pct=settings.tol_pct)
         elif kind == "distance_cumulative":
             facts.update(window_days=settings.window_days)
-        elif kind == "distance_repeating":
-            facts.update(
-                gap_units=extra["gap_units"],
-                window_days=settings.repeat_window_days,
-                persistence_days=settings.persistence_days,
-            )
         elif kind == "tracker_offline":
             facts.update(days=len(units), heartbeat=heartbeat)
         return facts
@@ -288,7 +326,6 @@ def build_distance_flags(units, settings, latest_day, heartbeat=True, shadow=Fal
     rules = (
         ("distance_persistent", _persistent),
         ("distance_cumulative", _cumulative),
-        ("distance_repeating", _repeating),
         ("tracker_offline", _offline),
     )
     for kind, rule in rules:
@@ -301,7 +338,10 @@ def build_distance_flags(units, settings, latest_day, heartbeat=True, shadow=Fal
             if isinstance(result, tuple):
                 result, extra = result
             hits.append((unit["day"], result, extra))
-        episodes += _episodes(kind, hits, settings, latest_day, _distance_facts(kind, settings, heartbeat, steady))
+        found = _episodes(kind, hits, settings, latest_day, _distance_facts(kind, settings, heartbeat, steady))
+        for episode in found:
+            apply_tier(episode, settings, steady)
+        episodes += found
     if shadow:
         return episodes
 
@@ -349,6 +389,9 @@ def _energy_episode(kind, subject, first, last, window_start, window_end, status
         "status": status,
         "suppressed_by_notice": False,
         "held_state": None,
+        "tier": "flag",
+        "promotion_reason": None,
+        "promoted_on": None,
     }
     base.update(values)
     base["facts"]["subject"] = subject

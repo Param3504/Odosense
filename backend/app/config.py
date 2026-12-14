@@ -34,9 +34,6 @@ class Settings:
     energy_dup_minutes: float = 30
     energy_net_pct: float = 0.25
     cum_min_units: float = 6
-    repeat_window_days: float = 9
-    repeat_share: float = 0.6
-    repeat_min_gap_days: float = 6
     episode_close_days: float = 3
     notice_standing_days: float = 7
     checked_growth_pct: float = 0.5
@@ -47,6 +44,15 @@ class Settings:
     steady_ratio_max: float = 0.20
     steady_ratio_band: float = 0.04
     steady_ratio_stable: float = 0.7
+    watch_promote_days: float = 21
+    watch_ratio_factor: float = 2
+    watch_growth_mult: float = 1.5
+    ratio_review_days: float = 60
+    ratio_ignore_days: float = 28
+    held_odo_multiple: float = 2.0
+    usual_day_days: float = 28
+    usual_day_min_days: float = 7
+    own_worse_pct: float = 0.10
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -80,9 +86,6 @@ SETTING_RANGES = {
     "energy_open_days": (7, 90, True),
     "energy_dup_minutes": (0, 240, True),
     "energy_net_pct": (0.05, 0.50, False),
-    "repeat_window_days": (6, 30, True),
-    "repeat_share": (0.5, 0.9, False),
-    "repeat_min_gap_days": (4, 15, True),
     "episode_close_days": (1, 14, True),
     "notice_standing_days": (2, 60, True),
     "checked_growth_pct": (0.1, 2.0, False),
@@ -93,6 +96,15 @@ SETTING_RANGES = {
     "steady_ratio_max": (0.05, 0.30, False),
     "steady_ratio_band": (0.01, 0.10, False),
     "steady_ratio_stable": (0.5, 1.0, False),
+    "watch_promote_days": (7, 90, True),
+    "watch_ratio_factor": (1, 4, True),
+    "watch_growth_mult": (1.2, 5, False),
+    "ratio_review_days": (14, 365, True),
+    "ratio_ignore_days": (7, 90, True),
+    "held_odo_multiple": (1.2, 10, False),
+    "usual_day_days": (7, 90, True),
+    "usual_day_min_days": (3, 28, True),
+    "own_worse_pct": (0.03, 0.40, False),
 }
 
 READ_ONLY_KEYS = ("max_vehicles",)
@@ -101,7 +113,8 @@ CROSS_RULES = (
     ("persistence_days", "window_days", "at most"),
     ("offline_flag_days", "window_days", "at most"),
     ("cum_min_units", "window_days", "at most"),
-    ("repeat_window_days", "window_days", "at least"),
+    ("usual_day_min_days", "usual_day_days", "at most"),
+    ("watch_promote_days", "window_days", "at least"),
 )
 
 
@@ -178,23 +191,6 @@ def validate_settings(current: dict, changes: dict):
                     {
                         "key": blamed,
                         "message": f"{first} must be {relation} {second} ({_plain(b)}), got {_plain(a)}",
-                        "min": SETTING_RANGES[blamed][0],
-                        "max": SETTING_RANGES[blamed][1],
-                        "got": changes[blamed],
-                    }
-                )
-        a = effective.repeat_min_gap_days
-        b = effective.repeat_window_days
-        if a >= b:
-            blamed = "repeat_min_gap_days" if "repeat_min_gap_days" in changes else "repeat_window_days"
-            if blamed in changes:
-                errors.append(
-                    {
-                        "key": blamed,
-                        "message": (
-                            f"repeat_min_gap_days must be less than repeat_window_days ({_plain(b)}),"
-                            f" got {_plain(a)}"
-                        ),
                         "min": SETTING_RANGES[blamed][0],
                         "max": SETTING_RANGES[blamed][1],
                         "got": changes[blamed],

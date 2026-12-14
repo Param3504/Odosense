@@ -9,6 +9,8 @@ from app.auth import current_owner
 from app.db import get_session
 from app.models import (
     UNIT_FOR_EFFICIENCY,
+    BaselineCheck,
+    BaselineConfirmation,
     DailyReconciliation,
     DayRevision,
     EnergyEvent,
@@ -59,6 +61,12 @@ def shape_steady(session: Session, vehicle: Vehicle) -> dict:
         "confirmed_ratio": confirmation.ratio if confirmation else None,
         "confirmed_at": confirmation.confirmed_at.isoformat() if confirmation else None,
         "note": confirmation.note if confirmation else None,
+        "proposed_ignored_km_week": stored.proposed_ignored_km_week if stored else None,
+        "ignored_km_week": stored.ignored_km_week if stored and confirmation else None,
+        "review_state": stored.review_state if stored and confirmation else "none",
+        "reviewed_at": confirmation.reviewed_at.isoformat()
+        if confirmation and confirmation.reviewed_at
+        else None,
     }
 
 
@@ -327,6 +335,120 @@ def confirm_steady_ratio(
     session.commit()
     rebuild(
         session, owner.id, {vehicle.id}, None, now, "data_changed", change_note="steady ratio confirmed"
+    )
+    return shape_steady(session, vehicle)
+
+
+def shape_baseline(session: Session, vehicle: Vehicle) -> dict:
+    stored = session.scalars(select(BaselineCheck).where(BaselineCheck.vehicle_id == vehicle.id)).first()
+    confirmation = session.scalars(
+        select(BaselineConfirmation).where(BaselineConfirmation.vehicle_id == vehicle.id)
+    ).first()
+    return {
+        "state": stored.state if stored else "none",
+        "own_efficiency": stored.own_efficiency if stored else None,
+        "model_efficiency": stored.model_efficiency if stored else None,
+        "efficiency_unit": stored.efficiency_unit if stored else vehicle.efficiency_unit,
+        "worse_share": stored.worse_share if stored else None,
+        "windows_used": stored.windows_used if stored else 0,
+        "measure_point": stored.measure_point if stored else None,
+        "computed_on": stored.computed_on.isoformat() if stored and stored.computed_on else None,
+        "confirmed_efficiency": stored.confirmed_efficiency if stored else None,
+        "confirmed_at": confirmation.confirmed_at.isoformat() if confirmation else None,
+        "note": confirmation.note if confirmation else None,
+    }
+
+
+@router.get("/vehicles/{vehicle_id}/baseline")
+def get_baseline(
+    vehicle_id: int,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    return shape_baseline(session, owned_vehicle(session, owner, vehicle_id))
+
+
+@router.post("/vehicles/{vehicle_id}/baseline/confirm")
+def confirm_baseline(
+    vehicle_id: int,
+    body: SteadyConfirm | None = None,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    stored = session.scalars(select(BaselineCheck).where(BaselineCheck.vehicle_id == vehicle.id)).first()
+    if stored is None or stored.state not in ("worse", "confirmed") or stored.own_efficiency is None:
+        raise HTTPException(status_code=409, detail="nothing to confirm")
+    now = now_ist()
+    existing = session.scalars(
+        select(BaselineConfirmation).where(BaselineConfirmation.vehicle_id == vehicle.id)
+    ).first()
+    note = body.note if body else None
+    if existing is None:
+        session.add(
+            BaselineConfirmation(
+                owner_id=owner.id,
+                vehicle_id=vehicle.id,
+                own_efficiency=stored.own_efficiency,
+                efficiency_unit=stored.efficiency_unit,
+                confirmed_at=now,
+                note=note,
+            )
+        )
+    else:
+        existing.own_efficiency = stored.own_efficiency
+        existing.efficiency_unit = stored.efficiency_unit
+        existing.confirmed_at = now
+        existing.note = note
+    session.commit()
+    rebuild(session, owner.id, {vehicle.id}, None, now, "data_changed")
+    return shape_baseline(session, vehicle)
+
+
+@router.delete("/vehicles/{vehicle_id}/baseline")
+def remove_baseline(
+    vehicle_id: int,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    existing = session.scalars(
+        select(BaselineConfirmation).where(BaselineConfirmation.vehicle_id == vehicle.id)
+    ).first()
+    if existing is None:
+        raise HTTPException(status_code=404, detail="no confirmed baseline")
+    session.delete(existing)
+    session.commit()
+    rebuild(session, owner.id, {vehicle.id}, None, now_ist(), "data_changed")
+    return shape_baseline(session, vehicle)
+
+
+@router.post("/vehicles/{vehicle_id}/steady-ratio/review")
+def review_steady_ratio(
+    vehicle_id: int,
+    body: SteadyConfirm | None = None,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    stored = session.scalars(select(SteadyRatio).where(SteadyRatio.vehicle_id == vehicle.id)).first()
+    confirmation = session.scalars(
+        select(SteadyRatioConfirmation).where(SteadyRatioConfirmation.vehicle_id == vehicle.id)
+    ).first()
+    if confirmation is None or stored is None:
+        raise HTTPException(status_code=409, detail="no confirmed ratio to review")
+    if stored.review_state == "outside_band":
+        raise HTTPException(
+            status_code=409,
+            detail="the ratio moved: confirm the new figure or remove the old one",
+        )
+    if stored.review_state != "due":
+        raise HTTPException(status_code=409, detail="nothing to review: the review is not due")
+    now = now_ist()
+    confirmation.reviewed_at = now
+    session.commit()
+    rebuild(
+        session, owner.id, {vehicle.id}, None, now, "data_changed", change_note="steady ratio reviewed"
     )
     return shape_steady(session, vehicle)
 

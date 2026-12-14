@@ -68,6 +68,14 @@ def test_planted_and_honest_cars_behave_as_planted():
     assert len(run["notices"]) == 3
 
 
+def test_outage_cover_is_held_and_described_in_every_seed():
+    scores = full_score()
+    cover = scores["outage_cover"]
+    assert cover["held"] == len(SEEDS) and cover["held_with_sentence"] == len(SEEDS)
+    assert cover["other_held_with_sentence"] == 0 and cover["other_held_flags"] > 0
+    assert scores["tiered"]["T (S1 with tiers)"]["honest_flags"] <= scores["rulesets"]["S1"]["honest_flags"]
+
+
 def test_the_runner_returns_plain_integers_and_repeats_exactly():
     first = score((1, 2))
     second = score((1, 2))
@@ -79,7 +87,7 @@ def test_the_runner_returns_plain_integers_and_repeats_exactly():
             assert isinstance(car["detected"], int) and isinstance(car["flags_before_leak"], int)
     for item in first["late_data"].values():
         assert all(isinstance(v, int) for v in item.values())
-    assert set(first["rulesets"]) == {"S0", "S1", "S2", "S0 persistence 2", "S0 persistence 4"}
+    assert set(first["rulesets"]) == {"S0", "S1", "S0 persistence 2", "S0 persistence 4"}
     assert first["days"] == DAYS
 
 
@@ -94,8 +102,7 @@ def test_results_file_matches_the_measured_numbers_and_states_the_limits():
         assert key in text
     rs = scores["rulesets"]
     assert _compare("distance_cumulative (S1)", "S1", "S0", rs) in text
-    assert _compare("distance_repeating (S2)", "S2", "S0", rs) in text
-    assert _compare("distance_repeating added to distance_cumulative (S2)", "S2", "S1", rs) in text
+    assert "## Watch tier (EC-036)" in text and "## distance_repeating removed" in text
     assert "A confirmed ratio hides a drip of the same size" in text
     assert "The data are synthetic" in text
     assert "Flags before" in text and "Withdrawn after being shown" in text

@@ -9,7 +9,8 @@ from app.engine.energy import build_energy
 from app.engine.explain import CAUSE_UNKNOWN_TEXT, flag_text
 from app.engine.fleet import build_fleet
 from app.engine.ratio import propose_ratio
-from app.services.flags import _episodes_for, _overlaps
+from app.engine.flagging import WATCH_KINDS
+from app.services.flags import _episodes_for, _overlaps, held_checks
 from app.services.rebuild import _mark_settling
 
 START = date(2026, 9, 1)
@@ -36,17 +37,17 @@ CARS = (
     ("theft_energy", "planted", 14),
     ("outage_gap", "planted", 20),
     ("no_heartbeat_short", "planted", 10),
+    ("outage_cover", "cover", None),
 )
 
 RULESETS = {
     "S0": ("distance_persistent",),
     "S1": ("distance_persistent", "distance_cumulative"),
-    "S2": ("distance_persistent", "distance_cumulative", "distance_repeating"),
 }
+TIERED = {"S0": "S0", "T (S1 with tiers)": "S1"}
 SCORED = (
     ("S0", "S0", 3),
     ("S1", "S1", 3),
-    ("S2", "S2", 3),
     ("S0 persistence 2", "S0", 2),
     ("S0 persistence 4", "S0", 4),
 )
@@ -69,6 +70,11 @@ def _day_values(name, rng, i):
         odo = round(rng.uniform(100, 200), 1)
         base = 0.93 if name == "honest_7pct" else 0.88
         return odo, odo * (base + rng.gauss(0, 0.01))
+    if name == "outage_cover":
+        odo = round(rng.uniform(140, 160), 1)
+        if i in OUTAGE:
+            odo = round(odo * 3, 1)
+        return odo, odo - noise
     if name == "paid_control":
         odo = round(rng.uniform(100, 200), 1)
         return odo, min(odo, odo * (0.75 + rng.gauss(0, 0.03)))
@@ -228,6 +234,10 @@ def run_fleet(fleet, settings, as_of=DAYS - 1, arrival_limit=DAYS, now=None, rat
             settings,
             latest,
         )
+        if car.name in ratios:
+            proposal = {**proposal, "status": "confirmed", "confirmed_ratio": ratios[car.name]}
+        else:
+            proposal = {**proposal, "confirmed_ratio": None}
         _mark_settling(days, intervals, settings, now)
         rows = [
             SimpleNamespace(vehicle_id=car.id, interval_id=d["interval_index"], fleet_hold=None, **d)
@@ -239,15 +249,17 @@ def run_fleet(fleet, settings, as_of=DAYS - 1, arrival_limit=DAYS, now=None, rat
     for row in all_rows:
         row.fleet_hold = holds.get((row.vehicle_id, row.day))
     notice_open = any(n["kind"] == "notice" and n["day"] == latest for n in notices)
+    checks = held_checks(notices)
     output = {"notices": [n for n in notices if n["kind"] == "notice"], "cars": {}}
     for name, (car, rows, intervals, proposal, readings, heartbeat) in built.items():
         windows, results = _windows(car, settings, latest, readings)
         episodes, _ = _episodes_for(
             car.vehicle,
-            (rows, [SimpleNamespace(**i) for i in intervals], windows, results, heartbeat, None),
+            (rows, [SimpleNamespace(**i) for i in intervals], windows, results, heartbeat, proposal),
             settings,
             latest,
             notice_open,
+            checks,
         )
         output["cars"][name] = {"episodes": episodes, "proposal": proposal}
     return output
@@ -282,6 +294,109 @@ def _measure(result, fleet_by_name, kinds):
         if e["kind"] in kinds and e["suppressed_by_notice"]
     )
     return {"planted": planted, "honest": honest, "ratio": ratio, "held": held}
+
+
+def _flag_day(episode):
+    if episode["kind"] in WATCH_KINDS:
+        return episode["promoted_on"]
+    return episode["first_as_of"]
+
+
+def _tier_measure(result, kinds):
+    planted = {}
+    for name in PLANTED:
+        live = _live(result["cars"][name]["episodes"], kinds)
+        leak = START + timedelta(days=LEAK_DAY[name])
+        flags = [e for e in live if e["tier"] == "flag"]
+        flag_days = [_flag_day(e) for e in flags]
+        spans = [(e["last_as_of"] - e["first_as_of"]).days + 1 for e in live if e["kind"] in WATCH_KINDS]
+        planted[name] = {
+            "span": max(spans) if spans else 0,
+            "flag": 1 if flags else 0,
+            "any": 1 if live else 0,
+            "days_watch": (min(e["first_as_of"] for e in live) - leak).days if live else None,
+            "days_flag": (min(flag_days) - leak).days if flags else None,
+        }
+    honest = {}
+    for name in HONEST + RATIO:
+        live = _live(result["cars"][name]["episodes"], kinds)
+        honest[name] = {
+            "flags": sum(1 for e in live if e["tier"] == "flag"),
+            "watch": sum(1 for e in live if e["tier"] == "watch"),
+        }
+    return {"planted": planted, "honest": honest}
+
+
+def _tier_add(total, measured, seed):
+    for name, item in measured["planted"].items():
+        slot = total["planted"][name]
+        slot["flag"] += item["flag"]
+        slot["any"] += item["any"]
+        slot["span"] = max(slot["span"], item["span"])
+        if item["flag"]:
+            slot["flag_seeds"].append(seed)
+        if item["any"]:
+            slot["any_seeds"].append(seed)
+        if item["days_watch"] is not None:
+            slot["days_watch"].append(item["days_watch"])
+        if item["days_flag"] is not None:
+            slot["days_flag"].append(item["days_flag"])
+    for name, item in measured["honest"].items():
+        slot = total["honest"][name]
+        slot["flags"] += item["flags"]
+        slot["watch"] += item["watch"]
+        slot["cars_flagged"] += 1 if item["flags"] else 0
+
+
+def _tier_empty():
+    return {
+        "planted": {
+            name: {"span": 0, "flag": 0, "any": 0, "flag_seeds": [], "any_seeds": [], "days_watch": [], "days_flag": []}
+            for name in PLANTED
+        },
+        "honest": {name: {"flags": 0, "watch": 0, "cars_flagged": 0} for name in HONEST + RATIO},
+    }
+
+
+def _mean(values):
+    return round(sum(values) / len(values), 2) if values else None
+
+
+def _tier_finish(total, seeds):
+    planted = {}
+    for name, slot in total["planted"].items():
+        planted[name] = {
+            "max_span": slot["span"],
+            "flag": slot["flag"],
+            "any": slot["any"],
+            "flag_seeds": list(slot["flag_seeds"]),
+            "any_seeds": list(slot["any_seeds"]),
+            "mean_days_watch": _mean(slot["days_watch"]),
+            "mean_days_flag": _mean(slot["days_flag"]),
+        }
+    honest = {name: dict(slot) for name, slot in total["honest"].items()}
+    car_weeks = len(HONEST) * WEEKS * len(seeds)
+    plain = {n: honest[n] for n in HONEST}
+    flags = sum(v["flags"] for v in plain.values())
+    watch = sum(v["watch"] for v in plain.values())
+    all_days_watch = [d for slot in total["planted"].values() for d in slot["days_watch"]]
+    all_days_flag = [d for slot in total["planted"].values() for d in slot["days_flag"]]
+    return {
+        "planted": planted,
+        "detected_flag": sum(p["flag"] for p in planted.values()),
+        "detected_any": sum(p["any"] for p in planted.values()),
+        "possible": len(PLANTED) * len(seeds),
+        "mean_days_watch": _mean(all_days_watch),
+        "mean_days_flag": _mean(all_days_flag),
+        "honest": honest,
+        "honest_flags": flags,
+        "honest_watch": watch,
+        "honest_flags_per_car_week": round(flags / car_weeks, 4),
+        "honest_watch_per_car_week": round(watch / car_weeks, 4),
+        "honest_cars_flagged": sum(v["cars_flagged"] for v in plain.values()),
+        "honest_car_seeds": len(HONEST) * len(seeds),
+        "honest_car_weeks": car_weeks,
+    }
 
 
 def _empty_total():
@@ -397,7 +512,9 @@ def score(seeds=SEEDS):
     }
     outage = {"notices": 0, "held_flags_on_outage_gap": 0, "flagged_not_held": 0}
     energy = {"theft_energy_gap": 0, "honest_energy_gap": 0}
+    cover = {"held_with_sentence": 0, "held": 0, "other_held_with_sentence": 0, "other_held_flags": 0}
     cause = {"flags": 0, "with_sentence": 0}
+    tiered = {label: _tier_empty() for label in TIERED}
     for seed in seeds:
         fleet = make_fleet(seed)
         by_name = {c.name: c for c in fleet}
@@ -407,14 +524,31 @@ def score(seeds=SEEDS):
         for label, ruleset, persistence in SCORED:
             _add(totals[label], _measure(runs[persistence], by_name, RULESETS[ruleset]))
         main = runs[3]
+        for label, ruleset in TIERED.items():
+            _tier_add(tiered[label], _tier_measure(main, RULESETS[ruleset]), seed)
         outage["notices"] += len(main["notices"])
         gap_episodes = main["cars"]["outage_gap"]["episodes"]
         outage["held_flags_on_outage_gap"] += sum(1 for e in gap_episodes if e["suppressed_by_notice"])
         outage["flagged_not_held"] += 1 if _live(gap_episodes, RULESETS["S0"]) else 0
+        seed_held = False
+        seed_sentence = False
+        for name, item in main["cars"].items():
+            for e in item["episodes"]:
+                if not e["suppressed_by_notice"] or e["kind"] not in ("distance_persistent", "distance_cumulative"):
+                    continue
+                sentence = "odometer showed at least" in flag_text(e["code"], e["facts"])
+                if name == "outage_cover":
+                    seed_held = True
+                    seed_sentence = seed_sentence or sentence
+                else:
+                    cover["other_held_flags"] += 1
+                    cover["other_held_with_sentence"] += 1 if sentence else 0
+        cover["held"] += 1 if seed_held else 0
+        cover["held_with_sentence"] += 1 if seed_sentence else 0
         energy["theft_energy_gap"] += 1 if any(e["kind"] == "energy_gap" for e in main["cars"]["theft_energy"]["episodes"]) else 0
         energy["honest_energy_gap"] += sum(1 for e in main["cars"]["honest_dropouts"]["episodes"] if e["kind"] == "energy_gap")
         for episode in main["cars"]["no_heartbeat_short"]["episodes"]:
-            if episode["kind"] in RULESETS["S2"] and not episode["suppressed_by_notice"]:
+            if episode["kind"] in RULESETS["S1"] and not episode["suppressed_by_notice"]:
                 cause["flags"] += 1
                 if CAUSE_UNKNOWN_TEXT.strip() in flag_text(episode["code"], episode["facts"]):
                     cause["with_sentence"] += 1
@@ -456,10 +590,12 @@ def score(seeds=SEEDS):
         "settings": {f.name: getattr(base, f.name) for f in fields(base)},
         "days": DAYS,
         "rulesets": rulesets,
+        "tiered": {label: _tier_finish(tiered[label], seeds) for label in TIERED},
         "late_data": late,
         "steady_ratio": steady,
         "drip_with_ratio": drip,
         "outage": outage,
+        "outage_cover": cover,
         "energy": energy,
         "cause_unknown": cause,
     }
@@ -494,6 +630,97 @@ def _compare(name, a_label, b_label, rs):
     )
 
 
+REPEATING_DECISION = (
+    "## distance_repeating removed",
+    "",
+    "The removal criterion was written before this run (ARCHITECTURE 6.17 and test I1-11): remove the rule if the "
+    "S2 rule set with tiers (T plus distance_repeating) detects no planted car-seed that T does not and has no fewer "
+    "honest flags and honest watch rows. S2 with tiers was scored once on the same 20 seeds and the same settings, "
+    "on 2026-12-14, before the rule was taken out and before the outage_cover car was added to the fleet (11 cars "
+    "then). Measured: planted car-seeds as flag 80 of 120 for both; as watch "
+    "or flag 120 of 120 for both, and the set of car-seeds was the same in every car; mean days to first watch 1.65 "
+    "for both; mean days to first flag 2.0 for both; honest cars: 3 flags and 43 watch rows for both; "
+    "honest_7pct: 0 flags and 40 watch rows for both; honest_12pct: 56 flags for both and 54 watch rows for S2 against "
+    "40 for T. Untiered, S2 raised the same 46 honest-car flags as S1. The criterion was met, so the rule, its kind, "
+    "its wording, its settings repeat_window_days, repeat_share and repeat_min_gap_days, their ranges and checks, "
+    "and its tests were removed, and the S2 rule set is no longer in the runner. The figures in this section are "
+    "fixed text from that one run and are not regenerated. The two_in_three car, which the rule was written for, "
+    "stays in the fleet: distance_cumulative still raises a watch row on it in every seed (table above).",
+    "",
+)
+
+
+def _tier_lines(result):
+    ts = result["tiered"]
+    t = ts["T (S1 with tiers)"]
+    s0 = ts["S0"]
+    s1 = result["rulesets"]["S1"]
+    seeds = result["seeds"]
+    lines = [
+        "## Watch tier (EC-036)",
+        "",
+        "Rule set T is S1 with tiers: a cumulative episode is a watch row and becomes a flag when it spans "
+        f"watch_promote_days ({int(result['settings']['watch_promote_days'])}) calendar days (doubled while a steady-ratio "
+        "proposal is open) or when its excess grew. The defaults were set in the design before this run and were not "
+        "changed after it. The steady-ratio proposal is the one computed at the last day of each fleet, and it is "
+        "applied to the whole episode, which is a simplification. Held flags are not counted.",
+        "",
+        "| Rule set | Planted car-seeds as flag | Planted car-seeds as watch or flag | Mean days to first watch | "
+        "Mean days to first flag | Honest-car flags | Honest-car watch rows | Honest car-seeds with a flag |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for label, r in ts.items():
+        lines.append(
+            f"| {label} | {r['detected_flag']} of {r['possible']} | {r['detected_any']} of {r['possible']} | "
+            f"{'none' if r['mean_days_watch'] is None else r['mean_days_watch']} | "
+            f"{'none' if r['mean_days_flag'] is None else r['mean_days_flag']} | {r['honest_flags']} "
+            f"({r['honest_flags_per_car_week']} per car-week) | {r['honest_watch']} "
+            f"({r['honest_watch_per_car_week']} per car-week) | {r['honest_cars_flagged']} of {r['honest_car_seeds']} |"
+        )
+    lines += [
+        "",
+        "Honest cars are honest_dropouts, honest_late and paid_control. Planted cars for T, flagged out of "
+        f"{len(seeds)} seeds, with the longest cumulative episode seen in days:",
+        "",
+        "| Car | As flag | As watch or flag | Mean days to first watch | Mean days to first flag | Longest watch episode |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for name in PLANTED:
+        p = t["planted"][name]
+        lines.append(
+            f"| {name} | {p['flag']} | {p['any']} | {'none' if p['mean_days_watch'] is None else p['mean_days_watch']} | "
+            f"{'none' if p['mean_days_flag'] is None else p['mean_days_flag']} | {p['max_span']} |"
+        )
+    lines += ["", "Steady-ratio cars under T before any confirmation, summed over seeds:", ""]
+    lines += ["| Car | Flags | Watch rows |", "| --- | --- | --- |"]
+    for name in RATIO:
+        lines.append(f"| {name} | {t['honest'][name]['flags']} | {t['honest'][name]['watch']} |")
+    fewer = t["honest_flags"] < s1["honest_flags"]
+    drip = t["planted"]["drip"]
+    two = t["planted"]["two_in_three"]
+    lines += [
+        "",
+        f"Honest-car flags from the cumulative rule, re-scored: S1 raised {s1['honest_flags']} flags on honest cars "
+        f"(S0 raised {s0['honest_flags']}). T raised {t['honest_flags']} flags and {t['honest_watch']} watch rows on "
+        f"the same cars. T has {'fewer' if fewer else 'no fewer'} honest-car flags than S1.",
+        f"The drip car was a watch row in {drip['any']} of {len(seeds)} seeds and a flag in {drip['flag']}; "
+        f"S1 flagged it in {result['rulesets']['S1']['planted']['drip']['detected']} of {len(seeds)} "
+        f"(mean {result['rulesets']['S1']['planted']['drip']['mean_days_to_flag']} days). "
+        f"The two_in_three car was a watch row in {two['any']} and a flag in {two['flag']}. "
+        + (
+            "T therefore flags the drip later than S1 did, or not at all inside the 42 days."
+            if drip["flag"] < result["rulesets"]["S1"]["planted"]["drip"]["detected"]
+            else "T flags the drip no later than S1 did."
+        )
+        + f" The longest cumulative episode on the drip car was {drip['max_span']} days against a promotion "
+        "threshold of 21: in this fleet the fleet outage on days 20 to 22 breaks the episode, so the result for the "
+        "drip as a flag says nothing about a longer horizon.",
+        "",
+    ]
+    lines += list(REPEATING_DECISION)
+    return lines
+
+
 def render(result):
     rs = result["rulesets"]
     seeds = result["seeds"]
@@ -514,7 +741,7 @@ def render(result):
         "",
         "## Seeds, fleet and settings",
         "",
-        f"Seeds: {', '.join(str(s) for s in seeds)} ({len(seeds)} fleets). Each fleet has 11 cars over "
+        f"Seeds: {', '.join(str(s) for s in seeds)} ({len(seeds)} fleets). Each fleet has {len(CARS)} cars over "
         f"{result['days']} days from 2026-09-01.",
         "",
         "Cars: honest_dropouts (honest, scattered single dropouts, also logs fills), honest_late (honest, more "
@@ -524,12 +751,14 @@ def render(result):
         "three from day 14), three_day (30 km on days 30 to 32), theft_energy (30 km a day from day 14 and 50 "
         "percent more fuel than the odometer needs), outage_gap (real 12 percent gap on days 20 to 22 while most "
         "other cars lose GPS), no_heartbeat_short (no tracker heartbeat, GPS at 55 to 65 percent of the odometer "
-        "from day 10). All cars except outage_gap and paid_control lose all GPS on days 20 to 22 (the fleet outage).",
+        "from day 10), outage_cover (honest, about 150 km a day, 3 times that on days 20 to 22, no extra "
+        "energy). All cars except outage_gap and paid_control lose all GPS on days 20 to 22 (the fleet outage).",
         "",
         "Settings: " + ", ".join(f"{k} {v}" for k, v in result["settings"].items()) + ".",
         "",
-        "Rule sets, all on identical data: S0 is distance_persistent only; S1 is S0 plus distance_cumulative; S2 is "
-        "S1 plus distance_repeating; S0 persistence 2 and S0 persistence 4 are S0 with persistence_days changed "
+        "Rule sets, all on identical data: S0 is distance_persistent only; S1 is S0 plus distance_cumulative with "
+        "no tiers (every cumulative episode counted as a flag, as before the watch tier); T is S1 with tiers "
+        "(a cumulative episode is a watch row until promoted); S0 persistence 2 and S0 persistence 4 are S0 with persistence_days changed "
         "(the default is 3). Held flags (suppressed by a fleet notice) are counted in their own column and are not "
         "counted as detections or as false flags.",
         "",
@@ -566,15 +795,13 @@ def render(result):
         "## Did each rule beat the consecutive-day rule alone",
         "",
         "- " + _compare("distance_cumulative (S1)", "S1", "S0", rs),
-        "- " + _compare("distance_repeating (S2)", "S2", "S0", rs),
-        "- " + _compare("distance_repeating added to distance_cumulative (S2)", "S2", "S1", rs),
         "- Persistence default 3, against 2: "
         + _compare("S0 at 3", "S0", "S0 persistence 2", rs)
         + " Against 4: "
         + _compare("S0 at 3", "S0", "S0 persistence 4", rs),
         "",
     ]
-    s0, s1, s2 = rs["S0"], rs["S1"], rs["S2"]
+    s0, s1 = rs["S0"], rs["S1"]
     gained = s1["planted_detected"] - s0["planted_detected"]
     newly = [
         n for n in PLANTED if s1["planted"][n]["detected"] > s0["planted"][n]["detected"]
@@ -583,10 +810,11 @@ def render(result):
     lines += [
         f"Reading of the numbers. The cumulative rule detected {gained} more planted car-seeds than S0 "
         f"(cars where it detected more: {', '.join(newly) if newly else 'none'}) and raised {extra} more flags on honest cars. "
-        f"Whether that trade is worth it is the owner's call; this file does not say the default is right. "
-        f"The repeating rule changed detection by {s2['planted_detected'] - s1['planted_detected']} planted car-seeds and "
-        f"honest flags by {s2['honest_flags'] - s1['honest_flags']} compared with S1.",
+        f"Whether that trade is worth it is the owner's call; this file does not say the default is right.",
         "",
+    ]
+    lines += _tier_lines(result)
+    lines += [
         "## Late data and the settling period",
         "",
         "Replay of the honest_late car (with four other cars in the fleet so the outage notice works), one rebuild "
@@ -645,7 +873,13 @@ def render(result):
         f"{out['flagged_not_held']} of {len(seeds)} seeds and had {out['held_flags_on_outage_gap']} held flags.",
         f"- energy_gap was raised on theft_energy in {en['theft_energy_gap']} of {len(seeds)} seeds and on honest_dropouts "
         f"{en['honest_energy_gap']} times.",
-        f"- no_heartbeat_short: {cause['flags']} flags in S2, {cause['with_sentence']} carrying the cause-unknown sentence.",
+        f"- outage_cover (honest, odometer 3 times its usual day on the outage days, GPS lost) was held and its held "
+        f"flag carried the high-odometer sentence in {result['outage_cover']['held_with_sentence']} of {len(seeds)} "
+        f"seeds (held in {result['outage_cover']['held']}). Other cars' held distance flags: "
+        f"{result['outage_cover']['other_held_flags']}, of which {result['outage_cover']['other_held_with_sentence']} "
+        "carried the sentence. The multiple (held_odo_multiple) is an unverified placeholder; the car is described, "
+        "not judged, and stays held.",
+        f"- no_heartbeat_short: {cause['flags']} flags in S1, {cause['with_sentence']} carrying the cause-unknown sentence.",
         "",
         "## What these numbers do not say",
         "",

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_owner
 from app.db import get_session
+from app.engine.explain import held_check_text
 from app.models import DailyReconciliation, Flag, FleetNotice, Owner, Vehicle
 from app.timeutil import now_ist
 
@@ -22,6 +23,9 @@ def shape_flag(flag: Flag, registration: str, detail: bool = False) -> dict:
         "vehicle_id": flag.vehicle_id,
         "registration": registration,
         "kind": flag.kind,
+        "tier": flag.tier,
+        "promoted_at": flag.promoted_at.isoformat() if flag.promoted_at else None,
+        "promotion_reason": flag.promotion_reason,
         "status": flag.status,
         "first_as_of": flag.first_as_of.isoformat(),
         "last_as_of": flag.last_as_of.isoformat(),
@@ -62,6 +66,7 @@ def list_flags(
     kind: str | None = None,
     status: str | None = None,
     held: bool | None = None,
+    tier: str | None = None,
     from_: date | None = Query(default=None, alias="from"),
     to: date | None = None,
     owner: Owner = Depends(current_owner),
@@ -76,6 +81,8 @@ def list_flags(
         query = query.where(Flag.status == status)
     if held is not None:
         query = query.where(Flag.suppressed_by_notice.is_(held))
+    if tier is not None:
+        query = query.where(Flag.tier == tier)
     if from_ is not None:
         query = query.where(Flag.last_as_of >= from_)
     if to is not None:
@@ -131,6 +138,24 @@ def check_flag(
     return shape_flag(flag, registrations.get(flag.vehicle_id, ""), detail=True)
 
 
+def _car_checks(notice: FleetNotice, registrations: dict) -> list:
+    checks = []
+    for entry in notice.car_checks or []:
+        checks.append(
+            {
+                "vehicle_id": entry["vehicle_id"],
+                "registration": registrations.get(entry["vehicle_id"], ""),
+                "odo_km": entry["odo_km"],
+                "usual_day_km": entry["usual_day_km"],
+                "multiple": entry["multiple"],
+                "high": entry["high"],
+                "text": held_check_text(entry),
+            }
+        )
+    checks.sort(key=lambda c: (c["high"] is not True, c["vehicle_id"]))
+    return checks
+
+
 def notice_rows(session: Session, owner: Owner, from_: date | None, to: date | None) -> list:
     query = select(FleetNotice).where(FleetNotice.owner_id == owner.id)
     if from_ is not None:
@@ -153,6 +178,7 @@ def notice_rows(session: Session, owner: Owner, from_: date | None, to: date | N
             select(Flag).where(Flag.owner_id == owner.id, Flag.suppressed_by_notice.is_(True))
         )
     )
+    registrations = _registrations(session, owner.id)
     result = []
     for n in notices:
         flags = []
@@ -177,6 +203,7 @@ def notice_rows(session: Session, owner: Owner, from_: date | None, to: date | N
                 "open": run_end[(n.kind, n.problem, n.run_start)] == n.day and n.day == latest,
                 "message": n.message,
                 "held_flags": flags,
+                "car_checks": _car_checks(n, registrations),
             }
         )
     return result

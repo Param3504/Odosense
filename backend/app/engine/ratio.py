@@ -51,3 +51,38 @@ def propose_ratio(rows, settings, latest_day):
     result["status"] = "proposed"
     result["proposed_ratio"] = round(median, 4)
     return result
+
+
+def _mean_odo(rows, settings, latest_day):
+    if latest_day is None:
+        return None
+    start = latest_day - timedelta(days=int(settings.ratio_ignore_days))
+    values = [
+        row["odo_km"]
+        for row in rows
+        if row["interval_index"] is None
+        and row["state"] != "no_data"
+        and row["odo_km"] is not None
+        and start < row["day"] <= latest_day
+    ]
+    return sum(values) / len(values) if values else None
+
+
+def ignored_km_week(ratio, rows, settings, latest_day):
+    if ratio is None:
+        return None
+    mean = _mean_odo(rows, settings, latest_day)
+    if mean is None:
+        return None
+    return round(ratio * mean * 7, 1)
+
+
+def review_state(status, confirmed_at, reviewed_at, settings, now):
+    if confirmed_at is None:
+        return "none"
+    if status == "changed":
+        return "outside_band"
+    base = max(confirmed_at, reviewed_at) if reviewed_at is not None else confirmed_at
+    if now >= base + timedelta(days=int(settings.ratio_review_days)):
+        return "due"
+    return "ok"

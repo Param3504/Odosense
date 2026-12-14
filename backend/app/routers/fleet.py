@@ -6,8 +6,18 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_owner
 from app.db import get_session
-from app.engine.explain import HELD_LABEL, SETTLING_LABEL, UNCHECKED, steady_line
-from app.models import DailyReconciliation, Flag, Owner, SteadyRatio, SteadyRatioConfirmation, Vehicle
+from app.engine.explain import HELD_LABEL, SETTLING_LABEL, UNCHECKED, baseline_text, steady_line
+from app.models import (
+    BaselineCheck,
+    DailyReconciliation,
+    EnergyEvent,
+    EnergyEventResult,
+    Flag,
+    Owner,
+    SteadyRatio,
+    SteadyRatioConfirmation,
+    Vehicle,
+)
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
 
@@ -33,11 +43,13 @@ def _flag_row(flag: Flag) -> dict:
     return {
         "id": flag.id,
         "kind": flag.kind,
+        "tier": flag.tier,
         "first_as_of": flag.first_as_of.isoformat(),
         "last_as_of": flag.last_as_of.isoformat(),
         "unexplained_km": flag.unexplained_km,
         "unexplained_energy": flag.unexplained_energy,
         "energy_unit": flag.energy_unit,
+        "evidence_days": flag.evidence_days,
         "explanation": flag.explanation,
         "suppressed_by_notice": flag.suppressed_by_notice,
         "held_label": HELD_LABEL if flag.suppressed_by_notice else None,
@@ -90,7 +102,52 @@ def _steady(session: Session, vehicle: Vehicle) -> dict:
         "proposed_ratio": stored.proposed_ratio if stored else None,
         "confirmed_ratio": confirmation.ratio if confirmation else None,
         "applied_text": steady_line(status, percent),
+        "review_state": stored.review_state if stored and confirmation else "none",
+        "ignored_km_week": stored.ignored_km_week if stored and confirmation else None,
+        "proposed_ignored_km_week": stored.proposed_ignored_km_week if stored else None,
+        "confirmed_at": confirmation.confirmed_at.isoformat() if confirmation else None,
     }
+
+
+def _baseline_note(session: Session, vehicle: Vehicle):
+    stored = session.scalars(select(BaselineCheck).where(BaselineCheck.vehicle_id == vehicle.id)).first()
+    if stored is None or stored.state not in ("worse", "confirmed"):
+        return None
+    return {
+        "state": stored.state,
+        "text": baseline_text(
+            {
+                "state": stored.state,
+                "worse_share": stored.worse_share,
+                "own_efficiency": stored.own_efficiency,
+                "model_efficiency": stored.model_efficiency,
+                "efficiency_unit": stored.efficiency_unit,
+                "measure_point": stored.measure_point,
+                "confirmed_at": stored.confirmed_at.date().isoformat() if stored.confirmed_at else None,
+            }
+        ),
+    }
+
+
+def _event_odometer(session: Session, owner: Owner) -> list:
+    rows = session.execute(
+        select(EnergyEventResult, EnergyEvent)
+        .join(EnergyEvent, EnergyEvent.id == EnergyEventResult.energy_event_id)
+        .where(EnergyEventResult.owner_id == owner.id, EnergyEventResult.odometer_state == "conflict")
+        .order_by(EnergyEvent.occurred_at, EnergyEvent.id)
+    )
+    return [
+        {
+            "vehicle_id": result.vehicle_id,
+            "event_id": event.id,
+            "occurred_at": event.occurred_at.isoformat(),
+            "entered_km": event.odometer_km,
+            "before_km": result.odometer_before_km,
+            "after_km": result.odometer_after_km,
+            "label": "odometer on this fill looks wrong",
+        }
+        for result, event in rows
+    ]
 
 
 @router.get("/fleet/report")
@@ -125,8 +182,14 @@ def fleet_report(
         "checks": {
             "capacity": [_capacity_check(v) for v in vehicles],
             "shared_meters": UNCHECKED,
+            "ratio_reviews_due": [],
+            "held_odometer_high": [],
+            "baseline_notes": [],
+            "event_odometer": [],
         },
         "cars": [],
+        "cars_flagged": 0,
+        "cars_watched": 0,
     }
     if end is None:
         return base
@@ -144,9 +207,13 @@ def fleet_report(
             "standing": n["standing"],
             "message": n["message"],
             "held_flags": n["held_flags"],
+            "car_checks": n["car_checks"],
         }
         for n in notice_rows(session, owner, start, end)
     ]
+    base["checks"]["held_odometer_high"] = sorted(
+        {c["vehicle_id"] for n in base["notices"] for c in n["car_checks"] if c["high"] is True}
+    )
     rows = list(
         session.scalars(
             select(DailyReconciliation)
@@ -168,7 +235,18 @@ def fleet_report(
     cars = []
     for vehicle in vehicles:
         mine = [r for r in rows if r.vehicle_id == vehicle.id]
-        live = [f for f in flags if f.vehicle_id == vehicle.id and f.status != "withdrawn"]
+        live_all = [f for f in flags if f.vehicle_id == vehicle.id and f.status != "withdrawn"]
+        live = [f for f in live_all if f.tier == "flag"]
+        persistent = [f for f in live_all if f.kind == "distance_persistent"]
+        watch = [
+            f
+            for f in live_all
+            if f.tier == "watch"
+            and not f.suppressed_by_notice
+            and not any(
+                p.first_as_of <= f.last_as_of and f.first_as_of <= p.last_as_of for p in persistent
+            )
+        ]
         withdrawn = [f for f in flags if f.vehicle_id == vehicle.id and f.status == "withdrawn"]
         own = [f for f in live if not f.suppressed_by_notice]
         counts = {state: 0 for state in STATES}
@@ -186,6 +264,7 @@ def fleet_report(
                 "energy_type": vehicle.energy_type,
                 "flagged": bool(own),
                 "flags": [_flag_row(f) for f in live],
+                "watch": [_flag_row(f) for f in watch],
                 "withdrawn": [_withdrawn_row(f) for f in withdrawn],
                 "unexplained_km": round(sum(km_items), 1) if km_items else None,
                 "unexplained_energy": _energy_total(own),
@@ -197,8 +276,16 @@ def fleet_report(
                 "settling_label": SETTLING_LABEL if settling else None,
                 "steady_ratio": _steady(session, vehicle),
                 "capacity_recorded": vehicle.capacity_qty is not None,
+                "baseline_note": _baseline_note(session, vehicle),
             }
         )
     cars.sort(key=lambda c: (not c["flagged"], not c["flags"], c["registration"]))
     base["cars"] = cars
+    base["checks"]["baseline_notes"] = [c["vehicle_id"] for c in cars if c["baseline_note"]]
+    base["checks"]["event_odometer"] = _event_odometer(session, owner)
+    base["checks"]["ratio_reviews_due"] = [
+        c["vehicle_id"] for c in cars if c["steady_ratio"]["review_state"] in ("due", "outside_band")
+    ]
+    base["cars_flagged"] = sum(1 for c in cars if c["flagged"])
+    base["cars_watched"] = sum(1 for c in cars if c["watch"] and not c["flagged"])
     return base

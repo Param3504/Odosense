@@ -28,16 +28,32 @@ def _percent(value):
 
 def _steady(f):
     if f.get("steady_ratio_applied_pct") is not None:
-        return (
+        text = (
             " Judged after taking off the car's confirmed steady difference of "
             f"{_percent(f['steady_ratio_applied_pct'])} percent."
         )
+        if f.get("steady_ratio_ignored_km_week") is not None:
+            text += f" This takes off about {km(f['steady_ratio_ignored_km_week'])} km a week."
+        if f.get("steady_ratio_review") == "due":
+            text += " The confirmed ratio is due for review."
+        elif f.get("steady_ratio_review") == "outside_band":
+            text += (
+                " The car's own pattern has moved away from the confirmed ratio; confirm the new "
+                "figure or remove the old one."
+            )
+        return text
     if f.get("steady_ratio_proposed_pct") is not None:
-        return (
+        text = (
             f" This car's GPS has been about {_percent(f['steady_ratio_proposed_pct'])} percent "
             f"below its odometer for {f['steady_ratio_days']} days. If that is normal for this "
             "car, confirm it and the car will be judged against it."
         )
+        if f.get("steady_ratio_proposed_ignored_km_week") is not None:
+            text += (
+                f" Confirming it would take off about "
+                f"{km(f['steady_ratio_proposed_ignored_km_week'])} km a week."
+            )
+        return text
     return ""
 
 
@@ -49,20 +65,28 @@ def qty(value):
     return f"{value:.2f}"
 
 
-def _persistent(f):
+def _promoted(f):
+    if f.get("tier") != "flag" or not f.get("promotion_reason"):
+        return ""
+    if f["promotion_reason"] == "persisted":
+        return f" Raised from a watch after {f['promotion_days']} days."
+    return " Raised from a watch because the gap grew."
+
+
+def _watch(f):
     return (
-        f"{f['units']} days in a row where the odometer showed more distance than the GPS trips, "
-        f"{km(f['unexplained_km'])} km in total. Days with no data or problems were not counted."
+        f"Small gap building up, not yet a flag: {km(f['unexplained_km'])} km of unexplained "
+        f"distance over {f['watch_days']} days, though no {f['persistence_days']} days in a row. "
+        f"It becomes a flag if it keeps going for {f['watch_promote_days']} days or grows."
         + _cause(f)
         + _steady(f)
     )
 
 
-def _repeating(f):
+def _persistent(f):
     return (
-        f"Repeating pattern: {f['gap_units']} of the last {f['window_days']} days had unexplained "
-        f"distance, though never {f['persistence_days']} days in a row. "
-        f"{km(f['unexplained_km'])} km in total across the flagged days."
+        f"{f['units']} days in a row where the odometer showed more distance than the GPS trips, "
+        f"{km(f['unexplained_km'])} km in total. Days with no data or problems were not counted."
         + _cause(f)
         + _steady(f)
     )
@@ -74,6 +98,7 @@ def _slow_surplus(f):
         f"{km(f['unexplained_km'])} km, though no single day was large."
         + _cause(f)
         + _steady(f)
+        + _promoted(f)
     )
 
 
@@ -152,7 +177,6 @@ def _energy_event_held(f):
 
 TEMPLATES = {
     "persistent": _persistent,
-    "repeating": _repeating,
     "slow_surplus": _slow_surplus,
     "tracker_offline": _tracker_offline,
     "odometer_problem": _odometer_problem,
@@ -164,12 +188,43 @@ TEMPLATES = {
 }
 
 
+def _held_odometer(f):
+    if "held_days" not in f:
+        return ""
+    if f.get("usual_day_km") is None:
+        return (
+            " No usual day is known for this car yet, so its odometer on the held days cannot be "
+            "compared."
+        )
+    if f.get("held_high_days", 0) < 1:
+        return ""
+    return (
+        f" On {f['held_high_days']} of the {f['held_days']} held days the odometer showed at least "
+        f"{f['held_odo_multiple']:g} times this car's usual {f['usual_day_km']:g} km a day while "
+        "GPS was lost. The cause is unknown."
+    )
+
+
+def held_check_text(check):
+    if check["usual_day_km"] is None:
+        return (
+            f"The odometer showed {check['odo_km']:g} km. No usual day is known for this car yet."
+        )
+    return (
+        f"The odometer showed {check['odo_km']:g} km, {check['multiple']:g} times this car's recent "
+        f"usual {check['usual_day_km']:g} km a day, while GPS was lost. The cause is unknown."
+    )
+
+
 def flag_text(code, facts):
-    text = TEMPLATES[code](facts)
+    if facts.get("tier") == "watch":
+        text = _watch(facts)
+    else:
+        text = TEMPLATES[code](facts)
     if facts.get("paid_only"):
         text += PAID_ONLY_TEXT
     if facts.get("held"):
-        text += HELD_TEXT
+        text += HELD_TEXT + _held_odometer(facts)
     return text
 
 
@@ -200,6 +255,19 @@ def steady_line(status, confirmed_percent):
     if status == "changed":
         line += " The car's own pattern has since moved away from it; confirm again or remove it."
     return line
+
+
+def baseline_text(check):
+    text = (
+        "This car has used more energy per km than the model figure: about "
+        f"{check['worse_share'] * 100:.1f} percent more ({check['own_efficiency']:.1f} against "
+        f"{check['model_efficiency']:.1f} {check['efficiency_unit']})."
+    )
+    if check.get("measure_point") in ("wall", "battery"):
+        text += f" Measured at the {check['measure_point']}."
+    if check["state"] == "confirmed" and check.get("confirmed_at"):
+        text += f" This was confirmed by the owner on {check['confirmed_at']}."
+    return text
 
 
 HELD_LABEL = "GPS missing or very low"

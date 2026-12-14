@@ -7,6 +7,7 @@ from app.engine.explain import flag_text
 from app.engine.fleet import build_fleet
 from app.engine.flagging import (
     HOLDABLE_KINDS,
+    WATCH_KINDS,
     build_distance_flags,
     build_energy_flags,
     build_units,
@@ -48,6 +49,8 @@ COMPARED = (
     "status",
     "suppressed_by_notice",
     "held_state",
+    "tier",
+    "promotion_reason",
 )
 
 
@@ -93,6 +96,21 @@ def _episode_values(episode):
         "suppressed_by_notice": episode["suppressed_by_notice"],
         "held_state": episode["held_state"],
     }
+
+
+def _tier_values(episode, flag, now):
+    if episode["kind"] not in WATCH_KINDS:
+        return {"tier": "flag", "promoted_at": None, "promotion_reason": None}
+    facts = episode["facts"]
+    if flag is not None and flag.tier == "flag":
+        old = flag.facts or {}
+        facts["tier"] = "flag"
+        facts["promotion_reason"] = flag.promotion_reason
+        facts["promotion_days"] = old.get("promotion_days", facts.get("promotion_days"))
+        return {"tier": "flag", "promoted_at": flag.promoted_at, "promotion_reason": flag.promotion_reason}
+    if episode["tier"] == "flag":
+        return {"tier": "flag", "promoted_at": now, "promotion_reason": episode["promotion_reason"]}
+    return {"tier": "watch", "promoted_at": None, "promotion_reason": None}
 
 
 def _vehicle_inputs(session, vehicle):
@@ -141,11 +159,37 @@ def _vehicle_inputs(session, vehicle):
             "proposed_ratio": stored.proposed_ratio,
             "days_used": stored.days_used,
             "confirmed_ratio": stored.confirmed_ratio,
+            "ignored_km_week": stored.ignored_km_week,
+            "proposed_ignored_km_week": stored.proposed_ignored_km_week,
+            "review_state": stored.review_state,
         }
     return rows, intervals, windows, results, heartbeat, steady
 
 
-def _episodes_for(vehicle, inputs, settings, latest_day, notice_open):
+def held_checks(notices):
+    result = {}
+    for notice in notices:
+        if notice["kind"] != "notice":
+            continue
+        for entry in notice["car_checks"]:
+            result.setdefault(entry["vehicle_id"], {})[notice["day"]] = entry
+    return result
+
+
+def _held_facts(episode, checks, settings):
+    held = [checks[d] for d in sorted(episode["evidence_days"]) if d in checks]
+    if not held:
+        return
+    usual = [e["usual_day_km"] for e in held if e["usual_day_km"] is not None]
+    episode["facts"].update(
+        held_days=len(held),
+        held_high_days=sum(1 for e in held if e["high"]),
+        usual_day_km=usual[-1] if usual else None,
+        held_odo_multiple=settings.held_odo_multiple,
+    )
+
+
+def _episodes_for(vehicle, inputs, settings, latest_day, notice_open, checks=None):
     rows, intervals, windows, results, heartbeat, steady = inputs
     units = build_units(rows, intervals)
     episodes = build_distance_flags(units, settings, latest_day, heartbeat, steady=steady)
@@ -177,6 +221,8 @@ def _episodes_for(vehicle, inputs, settings, latest_day, notice_open):
             episode["suppressed_by_notice"] = True
             episode["held_state"] = "held" if notice_open else "held_ended"
             episode["facts"]["held"] = True
+            if episode["kind"] in ("distance_persistent", "distance_cumulative"):
+                _held_facts(episode, (checks or {}).get(vehicle.id, {}), settings)
             episodes.append(episode)
     if vehicle.energy_type != "hybrid":
         episodes += build_energy_flags(windows, results, settings, latest_day)
@@ -263,7 +309,9 @@ def _match(session, owner_id, vehicle, episodes, results, settings, now, reason,
         pairing.append((episode, chosen))
 
     for episode, flag in pairing:
+        tier = _tier_values(episode, flag, now)
         values = _episode_values(episode)
+        values.update(tier)
         if flag is None:
             record = Flag(
                 owner_id=owner_id,
@@ -286,6 +334,9 @@ def _match(session, owner_id, vehicle, episodes, results, settings, now, reason,
             ):
                 follow = restrict(episode, flag.checked_through)
                 if follow is not None:
+                    follow_tier = _tier_values(follow, flag, now)
+                    follow_values = _episode_values(follow)
+                    follow_values.update(follow_tier)
                     flag.status = "ended"
                     flag.updated_at = now
                     flag.explanation += FROZEN_TEXT
@@ -297,7 +348,7 @@ def _match(session, owner_id, vehicle, episodes, results, settings, now, reason,
                         raised_at=now,
                         updated_at=now,
                         follows_flag_id=flag.id,
-                        **_episode_values(follow),
+                        **follow_values,
                     )
                     session.add(record)
                     session.flush()
@@ -343,14 +394,17 @@ def _match(session, owner_id, vehicle, episodes, results, settings, now, reason,
         diff["withdrawn"].append({**_snapshot(flag), "reason": why})
 
 
-def run_flag_pass(session, owner_id, settings, latest_day, now, reason, change_note, notice_open):
+def run_flag_pass(
+    session, owner_id, settings, latest_day, now, reason, change_note, notice_open, notices=None
+):
+    checks = held_checks(notices or [])
     vehicles = list(
         session.scalars(select(Vehicle).where(Vehicle.owner_id == owner_id).order_by(Vehicle.id))
     )
     diff = {"added": [], "withdrawn": [], "changed": []}
     for vehicle in vehicles:
         inputs = _vehicle_inputs(session, vehicle)
-        episodes, results = _episodes_for(vehicle, inputs, settings, latest_day, notice_open)
+        episodes, results = _episodes_for(vehicle, inputs, settings, latest_day, notice_open, checks)
         _match(session, owner_id, vehicle, episodes, results, settings, now, reason, change_note, diff)
     session.flush()
     registrations = {v.id: v.registration for v in vehicles}

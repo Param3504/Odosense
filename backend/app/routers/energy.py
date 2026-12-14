@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_owner
 from app.db import get_session
-from app.models import EnergyEvent, EnergyEventReview, Owner
+from app.models import EnergyEvent, EnergyEventOdometerReview, EnergyEventResult, EnergyEventReview, Owner
 from app.services.rebuild import rebuild
 from app.timeutil import now_ist
 
@@ -54,5 +54,58 @@ def review_event(
         "energy_event_id": event.id,
         "status": review.status,
         "corrected_quantity": review.corrected_quantity,
+        "decided_at": review.decided_at.isoformat(),
+    }
+
+
+class OdometerBody(BaseModel):
+    status: Literal["confirmed", "corrected"]
+    reading_km: float | None = None
+    note: str | None = None
+
+
+@router.post("/energy-events/{event_id}/odometer")
+def review_event_odometer(
+    event_id: int,
+    body: OdometerBody,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    event = session.scalars(
+        select(EnergyEvent).where(EnergyEvent.id == event_id, EnergyEvent.owner_id == owner.id)
+    ).first()
+    if event is None:
+        raise HTTPException(status_code=404, detail="energy event not found")
+    if body.status == "corrected" and (body.reading_km is None or body.reading_km < 0):
+        raise HTTPException(status_code=422, detail="reading_km must be zero or more")
+    result = session.scalars(
+        select(EnergyEventResult).where(EnergyEventResult.energy_event_id == event.id)
+    ).first()
+    if result is None or result.odometer_state != "conflict":
+        raise HTTPException(status_code=409, detail="the odometer figure on this fill is not in conflict")
+    now = now_ist()
+    review = session.scalars(
+        select(EnergyEventOdometerReview).where(EnergyEventOdometerReview.energy_event_id == event.id)
+    ).first()
+    if review is None:
+        review = EnergyEventOdometerReview(
+            owner_id=owner.id, vehicle_id=event.vehicle_id, energy_event_id=event.id
+        )
+        session.add(review)
+    review.status = body.status
+    review.corrected_km = body.reading_km if body.status == "corrected" else None
+    review.note = body.note
+    review.decided_at = now
+    session.commit()
+    rebuild(session, owner.id, {event.vehicle_id}, None, now, "data_changed")
+    result = session.scalars(
+        select(EnergyEventResult).where(EnergyEventResult.energy_event_id == event.id)
+    ).first()
+    return {
+        "energy_event_id": event.id,
+        "status": review.status,
+        "reading_km": review.corrected_km,
+        "odometer_state": result.odometer_state,
+        "odometer_used_km": result.odometer_used_km,
         "decided_at": review.decided_at.isoformat(),
     }

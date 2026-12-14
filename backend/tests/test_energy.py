@@ -665,3 +665,346 @@ def test_energy_notice_stored_with_window_ids(session):
     assert windows[0].netted_with_id == windows[1].id and notice.window_ids == [windows[0].id, windows[1].id]
     assert notice.unit == "litre" and notice.owner_id == owner.id
     assert all(w.owner_id == owner.id for w in windows)
+
+
+def i4_car(client, baseline=15.0, registration="KA01AA0001", owner_name="A Cabs", etype="petrol", unit="km/l"):
+    from app.models import Owner, TripSource, Vehicle
+
+    with client.session_factory() as s:
+        owner = s.scalars(select(Owner).where(Owner.name == owner_name)).one()
+        if s.scalars(select(TripSource).where(TripSource.owner_id == owner.id)).first() is None:
+            s.add(TripSource(owner_id=owner.id, name="platform", coverage="all_movement"))
+        car = Vehicle(
+            owner_id=owner.id,
+            registration=registration,
+            model="Dzire",
+            energy_type=etype,
+            baseline_efficiency=baseline,
+            efficiency_unit=unit,
+        )
+        s.add(car)
+        s.commit()
+        return car.id
+
+
+def i4_fills(client, car_id, efficiency, count=7, start_day=1, first_km=1000.0, etype="petrol", unit="litre", factor=1.0):
+    from app.models import OdometerReading, Owner, Vehicle
+
+    with client.session_factory() as s:
+        car = s.get(Vehicle, car_id)
+        owner = s.get(Owner, car.owner_id)
+        for i in range(count):
+            day = start_day + i
+            km = first_km + 100.0 * i
+            s.add(
+                OdometerReading(
+                    owner_id=owner.id, vehicle_id=car.id, recorded_at=datetime(2026, 11, 1) + timedelta(days=day - 1, hours=12), reading_km=km
+                )
+            )
+            if i >= 1 or start_day > 1:
+                s.add(
+                    GpsTrip(
+                        owner_id=owner.id,
+                        vehicle_id=car.id,
+                        started_at=datetime(2026, 11, 1) + timedelta(days=day - 1, hours=8),
+                        ended_at=datetime(2026, 11, 1) + timedelta(days=day - 1, hours=9),
+                        distance_km=100.0,
+                        source="platform",
+                    )
+                )
+            add_event(
+                s,
+                owner,
+                car,
+                datetime(2026, 11, 1) + timedelta(days=day - 1, hours=13),
+                round(100.0 * factor / efficiency, 2),
+                odo=km,
+                etype=etype,
+                unit=unit,
+            )
+        s.commit()
+        rebuild(s, owner.id, {car.id}, None, datetime(2026, 12, 20, 9), "data_changed")
+        s.commit()
+
+
+def test_i4_a_car_worse_than_its_model_gets_a_note_and_judging_is_unchanged(client, auth):
+    car_id = i4_car(client)
+    i4_fills(client, car_id, 13.0)
+    body = client.get(f"/vehicles/{car_id}/baseline", headers=auth).json()
+    assert body["state"] == "worse" and body["own_efficiency"] == pytest.approx(13.0, abs=0.01)
+    assert body["model_efficiency"] == 15.0 and body["efficiency_unit"] == "km/l"
+    assert body["worse_share"] == pytest.approx(0.1331, abs=0.001) and body["windows_used"] == 6
+    report = client.get("/fleet/report", headers=auth).json()
+    car = report["cars"][0]
+    assert car["baseline_note"]["state"] == "worse"
+    assert car["baseline_note"]["text"] == (
+        "This car has used more energy per km than the model figure: about 13.3 percent more "
+        "(13.0 against 15.0 km/l)."
+    )
+    assert report["checks"]["baseline_notes"] == [car_id]
+    assert car["flagged"] is False and car["flags"] == [] and report["cars_flagged"] == 0
+    windows = client.get(f"/vehicles/{car_id}/days", params={"from": "2026-11-01", "to": "2026-11-30"}, headers=auth).json()["energy_windows"]
+    closed = [w for w in windows if w["closed_at"]]
+    assert [w["efficiency_source"] for w in closed] == ["model_baseline"] * 3 + ["own"] * 3
+    assert all(w["state"] == "ok" for w in closed)
+
+
+def test_i4_the_note_needs_a_real_difference_and_enough_history(client, auth):
+    for efficiency, expected in ((14.0, "none"), (16.0, "none")):
+        car_id = i4_car(client, registration=f"KA01AA{int(efficiency):04d}")
+        i4_fills(client, car_id, efficiency)
+        assert client.get(f"/vehicles/{car_id}/baseline", headers=auth).json()["state"] == expected
+    short = i4_car(client, registration="KA01AA0099")
+    i4_fills(client, short, 13.0, count=3)
+    assert client.get(f"/vehicles/{short}/baseline", headers=auth).json()["state"] == "insufficient"
+    report = client.get("/fleet/report", headers=auth).json()
+    assert report["checks"]["baseline_notes"] == []
+    assert all(c["baseline_note"] is None for c in report["cars"])
+
+
+def test_i4_the_owner_can_confirm_the_note_and_it_returns_if_the_car_falls_further(client, auth):
+    car_id = i4_car(client)
+    i4_fills(client, car_id, 13.0)
+    confirmed = client.post(f"/vehicles/{car_id}/baseline/confirm", json={"note": "old car"}, headers=auth)
+    assert confirmed.status_code == 200
+    body = confirmed.json()
+    assert body["state"] == "confirmed" and body["confirmed_efficiency"] == pytest.approx(13.0, abs=0.01)
+    assert body["note"] == "old car" and body["confirmed_at"]
+    note = client.get("/fleet/report", headers=auth).json()["cars"][0]["baseline_note"]
+    assert note["state"] == "confirmed" and "confirmed by the owner on" in note["text"]
+    i4_fills(client, car_id, 11.0, count=8, start_day=8, first_km=1700.0)
+    again = client.get(f"/vehicles/{car_id}/baseline", headers=auth).json()
+    assert again["state"] == "worse" and again["own_efficiency"] < 11.7
+    removed = client.delete(f"/vehicles/{car_id}/baseline", headers=auth)
+    assert removed.status_code == 200 and removed.json()["note"] is None
+    assert client.delete(f"/vehicles/{car_id}/baseline", headers=auth).status_code == 404
+    other = make_owner(client, "B Cabs", "token-b")
+    for call in (client.get, client.delete):
+        assert call(f"/vehicles/{car_id}/baseline", headers=other).status_code == 404
+    assert client.post(f"/vehicles/{car_id}/baseline/confirm", headers=other).status_code == 404
+
+
+def test_i4_confirming_with_nothing_to_confirm_is_409(client, auth):
+    car_id = i4_car(client)
+    i4_fills(client, car_id, 15.0)
+    assert client.post(f"/vehicles/{car_id}/baseline/confirm", headers=auth).status_code == 409
+
+
+def test_i4_ev_own_history_is_in_battery_terms_and_says_where_it_was_measured():
+    from app.engine.energy import baseline_check
+    from app.engine.explain import baseline_text
+
+    vehicle = car("ev", 6.0, "km/kWh")
+    events = [ev(1, at(1, 13), 10, etype="ev", unit="kWh", mp="wall", odo=1000)]
+    readings = [reading(at(1, 12), 1000)]
+    for i in range(2, 8):
+        events.append(ev(i, at(i, 13), 22.4, etype="ev", unit="kWh", mp="wall", odo=1000 + 100 * (i - 1)))
+        readings.append(reading(at(i, 12), 1000 + 100 * (i - 1)))
+    windows, _, _ = run(events, readings, vehicle=vehicle)
+    check = baseline_check(windows, vehicle, Settings())
+    assert check["state"] == "worse" and check["measure_point"] == "wall"
+    assert check["own_efficiency"] == pytest.approx(5.0, abs=0.01) and check["model_efficiency"] == 6.0
+    text = baseline_text({**check, "confirmed_at": None})
+    assert text.startswith("This car has used more energy per km than the model figure: about 16.7 percent more (5.0 against 6.0 km/kWh).")
+    assert text.endswith("Measured at the wall.")
+
+
+def test_i4_ev_windows_measured_at_two_points_are_insufficient():
+    from app.engine.energy import baseline_check
+
+    vehicle = car("ev", 6.0, "km/kWh")
+    events = [ev(1, at(1, 13), 10, etype="ev", unit="kWh", mp="wall", odo=1000)]
+    readings = [reading(at(1, 12), 1000)]
+    for i in range(2, 8):
+        point = "wall" if i % 2 == 0 else "battery"
+        quantity = 22.4 if point == "wall" else 20.0
+        events.append(ev(i, at(i, 13), quantity, etype="ev", unit="kWh", mp=point, odo=1000 + 100 * (i - 1)))
+        readings.append(reading(at(i, 12), 1000 + 100 * (i - 1)))
+    windows, _, _ = run(events, readings, vehicle=vehicle)
+    assert baseline_check(windows, vehicle, Settings())["state"] == "insufficient"
+
+
+def test_i4_own_worse_pct_has_a_range(client, auth):
+    items = {i["key"]: i for i in client.get("/settings", headers=auth).json()}
+    assert (items["own_worse_pct"]["min"], items["own_worse_pct"]["max"]) == (0.03, 0.40)
+    assert client.put("/settings", json={"own_worse_pct": 0.5}, headers=auth).status_code == 422
+
+
+def odo_readings():
+    return [reading(at(1, 22), 49900), reading(at(2, 22), 50000), reading(at(3, 22), 50120)]
+
+
+def odo_state(figure, when=at(2, 23), readings=None, latest=None, **kw):
+    events = [ev(1, at(2, 8), 30, odo=49950), ev(2, when, 8, odo=figure)]
+    windows, results, _ = run(events, readings if readings is not None else odo_readings(), **kw)
+    return windows, {r["energy_event_id"]: r for r in results}
+
+
+def test_i4_a_decimal_typo_is_left_out_of_the_walk(client, auth):
+    from app.models import OdometerReading, Owner, Vehicle
+
+    car_id = i4_car(client, baseline=20.0)
+    with client.session_factory() as s:
+        car = s.get(Vehicle, car_id)
+        owner = s.get(Owner, car.owner_id)
+        for when, km in ((at(1, 22), 49900), (at(2, 22), 50000), (at(3, 22), 50120)):
+            s.add(OdometerReading(owner_id=owner.id, vehicle_id=car.id, recorded_at=when, reading_km=km))
+        add_event(s, owner, car, at(2, 8), 30, odo=49950)
+        add_event(s, owner, car, at(3, 8), 8, odo=5060)
+        s.commit()
+        rebuild(s, owner.id, {car.id}, None, datetime(2026, 12, 20, 9), "data_changed")
+        s.commit()
+    days = client.get(f"/vehicles/{car_id}/days", params={"from": "2026-11-01", "to": "2026-11-30"}, headers=auth).json()
+    window = [w for w in days["energy_windows"] if w["closed_at"]][0]
+    assert window["state"] != "not_assessable" and window["reason"] != "odometer_problem"
+    assert window["distance_km"] == pytest.approx(110.0, abs=0.01) and window["uncertainty_km"] == pytest.approx(60.0, abs=0.01)
+    kinds = {f["kind"] for f in client.get("/flags", params={"vehicle_id": car_id}, headers=auth).json()}
+    assert "odometer_problem" not in kinds
+    listed = client.get("/fleet/report", headers=auth).json()["checks"]["event_odometer"]
+    assert len(listed) == 1
+    entry = listed[0]
+    assert entry["vehicle_id"] == car_id and entry["entered_km"] == 5060
+    assert entry["before_km"] == 50000 and entry["after_km"] == 50120
+    assert entry["label"] == "odometer on this fill looks wrong"
+
+
+def test_i4_event_odometer_states_at_the_boundaries():
+    cases = {
+        50060: "ok",
+        50000: "ok",
+        50120: "ok",
+        49994: "conflict",
+        49996: "ok",
+        50126: "conflict",
+        50124: "ok",
+    }
+    for figure, expected in cases.items():
+        _, results = odo_state(figure)
+        assert results[2]["odometer_state"] == expected, figure
+    _, results = odo_state(50060)
+    assert results[2]["odometer_used_km"] == 50060
+    _, results = odo_state(5060)
+    assert results[2]["odometer_state"] == "conflict" and results[2]["odometer_used_km"] is None
+    assert results[2]["odometer_before_km"] == 50000 and results[2]["odometer_after_km"] == 50120
+
+
+def test_i4_the_daily_limit_is_checked_from_the_previous_reading():
+    readings = [reading(at(1, 22), 50000)]
+    _, results = odo_state(51500, when=at(2, 12), readings=readings)
+    assert results[2]["odometer_state"] == "ok"
+    _, results = odo_state(51501, when=at(2, 12), readings=readings)
+    assert results[2]["odometer_state"] == "conflict"
+    _, results = odo_state(53000, when=at(3, 12), readings=readings)
+    assert results[2]["odometer_state"] == "ok"
+    _, results = odo_state(53001, when=at(3, 12), readings=readings)
+    assert results[2]["odometer_state"] == "conflict"
+
+
+def test_i4_a_missing_neighbour_is_checked_on_the_other_side_only_and_none_is_ok():
+    after_only = [reading(at(3, 22), 50120)]
+    _, results = odo_state(50300, when=at(2, 12), readings=after_only)
+    assert results[2]["odometer_state"] == "conflict"
+    _, results = odo_state(50000, when=at(2, 12), readings=after_only)
+    assert results[2]["odometer_state"] == "ok"
+    _, results = odo_state(5, when=at(2, 12), readings=[])
+    assert results[2]["odometer_state"] == "ok"
+
+
+def test_i4_a_chip_series_leaves_the_state_empty():
+    readings = [reading(w, km, source="chip") for w, km in ((at(1, 22), 49900), (at(2, 22), 50000), (at(3, 22), 50120))]
+    _, results = odo_state(5060, readings=readings)
+    assert results[2]["odometer_state"] is None and results[2]["odometer_used_km"] is None
+
+
+def test_i4_an_event_without_a_figure_has_no_state():
+    events = [ev(1, at(2, 8), 30), ev(2, at(2, 12), 8)]
+    _, results, _ = run(events, odo_readings())
+    assert all(r["odometer_state"] is None for r in results)
+
+
+def typo_car(client):
+    from app.models import OdometerReading, Owner, Vehicle
+
+    car_id = i4_car(client, baseline=20.0)
+    with client.session_factory() as s:
+        car = s.get(Vehicle, car_id)
+        owner = s.get(Owner, car.owner_id)
+        for when, km in ((at(1, 22), 49900), (at(2, 22), 50000), (at(3, 22), 50120)):
+            s.add(OdometerReading(owner_id=owner.id, vehicle_id=car.id, recorded_at=when, reading_km=km))
+        add_event(s, owner, car, at(2, 8), 30, odo=49950)
+        typo = add_event(s, owner, car, at(3, 8), 8, odo=5060)
+        s.commit()
+        rebuild(s, owner.id, {car.id}, None, datetime(2026, 12, 20, 9), "data_changed")
+        s.commit()
+        return car_id, typo.id
+
+
+def closed_window(client, auth, car_id):
+    days = client.get(f"/vehicles/{car_id}/days", params={"from": "2026-11-01", "to": "2026-11-30"}, headers=auth).json()
+    return [w for w in days["energy_windows"] if w["closed_at"]][0]
+
+
+def test_i4_confirming_puts_the_figure_back_and_the_window_shows_the_problem(client, auth):
+    car_id, event_id = typo_car(client)
+    response = client.post(f"/energy-events/{event_id}/odometer", json={"status": "confirmed"}, headers=auth)
+    assert response.status_code == 200
+    assert response.json()["odometer_state"] == "confirmed" and response.json()["odometer_used_km"] == 5060
+    window = closed_window(client, auth, car_id)
+    assert window["state"] == "not_assessable" and window["reason"] == "odometer_problem"
+    assert client.post(f"/energy-events/{event_id}/odometer", json={"status": "confirmed"}, headers=auth).status_code == 409
+    client.post("/rebuild", headers=auth)
+    assert closed_window(client, auth, car_id)["reason"] == "odometer_problem"
+
+
+def test_i4_correcting_uses_the_new_number_and_rechecks_it(client, auth):
+    car_id, event_id = typo_car(client)
+    again = client.post(f"/energy-events/{event_id}/odometer", json={"status": "corrected", "reading_km": 5060}, headers=auth)
+    assert again.status_code == 200 and again.json()["odometer_state"] == "conflict"
+    fixed = client.post(f"/energy-events/{event_id}/odometer", json={"status": "corrected", "reading_km": 50060, "note": "typo"}, headers=auth)
+    assert fixed.json()["odometer_state"] == "corrected" and fixed.json()["odometer_used_km"] == 50060
+    window = closed_window(client, auth, car_id)
+    assert window["boundary_estimated"] is False and window["state"] != "not_assessable"
+    assert window["distance_km"] == pytest.approx(110.0, abs=0.01)
+    assert client.get("/fleet/report", headers=auth).json()["checks"]["event_odometer"] == []
+    client.post("/rebuild", headers=auth)
+    assert closed_window(client, auth, car_id)["distance_km"] == window["distance_km"]
+
+
+def test_i4_a_correction_needs_a_number_and_the_event_must_be_the_callers(client, auth):
+    car_id, event_id = typo_car(client)
+    assert client.post(f"/energy-events/{event_id}/odometer", json={"status": "corrected"}, headers=auth).status_code == 422
+    assert client.post(f"/energy-events/{event_id}/odometer", json={"status": "corrected", "reading_km": -1}, headers=auth).status_code == 422
+    other = make_owner(client, "B Cabs", "token-b")
+    assert client.post(f"/energy-events/{event_id}/odometer", json={"status": "confirmed"}, headers=other).status_code == 404
+    assert client.post("/energy-events/9999/odometer", json={"status": "confirmed"}, headers=auth).status_code == 404
+
+
+def test_i4_an_event_that_is_not_in_conflict_is_409(client, auth):
+    car_id, _ = typo_car(client)
+    with client.session_factory() as s:
+        first = s.scalars(select(EnergyEvent).where(EnergyEvent.vehicle_id == car_id).order_by(EnergyEvent.id)).first()
+        first_id = first.id
+    assert client.post(f"/energy-events/{first_id}/odometer", json={"status": "confirmed"}, headers=auth).status_code == 409
+
+
+def test_i4_a_backward_reading_in_the_odometer_file_still_raises_the_problem(client, auth):
+    from app.models import OdometerReading, Owner, Vehicle
+
+    car_id = i4_car(client)
+    with client.session_factory() as s:
+        car = s.get(Vehicle, car_id)
+        owner = s.get(Owner, car.owner_id)
+        for when, km in ((at(1, 22), 50000), (at(2, 22), 49000), (at(3, 22), 49100)):
+            s.add(OdometerReading(owner_id=owner.id, vehicle_id=car.id, recorded_at=when, reading_km=km))
+        s.commit()
+        rebuild(s, owner.id, {car.id}, None, datetime(2026, 12, 20, 9), "data_changed")
+        s.commit()
+    kinds = {f["kind"] for f in client.get("/flags", params={"vehicle_id": car_id}, headers=auth).json()}
+    assert "odometer_problem" in kinds
+
+
+def test_i4_notes_and_conflicts_are_never_counted_as_flags(client, auth):
+    car_id, _ = typo_car(client)
+    body = client.get("/fleet/report", headers=auth).json()
+    assert body["cars_flagged"] == 0
+    assert all(f["kind"] not in ("odometer_problem",) for c in body["cars"] for f in c["flags"])

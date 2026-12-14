@@ -342,6 +342,10 @@ class EnergyEventResult(Base):
     distance_since_previous_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     distance_uncertainty_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     no_distance: Mapped[bool] = mapped_column(Boolean, default=False)
+    odometer_state: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    odometer_used_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    odometer_before_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    odometer_after_km: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class EnergyEventReview(Base):
@@ -355,6 +359,49 @@ class EnergyEventReview(Base):
     corrected_quantity: Mapped[float | None] = mapped_column(Float, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     decided_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class EnergyEventOdometerReview(Base):
+    __tablename__ = "energy_event_odometer_reviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    energy_event_id: Mapped[int] = mapped_column(ForeignKey("energy_events.id"), unique=True)
+    status: Mapped[str] = mapped_column(String(12))
+    corrected_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class BaselineCheck(Base):
+    __tablename__ = "baseline_checks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), unique=True)
+    state: Mapped[str] = mapped_column(String(12))
+    own_efficiency: Mapped[float | None] = mapped_column(Float, nullable=True)
+    model_efficiency: Mapped[float | None] = mapped_column(Float, nullable=True)
+    efficiency_unit: Mapped[str] = mapped_column(String(16))
+    worse_share: Mapped[float | None] = mapped_column(Float, nullable=True)
+    windows_used: Mapped[int] = mapped_column(default=0)
+    measure_point: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    computed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    confirmed_efficiency: Mapped[float | None] = mapped_column(Float, nullable=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class BaselineConfirmation(Base):
+    __tablename__ = "baseline_confirmations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), unique=True)
+    own_efficiency: Mapped[float] = mapped_column(Float)
+    efficiency_unit: Mapped[str] = mapped_column(String(16))
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
 class EnergyNotice(Base):
@@ -418,6 +465,9 @@ class Flag(Base):
     checked_unexplained_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     checked_unexplained_energy: Mapped[float | None] = mapped_column(Float, nullable=True)
     follows_flag_id: Mapped[int | None] = mapped_column(nullable=True)
+    tier: Mapped[str] = mapped_column(String(8), default="flag")
+    promoted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    promotion_reason: Mapped[str | None] = mapped_column(String(12), nullable=True)
 
 
 class FleetNotice(Base):
@@ -438,6 +488,7 @@ class FleetNotice(Base):
     standing: Mapped[bool] = mapped_column(Boolean, default=False)
     code: Mapped[str] = mapped_column(String(32))
     message: Mapped[str] = mapped_column(Text)
+    car_checks: Mapped[list] = mapped_column(JSON, default=list)
 
 
 class SteadyRatioConfirmation(Base):
@@ -449,6 +500,7 @@ class SteadyRatioConfirmation(Base):
     ratio: Mapped[float] = mapped_column(Float)
     confirmed_at: Mapped[datetime] = mapped_column(DateTime)
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class SteadyRatio(Base):
@@ -464,3 +516,6 @@ class SteadyRatio(Base):
     computed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     confirmed_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    review_state: Mapped[str] = mapped_column(String(12), default="none")
+    ignored_km_week: Mapped[float | None] = mapped_column(Float, nullable=True)
+    proposed_ignored_km_week: Mapped[float | None] = mapped_column(Float, nullable=True)

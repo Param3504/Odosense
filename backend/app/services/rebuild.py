@@ -3,16 +3,19 @@ from datetime import timedelta
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app.config import Settings, load_settings
+from app.config import load_settings
 from app.engine.distance import build_days
-from app.engine.energy import apply_overlay, build_energy
-from app.engine.ratio import propose_ratio
+from app.engine.energy import apply_overlay, baseline_check, build_energy
+from app.engine.ratio import ignored_km_week, propose_ratio, review_state
 from app.services.flags import run_flag_pass, run_fleet_pass
 from app.models import (
+    BaselineCheck,
+    BaselineConfirmation,
     DailyReconciliation,
     DayRevision,
     DeviceSeen,
     EnergyEvent,
+    EnergyEventOdometerReview,
     EnergyEventResult,
     EnergyEventReview,
     EnergyNotice,
@@ -188,7 +191,7 @@ def _mark_settling(days, intervals, settings, now):
         row["settling"] = end >= cutoff
 
 
-def _store_steady(session, vehicle, proposal, confirmation, settings, latest):
+def _store_steady(session, vehicle, proposal, confirmation, settings, latest, days, now):
     status = proposal["status"]
     if confirmation is not None:
         close = (
@@ -208,6 +211,19 @@ def _store_steady(session, vehicle, proposal, confirmation, settings, latest):
             computed_on=latest,
             confirmed_ratio=confirmation.ratio if confirmation is not None else None,
             confirmed_at=confirmation.confirmed_at if confirmation is not None else None,
+            review_state=review_state(
+                status,
+                confirmation.confirmed_at if confirmation is not None else None,
+                confirmation.reviewed_at if confirmation is not None else None,
+                settings,
+                now,
+            ),
+            ignored_km_week=ignored_km_week(
+                confirmation.ratio if confirmation is not None else None, days, settings, latest
+            ),
+            proposed_ignored_km_week=ignored_km_week(
+                proposal["proposed_ratio"], days, settings, latest
+            ),
         )
     )
 
@@ -242,7 +258,7 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
             steady_ratio=confirmation.ratio,
         )
     _mark_settling(days, intervals, settings, now)
-    _store_steady(session, vehicle, proposal, confirmation, settings, latest)
+    _store_steady(session, vehicle, proposal, confirmation, settings, latest, days, now)
     energy_events = list(
         session.scalars(select(EnergyEvent).where(EnergyEvent.vehicle_id == vehicle.id))
     )
@@ -251,8 +267,38 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
             select(EnergyEventReview).where(EnergyEventReview.vehicle_id == vehicle.id)
         )
     )
+    odometer_reviews = list(
+        session.scalars(
+            select(EnergyEventOdometerReview).where(EnergyEventOdometerReview.vehicle_id == vehicle.id)
+        )
+    )
     windows, results, notices = build_energy(
-        energy_events, reviews, readings, events, vehicle, settings, latest
+        energy_events, reviews, readings, events, vehicle, settings, latest, odometer_reviews
+    )
+    baseline_confirmation = session.scalars(
+        select(BaselineConfirmation).where(BaselineConfirmation.vehicle_id == vehicle.id)
+    ).first()
+    checked = baseline_check(windows, vehicle, settings, baseline_confirmation)
+    session.execute(delete(BaselineCheck).where(BaselineCheck.vehicle_id == vehicle.id))
+    session.add(
+        BaselineCheck(
+            owner_id=owner_id,
+            vehicle_id=vehicle.id,
+            state=checked["state"],
+            own_efficiency=checked["own_efficiency"],
+            model_efficiency=checked["model_efficiency"],
+            efficiency_unit=checked["efficiency_unit"],
+            worse_share=checked["worse_share"],
+            windows_used=checked["windows_used"],
+            measure_point=checked["measure_point"],
+            computed_on=latest,
+            confirmed_efficiency=baseline_confirmation.own_efficiency
+            if baseline_confirmation is not None and checked["state"] == "confirmed"
+            else None,
+            confirmed_at=baseline_confirmation.confirmed_at
+            if baseline_confirmation is not None and checked["state"] == "confirmed"
+            else None,
+        )
     )
     days = apply_overlay(days, windows, settings, hybrid=vehicle.energy_type == "hybrid")
     old_windows = _window_snapshot(session, vehicle.id)
@@ -416,7 +462,7 @@ def rebuild_with_summary(
         for n in fleet["notices"]
     )
     diff = run_flag_pass(
-        session, owner_id, settings, latest, now, reason, change_note, notice_open
+        session, owner_id, settings, latest, now, reason, change_note, notice_open, fleet["notices"]
     )
     owner = session.get(Owner, owner_id)
     if owner is not None:
@@ -433,11 +479,6 @@ def rebuild_with_summary(
             warnings.append(
                 f"persistence_days is {settings.persistence_days} but the longest run of counting "
                 f"days any car has in the data is {longest}, so no persistent flag can be raised"
-            )
-        if settings.repeat_min_gap_days != Settings().repeat_min_gap_days and settings.repeat_min_gap_days > longest:
-            warnings.append(
-                f"repeat_min_gap_days is {settings.repeat_min_gap_days} but the longest run of "
-                f"counting days any car has in the data is {longest}"
             )
     if open_before > 0 and open_after == 0:
         warnings.append("these settings would clear every open flag")
