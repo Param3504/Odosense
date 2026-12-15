@@ -53,6 +53,7 @@ class Settings:
     usual_day_days: float = 28
     usual_day_min_days: float = 7
     own_worse_pct: float = 0.10
+    episode_pause: float = 0
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -105,6 +106,7 @@ SETTING_RANGES = {
     "usual_day_days": (7, 90, True),
     "usual_day_min_days": (3, 28, True),
     "own_worse_pct": (0.03, 0.40, False),
+    "episode_pause": (0, 1, True),
 }
 
 READ_ONLY_KEYS = ("max_vehicles",)

@@ -74,6 +74,18 @@ def _promoted(f):
 
 
 def _watch(f):
+    if f.get("episode_pause"):
+        paused = ""
+        if f.get("paused_days"):
+            paused = f" {f['paused_days']} days that could not be judged are not counted."
+        return (
+            f"Small gap building up, not yet a flag: {km(f['unexplained_km'])} km unexplained over "
+            f"{f['watch_days']} days building, though no {f['persistence_days']} days in a row."
+            + paused
+            + f" It becomes a flag after {f['watch_promote_days']} judged days or if it grows."
+            + _cause(f)
+            + _steady(f)
+        )
     return (
         f"Small gap building up, not yet a flag: {km(f['unexplained_km'])} km of unexplained "
         f"distance over {f['watch_days']} days, though no {f['persistence_days']} days in a row. "

@@ -1,7 +1,7 @@
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth import current_owner
@@ -40,7 +40,7 @@ ALWAYS_LISTED = (
 
 
 def _flag_row(flag: Flag) -> dict:
-    return {
+    row = {
         "id": flag.id,
         "kind": flag.kind,
         "tier": flag.tier,
@@ -54,6 +54,12 @@ def _flag_row(flag: Flag) -> dict:
         "suppressed_by_notice": flag.suppressed_by_notice,
         "held_label": HELD_LABEL if flag.suppressed_by_notice else None,
     }
+    if flag.tier == "watch":
+        facts = flag.facts or {}
+        row["building_days"] = facts.get("watch_days")
+        row["paused_days"] = facts.get("paused_days")
+        row["running_km"] = facts.get("running_km")
+    return row
 
 
 def _withdrawn_row(flag: Flag) -> dict:
@@ -228,7 +234,14 @@ def fleet_report(
     flags = list(
         session.scalars(
             select(Flag)
-            .where(Flag.owner_id == owner.id, Flag.first_as_of <= end, Flag.last_as_of >= start)
+            .where(
+                Flag.owner_id == owner.id,
+                Flag.first_as_of <= end,
+                or_(
+                    Flag.last_as_of >= start,
+                    and_(Flag.tier == "watch", Flag.status == "open"),
+                ),
+            )
             .order_by(Flag.first_as_of, Flag.id)
         )
     )

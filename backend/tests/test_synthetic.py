@@ -12,6 +12,7 @@ from synthetic import (
     SEEDS,
     _compare,
     _live,
+    default_pause,
     make_fleet,
     render,
     run_fleet,
@@ -91,6 +92,21 @@ def test_the_runner_returns_plain_integers_and_repeats_exactly():
     assert first["days"] == DAYS
 
 
+def test_episode_pause_0_reproduces_the_earlier_scoring_and_the_default_follows_the_decision_rule():
+    scores = full_score()
+    t0 = scores["paused"]["T0"]
+    assert (t0["detected_flag"], t0["detected_any"], t0["honest_flags"], t0["honest_watch"]) == (80, 120, 3, 43)
+    t1 = scores["paused"]["T1"]
+    assert default_pause(scores) == (1 if t1["honest_flags"] <= t0["honest_flags"] else 0)
+    assert Settings().episode_pause == default_pause(scores)
+    assert scores["settings"]["episode_pause"] == default_pause(scores)
+    shipped = scores["tiered"]["T (S1 with tiers)"]
+    chosen = scores["paused"]["T1" if default_pause(scores) else "T0"]
+    assert shipped["honest_flags"] == chosen["honest_flags"] and shipped["detected_flag"] == chosen["detected_flag"]
+    for label in ("T0 63 days", "T1 63 days"):
+        assert scores["paused"][label]["possible"] == len(PLANTED) * len(SEEDS)
+
+
 def test_results_file_matches_the_measured_numbers_and_states_the_limits():
     if not RESULTS.parent.exists():
         pytest.skip("docs folder is not present")
@@ -103,6 +119,8 @@ def test_results_file_matches_the_measured_numbers_and_states_the_limits():
     rs = scores["rulesets"]
     assert _compare("distance_cumulative (S1)", "S1", "S0", rs) in text
     assert "## Watch tier (EC-036)" in text and "## distance_repeating removed" in text
+    assert "## Episodes across days that cannot be judged (EC-041)" in text
+    assert "Horizon sensitivity, 63 days" in text and "Decision." in text
     assert "A confirmed ratio hides a drip of the same size" in text
     assert "The data are synthetic" in text
     assert "Flags before" in text and "Withdrawn after being shown" in text

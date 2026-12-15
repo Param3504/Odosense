@@ -56,6 +56,8 @@ RATIO = ("honest_7pct", "honest_12pct")
 PLANTED = tuple(name for name, role, _ in CARS if role == "planted")
 LEAK_DAY = {name: leak for name, _, leak in CARS}
 REPLAY_FROM = 10
+HORIZON = 63
+PAUSE_SETS = (("T0", 0, DAYS), ("T1", 1, DAYS), ("T0 63 days", 0, HORIZON), ("T1 63 days", 1, HORIZON))
 
 
 def _day_values(name, rng, i):
@@ -95,7 +97,7 @@ def _day_values(name, rng, i):
     return odo, odo - noise
 
 
-def make_fleet(seed):
+def make_fleet(seed, days=DAYS):
     fleet = []
     for index, (name, role, leak) in enumerate(CARS, start=1):
         rng = random.Random(seed * 100 + index)
@@ -115,7 +117,7 @@ def make_fleet(seed):
         events = []
         odometer_at = {}
         since_fill = 0.0
-        for i in range(DAYS):
+        for i in range(days):
             day = START + timedelta(days=i)
             odo, gps = _day_values(name, rng, i)
             lost = affected and i in OUTAGE
@@ -214,8 +216,10 @@ def _windows(car, settings, latest, readings):
     return wrapped, outcomes
 
 
-def run_fleet(fleet, settings, as_of=DAYS - 1, arrival_limit=DAYS, now=None, ratios=None):
-    now = now or datetime.combine(START + timedelta(days=DAYS), time(12))
+def run_fleet(fleet, settings, as_of=None, arrival_limit=None, now=None, ratios=None, days=DAYS):
+    now = now or datetime.combine(START + timedelta(days=days), time(12))
+    as_of = days - 1 if as_of is None else as_of
+    arrival_limit = days if arrival_limit is None else arrival_limit
     latest = START + timedelta(days=as_of)
     ratios = ratios or {}
     built = {}
@@ -309,9 +313,10 @@ def _tier_measure(result, kinds):
         leak = START + timedelta(days=LEAK_DAY[name])
         flags = [e for e in live if e["tier"] == "flag"]
         flag_days = [_flag_day(e) for e in flags]
-        spans = [(e["last_as_of"] - e["first_as_of"]).days + 1 for e in live if e["kind"] in WATCH_KINDS]
+        watched = [e for e in live if e["kind"] in WATCH_KINDS]
         planted[name] = {
-            "span": max(spans) if spans else 0,
+            "span": max((e["facts"]["calendar_days"] for e in watched), default=0),
+            "judged": max((e["facts"]["watch_days"] for e in watched), default=0),
             "flag": 1 if flags else 0,
             "any": 1 if live else 0,
             "days_watch": (min(e["first_as_of"] for e in live) - leak).days if live else None,
@@ -333,6 +338,7 @@ def _tier_add(total, measured, seed):
         slot["flag"] += item["flag"]
         slot["any"] += item["any"]
         slot["span"] = max(slot["span"], item["span"])
+        slot["judged"] = max(slot["judged"], item["judged"])
         if item["flag"]:
             slot["flag_seeds"].append(seed)
         if item["any"]:
@@ -351,7 +357,7 @@ def _tier_add(total, measured, seed):
 def _tier_empty():
     return {
         "planted": {
-            name: {"span": 0, "flag": 0, "any": 0, "flag_seeds": [], "any_seeds": [], "days_watch": [], "days_flag": []}
+            name: {"span": 0, "judged": 0, "flag": 0, "any": 0, "flag_seeds": [], "any_seeds": [], "days_watch": [], "days_flag": []}
             for name in PLANTED
         },
         "honest": {name: {"flags": 0, "watch": 0, "cars_flagged": 0} for name in HONEST + RATIO},
@@ -362,11 +368,12 @@ def _mean(values):
     return round(sum(values) / len(values), 2) if values else None
 
 
-def _tier_finish(total, seeds):
+def _tier_finish(total, seeds, days=DAYS):
     planted = {}
     for name, slot in total["planted"].items():
         planted[name] = {
             "max_span": slot["span"],
+            "max_judged": slot["judged"],
             "flag": slot["flag"],
             "any": slot["any"],
             "flag_seeds": list(slot["flag_seeds"]),
@@ -375,7 +382,7 @@ def _tier_finish(total, seeds):
             "mean_days_flag": _mean(slot["days_flag"]),
         }
     honest = {name: dict(slot) for name, slot in total["honest"].items()}
-    car_weeks = len(HONEST) * WEEKS * len(seeds)
+    car_weeks = len(HONEST) * (days // 7) * len(seeds)
     plain = {n: honest[n] for n in HONEST}
     flags = sum(v["flags"] for v in plain.values())
     watch = sum(v["watch"] for v in plain.values())
@@ -515,6 +522,7 @@ def score(seeds=SEEDS):
     cover = {"held_with_sentence": 0, "held": 0, "other_held_with_sentence": 0, "other_held_flags": 0}
     cause = {"flags": 0, "with_sentence": 0}
     tiered = {label: _tier_empty() for label in TIERED}
+    paused = {label: _tier_empty() for label, _, _ in PAUSE_SETS}
     for seed in seeds:
         fleet = make_fleet(seed)
         by_name = {c.name: c for c in fleet}
@@ -524,6 +532,10 @@ def score(seeds=SEEDS):
         for label, ruleset, persistence in SCORED:
             _add(totals[label], _measure(runs[persistence], by_name, RULESETS[ruleset]))
         main = runs[3]
+        for label, value, days in PAUSE_SETS:
+            horizon_fleet = fleet if days == DAYS else make_fleet(seed, days)
+            found = run_fleet(horizon_fleet, replace(base, episode_pause=value), days=days)
+            _tier_add(paused[label], _tier_measure(found, RULESETS["S1"]), seed)
         for label, ruleset in TIERED.items():
             _tier_add(tiered[label], _tier_measure(main, RULESETS[ruleset]), seed)
         outage["notices"] += len(main["notices"])
@@ -591,6 +603,7 @@ def score(seeds=SEEDS):
         "days": DAYS,
         "rulesets": rulesets,
         "tiered": {label: _tier_finish(tiered[label], seeds) for label in TIERED},
+        "paused": {label: _tier_finish(paused[label], seeds, days) for label, _, days in PAUSE_SETS},
         "late_data": late,
         "steady_ratio": steady,
         "drip_with_ratio": drip,
@@ -660,9 +673,11 @@ def _tier_lines(result):
         "## Watch tier (EC-036)",
         "",
         "Rule set T is S1 with tiers: a cumulative episode is a watch row and becomes a flag when it spans "
-        f"watch_promote_days ({int(result['settings']['watch_promote_days'])}) calendar days (doubled while a steady-ratio "
+        f"watch_promote_days ({int(result['settings']['watch_promote_days'])}) "
+        + ("judged" if result["settings"]["episode_pause"] else "calendar")
+        + " days (doubled while a steady-ratio "
         "proposal is open) or when its excess grew. The defaults were set in the design before this run and were not "
-        "changed after it. The steady-ratio proposal is the one computed at the last day of each fleet, and it is "
+        "changed after it, except episode_pause, whose default is decided by the rule in the next section. The steady-ratio proposal is the one computed at the last day of each fleet, and it is "
         "applied to the whole episode, which is a simplification. Held flags are not counted.",
         "",
         "| Rule set | Planted car-seeds as flag | Planted car-seeds as watch or flag | Mean days to first watch | "
@@ -682,14 +697,15 @@ def _tier_lines(result):
         "Honest cars are honest_dropouts, honest_late and paid_control. Planted cars for T, flagged out of "
         f"{len(seeds)} seeds, with the longest cumulative episode seen in days:",
         "",
-        "| Car | As flag | As watch or flag | Mean days to first watch | Mean days to first flag | Longest watch episode |",
+        "| Car | As flag | As watch or flag | Mean days to first watch | Mean days to first flag | "
+        "Longest watch episode, judged / calendar days |",
         "| --- | --- | --- | --- | --- | --- |",
     ]
     for name in PLANTED:
         p = t["planted"][name]
         lines.append(
             f"| {name} | {p['flag']} | {p['any']} | {'none' if p['mean_days_watch'] is None else p['mean_days_watch']} | "
-            f"{'none' if p['mean_days_flag'] is None else p['mean_days_flag']} | {p['max_span']} |"
+            f"{'none' if p['mean_days_flag'] is None else p['mean_days_flag']} | {p['max_judged']} / {p['max_span']} |"
         )
     lines += ["", "Steady-ratio cars under T before any confirmation, summed over seeds:", ""]
     lines += ["| Car | Flags | Watch rows |", "| --- | --- | --- |"]
@@ -712,12 +728,159 @@ def _tier_lines(result):
             if drip["flag"] < result["rulesets"]["S1"]["planted"]["drip"]["detected"]
             else "T flags the drip no later than S1 did."
         )
-        + f" The longest cumulative episode on the drip car was {drip['max_span']} days against a promotion "
-        "threshold of 21: in this fleet the fleet outage on days 20 to 22 breaks the episode, so the result for the "
-        "drip as a flag says nothing about a longer horizon.",
+        + f" The longest cumulative episode on the drip car was {drip['max_judged']} judged days "
+        f"({drip['max_span']} calendar days) against a promotion threshold of "
+        f"{int(result['settings']['watch_promote_days'])}.",
         "",
     ]
     lines += list(REPEATING_DECISION)
+    return lines
+
+
+def _pause_row(label, r):
+    return (
+        f"| {label} | {r['detected_flag']} of {r['possible']} | {r['detected_any']} of {r['possible']} | "
+        f"{r['honest_flags']} | {r['honest_watch']} | {r['honest_cars_flagged']} of {r['honest_car_seeds']} |"
+    )
+
+
+def _promotion_sentence(name, p, seeds):
+    if p["flag"] == 0:
+        return (
+            f"{name} was not promoted to a flag in any of {len(seeds)} seeds "
+            f"(watch row in {p['any']}; longest episode {p['max_judged']} judged days, {p['max_span']} calendar days)."
+        )
+    return (
+        f"{name} was promoted to a flag in {p['flag']} of {len(seeds)} seeds, on average "
+        f"{p['mean_days_flag']} days after its first leak day (longest episode {p['max_judged']} judged days, "
+        f"{p['max_span']} calendar days)."
+    )
+
+
+def _gained(t0, t1):
+    gained = [
+        f"{name} ({t0['honest'][name]['flags']} to {t1['honest'][name]['flags']})"
+        for name in HONEST
+        if t1["honest"][name]["flags"] > t0["honest"][name]["flags"]
+    ]
+    return ", ".join(gained) if gained else "none"
+
+
+def default_pause(result):
+    paused = result["paused"]
+    return 1 if paused["T1"]["honest_flags"] <= paused["T0"]["honest_flags"] else 0
+
+
+def _pause_lines(result):
+    ps = result["paused"]
+    seeds = result["seeds"]
+    t0, t1 = ps["T0"], ps["T1"]
+    lines = [
+        "## Episodes across days that cannot be judged (EC-041)",
+        "",
+        "Rule set T0 is T with episode_pause 0 (calendar clock, the rule as of 2026-12-14); T1 is T with episode_pause 1 "
+        "(judged-day clock: held, settling, no-data and problem days do not age windows, close episodes or count "
+        "toward promotion). Both are S1 with tiers on the same 20 seeds and the same 42-day fleet. Nothing else was "
+        "changed. The decision rule was written before this run (ARCHITECTURE 13, K1 test 11): T1 is the default only "
+        "if flags on honest_dropouts, honest_late and paid_control do not exceed T0's; if T1 has more, the default is 0.",
+        "",
+        "| Rule set | Planted car-seeds as flag | Planted car-seeds as watch or flag | Honest-car flags | "
+        "Honest-car watch rows | Honest car-seeds with a flag |",
+        "| --- | --- | --- | --- | --- | --- |",
+        _pause_row("T0 (episode_pause 0)", t0),
+        _pause_row("T1 (episode_pause 1)", t1),
+        "",
+        "Planted cars, flagged out of " + str(len(seeds)) + " seeds, with the mean days from the first leak day to "
+        "the first flag and the longest cumulative episode in judged and calendar days:",
+        "",
+        "| Car | T0 as flag | T0 mean days to flag | T0 longest episode (judged / calendar) | T1 as flag | "
+        "T1 mean days to flag | T1 longest episode (judged / calendar) |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for name in PLANTED:
+        a, b = t0["planted"][name], t1["planted"][name]
+        lines.append(
+            f"| {name} | {a['flag']} | {'none' if a['mean_days_flag'] is None else a['mean_days_flag']} | "
+            f"{a['max_judged']} / {a['max_span']} | {b['flag']} | "
+            f"{'none' if b['mean_days_flag'] is None else b['mean_days_flag']} | {b['max_judged']} / {b['max_span']} |"
+        )
+    lines += [
+        "",
+        "Honest cars by car, summed over seeds (flags / watch rows):",
+        "",
+        "| Car | T0 | T1 |",
+        "| --- | --- | --- |",
+    ]
+    for name in HONEST + RATIO:
+        a, b = t0["honest"][name], t1["honest"][name]
+        lines.append(f"| {name} | {a['flags']} / {a['watch']} | {b['flags']} / {b['watch']} |")
+    lines += [
+        "",
+        "honest_7pct and honest_12pct are the two steady-ratio cars, reported separately from the honest-car total "
+        "because they have a steady GPS shortfall that the owner can confirm as a ratio.",
+        "",
+        "Promotion, in words. For T1: "
+        + _promotion_sentence("The drip car", t1["planted"]["drip"], seeds)
+        + " "
+        + _promotion_sentence("The two_in_three car", t1["planted"]["two_in_three"], seeds)
+        + " For T0: "
+        + _promotion_sentence("The drip car", t0["planted"]["drip"], seeds)
+        + " "
+        + _promotion_sentence("The two_in_three car", t0["planted"]["two_in_three"], seeds),
+        "",
+    ]
+    if default_pause(result) == 1:
+        lines.append(
+            f"Decision. T1 raised {t1['honest_flags']} flags on the honest cars against {t0['honest_flags']} for T0, "
+            "which does not exceed T0, so the default of episode_pause is 1."
+        )
+    else:
+        lines.append(
+            f"Decision. T1 raised {t1['honest_flags']} flags on the honest cars against {t0['honest_flags']} for T0, "
+            "which exceeds T0, so by the rule written beforehand the default of episode_pause is 0 (the old calendar "
+            f"behaviour). The honest cars that gained flags under T1: {_gained(t0, t1)}. Nothing else was tuned. "
+            "T1 stays available as the setting episode_pause 1."
+        )
+    h0, h1 = ps["T0 63 days"], ps["T1 63 days"]
+    lines += [
+        "",
+        f"Horizon sensitivity, {HORIZON} days. This is a sensitivity, not a tuned result and not the basis of the "
+        f"default. The planted patterns and the outage on days 20 to 22 are unchanged; only the fleet runs {HORIZON} days "
+        f"({len(HONEST) * (HORIZON // 7) * len(seeds)} honest car-weeks).",
+        "",
+        "| Rule set | Planted car-seeds as flag | Planted car-seeds as watch or flag | Honest-car flags | "
+        "Honest-car watch rows | Honest car-seeds with a flag |",
+        "| --- | --- | --- | --- | --- | --- |",
+        _pause_row("T0, 63 days", h0),
+        _pause_row("T1, 63 days", h1),
+        "",
+        "| Car | T0 as flag | T0 mean days to flag | T1 as flag | T1 mean days to flag |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for name in PLANTED:
+        a, b = h0["planted"][name], h1["planted"][name]
+        lines.append(
+            f"| {name} | {a['flag']} | {'none' if a['mean_days_flag'] is None else a['mean_days_flag']} | "
+            f"{b['flag']} | {'none' if b['mean_days_flag'] is None else b['mean_days_flag']} |"
+        )
+    lines += [
+        "",
+        "Honest cars by car in the 63-day fleet, summed over seeds (flags / watch rows):",
+        "",
+        "| Car | T0, 63 days | T1, 63 days |",
+        "| --- | --- | --- |",
+    ]
+    for name in HONEST + RATIO:
+        a, b = h0["honest"][name], h1["honest"][name]
+        lines.append(f"| {name} | {a['flags']} / {a['watch']} | {b['flags']} / {b['watch']} |")
+    lines += [
+        "",
+        "In the 63-day fleet: "
+        + _promotion_sentence("the drip car under T1", h1["planted"]["drip"], seeds)
+        + " "
+        + _promotion_sentence("The two_in_three car under T1", h1["planted"]["two_in_three"], seeds),
+        "",
+    ]
     return lines
 
 
@@ -814,6 +977,7 @@ def render(result):
         "",
     ]
     lines += _tier_lines(result)
+    lines += _pause_lines(result)
     lines += [
         "## Late data and the settling period",
         "",

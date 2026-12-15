@@ -83,24 +83,71 @@ def build_units(day_rows, intervals):
     return units
 
 
-def _age(d, unit):
-    return (d - unit["day"]).days
+def _ordinal(day):
+    return day.toordinal()
 
 
-def _persistent(counting, i, settings):
+def judged_clock(units, settings, latest_day, shadow=False):
+    if not settings.episode_pause or not units:
+        return _ordinal
+    judged = set()
+    every = []
+    for unit in units:
+        every.extend(unit["days"])
+        if unit["counting"] and not unit.get("settling") and (shadow or not unit["held"]):
+            judged.update(unit["days"])
+    start = min(every)
+    end = max(every)
+    if latest_day is not None and latest_day > end:
+        end = latest_day
+    limit = int(settings.watch_promote_days)
+    table = {}
+    counter = 0
+    run = 0
+    day = start
+    while day <= end:
+        if day in judged:
+            counter += 1
+            run = 0
+        else:
+            run += 1
+            if run > limit:
+                counter += 1
+        table[day] = counter
+        day += timedelta(days=1)
+
+    def position(d):
+        if d < start:
+            return table[start] - (start - d).days
+        if d > end:
+            return table[end] + (d - end).days
+        return table[d]
+
+    return position
+
+
+def _age(clock, d, unit):
+    return clock(d) - clock(unit["day"])
+
+
+def _persistent(counting, i, settings, clock):
     d = counting[i]["day"]
     run = []
     j = i
-    while j >= 0 and counting[j]["state"] == "gap" and _age(d, counting[j]) < settings.window_days:
+    while (
+        j >= 0
+        and counting[j]["state"] == "gap"
+        and _age(clock, d, counting[j]) < settings.window_days
+    ):
         run.append(counting[j])
         j -= 1
     run.reverse()
     return run if len(run) >= settings.persistence_days else None
 
 
-def _cumulative(counting, i, settings):
+def _cumulative(counting, i, settings, clock):
     d = counting[i]["day"]
-    window = [u for u in counting[: i + 1] if _age(d, u) < settings.window_days]
+    window = [u for u in counting[: i + 1] if _age(clock, d, u) < settings.window_days]
     if len(window) < settings.cum_min_units:
         return None
     total = sum(u["excess_km"] or 0 for u in window)
@@ -113,12 +160,12 @@ def _cumulative(counting, i, settings):
     return lean, {"window_units": len(window)}
 
 
-def _offline(counting, i, settings):
+def _offline(counting, i, settings, clock):
     d = counting[i]["day"]
     window = [
         u
         for u in counting[: i + 1]
-        if _age(d, u) < settings.window_days and u["problem"] == "tracker_offline"
+        if _age(clock, d, u) < settings.window_days and u["problem"] == "tracker_offline"
     ]
     return window if len(window) >= settings.offline_flag_days else None
 
@@ -127,12 +174,12 @@ def _unit_key(unit):
     return (unit["day"], unit["interval"])
 
 
-def _episodes(kind, hits, settings, latest_day, facts_for):
+def _episodes(kind, hits, settings, latest_day, facts_for, clock=_ordinal):
     if not hits:
         return []
     groups = [[hits[0]]]
     for hit in hits[1:]:
-        if (hit[0] - groups[-1][-1][0]).days <= settings.episode_close_days:
+        if clock(hit[0]) - clock(groups[-1][-1][0]) <= settings.episode_close_days:
             groups[-1].append(hit)
         else:
             groups.append([hit])
@@ -180,7 +227,7 @@ def _episodes(kind, hits, settings, latest_day, facts_for):
                 "evidence_events": [],
                 "code": CODES[kind],
                 "facts": facts,
-                "status": "open" if (reference - last).days < settings.episode_close_days else "ended",
+                "status": "open" if clock(reference) - clock(last) < settings.episode_close_days else "ended",
                 "suppressed_by_notice": False,
                 "held_state": None,
                 "tier": "flag",
@@ -191,28 +238,37 @@ def _episodes(kind, hits, settings, latest_day, facts_for):
     return episodes
 
 
-def _promotion(episode, settings, steady):
+def _promotion(episode, settings, steady, clock):
     first = episode["first_as_of"]
     last = episode["last_as_of"]
     needed = int(settings.watch_promote_days)
     if steady and steady.get("status") == "proposed":
         needed *= int(settings.watch_ratio_factor)
-    persisted = first + timedelta(days=needed - 1)
-    if persisted > last:
-        persisted = None
+    persisted = None
+    day = first
+    while day <= last:
+        if clock(day) - clock(first) + 1 >= needed:
+            persisted = day
+            break
+        day += timedelta(days=1)
     grew = None
     figures = sorted(episode["figures"], key=lambda f: f["day"])
     window = int(settings.window_days)
     if figures:
         origin = figures[0]["day"]
-        early = sum(f["value"] for f in figures if (f["day"] - origin).days < window)
+        early = sum(f["value"] for f in figures if clock(f["day"]) - clock(origin) < window)
         if early > 0:
-            day = first + timedelta(days=2 * window - 1)
+            day = first
             while day <= last:
-                late = sum(f["value"] for f in figures if f["day"] <= day and (day - f["day"]).days < window)
-                if late >= settings.watch_growth_mult * early:
-                    grew = day
-                    break
+                if clock(day) - clock(first) >= 2 * window - 1:
+                    late = sum(
+                        f["value"]
+                        for f in figures
+                        if f["day"] <= day and clock(day) - clock(f["day"]) < window
+                    )
+                    if late >= settings.watch_growth_mult * early:
+                        grew = day
+                        break
                 day += timedelta(days=1)
     options = [(d, r) for d, r in ((persisted, "persisted"), (grew, "grew")) if d is not None]
     if not options:
@@ -221,12 +277,18 @@ def _promotion(episode, settings, steady):
     return day, reason, needed
 
 
-def apply_tier(episode, settings, steady):
+def apply_tier(episode, settings, steady, clock=_ordinal):
     if episode["kind"] not in WATCH_KINDS:
         return
-    day, reason, needed = _promotion(episode, settings, steady)
+    day, reason, needed = _promotion(episode, settings, steady, clock)
     facts = episode["facts"]
-    facts["watch_days"] = (episode["last_as_of"] - episode["first_as_of"]).days + 1
+    first = episode["first_as_of"]
+    last = episode["last_as_of"]
+    facts["watch_days"] = clock(last) - clock(first) + 1
+    facts["calendar_days"] = (last - first).days + 1
+    facts["paused_days"] = facts["calendar_days"] - facts["watch_days"]
+    facts["running_km"] = facts.get("unexplained_km")
+    facts["episode_pause"] = int(settings.episode_pause)
     facts["watch_promote_days"] = needed
     facts["persistence_days"] = int(settings.persistence_days)
     episode["promoted_on"] = day
@@ -238,7 +300,7 @@ def apply_tier(episode, settings, steady):
         episode["tier"] = "flag"
         facts["tier"] = "flag"
         facts["promotion_reason"] = reason
-        facts["promotion_days"] = (day - episode["first_as_of"]).days + 1
+        facts["promotion_days"] = clock(day) - clock(first) + 1
 
 
 def _steady_facts(steady):
@@ -317,6 +379,7 @@ def _problem_facts(kind):
 
 
 def build_distance_flags(units, settings, latest_day, heartbeat=True, shadow=False, steady=None):
+    clock = judged_clock(units, settings, latest_day, shadow)
     units = [u for u in units if not u.get("settling")]
     def eligible(u):
         return u["counting"] and (shadow or not u["held"])
@@ -331,16 +394,18 @@ def build_distance_flags(units, settings, latest_day, heartbeat=True, shadow=Fal
     for kind, rule in rules:
         hits = []
         for i, unit in enumerate(counting):
-            result = rule(counting, i, settings)
+            result = rule(counting, i, settings, clock)
             if result is None:
                 continue
             extra = {}
             if isinstance(result, tuple):
                 result, extra = result
             hits.append((unit["day"], result, extra))
-        found = _episodes(kind, hits, settings, latest_day, _distance_facts(kind, settings, heartbeat, steady))
+        found = _episodes(
+            kind, hits, settings, latest_day, _distance_facts(kind, settings, heartbeat, steady), clock
+        )
         for episode in found:
-            apply_tier(episode, settings, steady)
+            apply_tier(episode, settings, steady, clock)
         episodes += found
     if shadow:
         return episodes
@@ -360,7 +425,7 @@ def build_distance_flags(units, settings, latest_day, heartbeat=True, shadow=Fal
             run = []
             continue
         run.append(unit)
-        trailing = [u for u in run if _age(unit["day"], u) < settings.window_days]
+        trailing = [u for u in run if (unit["day"] - u["day"]).days < settings.window_days]
         if len(trailing) >= settings.persistence_days:
             hits.append((unit["day"], trailing, {}))
     episodes += _episodes(
@@ -669,4 +734,6 @@ def restrict(episode, floor):
     else:
         result["unexplained_km"] = _r1(total)
         facts["unexplained_km"] = _r1(total)
+        if "running_km" in facts:
+            facts["running_km"] = _r1(total)
     return result
