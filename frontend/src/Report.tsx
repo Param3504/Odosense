@@ -1,0 +1,384 @@
+import type {
+  Car,
+  CarList,
+  Evidence,
+  FlagRow,
+  FleetReport,
+  Notice,
+  WithdrawnRow,
+} from "./types";
+
+function show(value: number | string | null | undefined): string {
+  return value === null || value === undefined ? "none" : String(value);
+}
+
+function Names({ list }: { list: CarList }) {
+  return (
+    <span className="names">
+      {list.cars.map((c) => (
+        <span key={c.vehicle_id} className="reg">
+          {c.registration}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function Count({ label, list }: { label: string; list: CarList }) {
+  return (
+    <div className="count">
+      <div className="figure">{list.count}</div>
+      <div className="label">{label}</div>
+      <Names list={list} />
+    </div>
+  );
+}
+
+function EvidenceView({ evidence }: { evidence: Evidence }) {
+  return (
+    <div className="evidence">
+      {evidence.days.length > 0 && (
+        <table>
+          <caption>
+            Evidence days, newest first
+            {evidence.truncated ? `. Only the newest are shown; ${evidence.total_days} days in all.` : ""}
+          </caption>
+          <thead>
+            <tr>
+              <th>Day</th>
+              <th>Odometer km</th>
+              <th>GPS km</th>
+              <th>Unexplained km</th>
+              <th>Excess km</th>
+              <th>State</th>
+              <th>Problem</th>
+              <th>Reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            {evidence.days.map((d) => (
+              <tr key={d.day}>
+                <td>{d.day}</td>
+                <td>{show(d.odo_km)}</td>
+                <td>{show(d.gps_km)}</td>
+                <td>{show(d.unexplained_km)}</td>
+                <td>{show(d.excess_km)}</td>
+                <td>{d.state}</td>
+                <td>{d.problem}</td>
+                <td>{show(d.reason)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {evidence.windows.length > 0 && (
+        <table>
+          <caption>Energy windows</caption>
+          <thead>
+            <tr>
+              <th>Opened</th>
+              <th>Closed</th>
+              <th>Used</th>
+              <th>Expected</th>
+              <th>Gap</th>
+              <th>Gap percent</th>
+              <th>Distance km</th>
+              <th>Uncertainty km</th>
+              <th>State</th>
+              <th>Reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            {evidence.windows.map((w) => (
+              <tr key={w.id}>
+                <td>{show(w.opened_at)}</td>
+                <td>{show(w.closed_at)}</td>
+                <td>
+                  {show(w.used_qty)} {w.unit}
+                </td>
+                <td>
+                  {show(w.expected_qty)} {w.unit}
+                </td>
+                <td>
+                  {show(w.gap_qty)} {w.unit}
+                </td>
+                <td>{show(w.gap_pct)}</td>
+                <td>{show(w.distance_km)}</td>
+                <td>{show(w.uncertainty_km)}</td>
+                <td>
+                  {w.state}
+                  {w.is_estimate ? " (estimate)" : ""}
+                </td>
+                <td>{show(w.reason)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {evidence.events.length > 0 && (
+        <table>
+          <caption>Fills</caption>
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Quantity</th>
+              <th>Reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            {evidence.events.map((e) => (
+              <tr key={e.id}>
+                <td>{e.occurred_at}</td>
+                <td>
+                  {e.quantity} {e.unit}
+                </td>
+                <td>{show(e.reason)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+function FlagView({ flag }: { flag: FlagRow }) {
+  return (
+    <article className={flag.suppressed_by_notice ? "flag held" : "flag"}>
+      <div className="meta">
+        {flag.kind} from {flag.first_as_of} to {flag.last_as_of}
+        {flag.unexplained_km !== null && <span> | unexplained {flag.unexplained_km} km</span>}
+        {flag.unexplained_energy !== null && (
+          <span>
+            {" "}
+            | unexplained {flag.unexplained_energy} {show(flag.energy_unit)}
+          </span>
+        )}
+        {flag.held_label && <span className="badge"> {flag.held_label}: held back by a fleet notice</span>}
+      </div>
+      <p>{flag.explanation}</p>
+      <details>
+        <summary>Evidence</summary>
+        <EvidenceView evidence={flag.evidence} />
+      </details>
+    </article>
+  );
+}
+
+function WithdrawnView({ row }: { row: WithdrawnRow }) {
+  return (
+    <article className="flag withdrawn">
+      <div className="meta">
+        Withdrawn this week: {row.kind} from {row.first_as_of} to {row.last_as_of}. Reason:{" "}
+        {show(row.withdrawn_reason)}
+        {row.withdrawn_note ? `. ${row.withdrawn_note}` : ""}
+      </div>
+      <details>
+        <summary>Evidence</summary>
+        <EvidenceView evidence={row.evidence} />
+      </details>
+    </article>
+  );
+}
+
+function FlaggedCar({ car }: { car: Car }) {
+  return (
+    <section className="car">
+      <h3>
+        {car.registration}
+        {car.revised_days > 0 && <span className="badge"> revised</span>}
+        {car.settling_label && <span className="badge"> {car.settling_label}</span>}
+      </h3>
+      <div className="figures">
+        {car.unexplained_km !== null && <span>Unexplained distance {car.unexplained_km} km</span>}
+        {car.unexplained_energy !== null && (
+          <span>
+            Unexplained energy {car.unexplained_energy.value} {car.unexplained_energy.unit}
+          </span>
+        )}
+      </div>
+      {car.flags.map((f) => (
+        <FlagView key={f.id} flag={f} />
+      ))}
+      {car.withdrawn.map((w) => (
+        <WithdrawnView key={w.id} row={w} />
+      ))}
+    </section>
+  );
+}
+
+function WatchCar({ car }: { car: Car }) {
+  return (
+    <section className="car">
+      <h3>{car.registration}</h3>
+      {car.watch.map((w) => (
+        <article key={w.id} className="flag watch">
+          <div className="meta">
+            Small gap building up, not yet a flag. Days building: {show(w.building_days)}. Days not judged:{" "}
+            {show(w.paused_days)}. Running total: {show(w.running_km)} km.
+          </div>
+          <p>{w.explanation}</p>
+          <details>
+            <summary>Evidence</summary>
+            <EvidenceView evidence={w.evidence} />
+          </details>
+        </article>
+      ))}
+    </section>
+  );
+}
+
+function NoticeView({ notice }: { notice: Notice }) {
+  return (
+    <article className={notice.standing ? "notice standing" : "notice"}>
+      <div className="meta">
+        {notice.day}: {notice.kind}
+        {notice.standing ? ", standing" : ""}. Cars affected {notice.cars_affected} of {notice.cars_assessed}, day{" "}
+        {notice.run_days} of the run.
+      </div>
+      <p>{notice.message}</p>
+      {notice.car_checks.length > 0 && (
+        <ul>
+          {notice.car_checks.map((c) => (
+            <li key={c.vehicle_id} className={c.high ? "high" : ""}>
+              {c.registration}: {c.text}
+            </li>
+          ))}
+        </ul>
+      )}
+    </article>
+  );
+}
+
+export default function Report({ report }: { report: FleetReport }) {
+  if (report.week_start === null) {
+    return <p className="note">no data yet</p>;
+  }
+  const head = report.headline;
+  const registration = (id: number) => report.cars.find((c) => c.vehicle_id === id)?.registration ?? "";
+  const withFlags = report.cars.filter((c) => c.flags.length > 0 || c.withdrawn.length > 0);
+  const withWatch = report.cars.filter((c) => c.watch.length > 0);
+  const quiet = report.cars.filter((c) => c.flags.length === 0 && c.withdrawn.length === 0 && c.watch.length === 0);
+  const standing = report.notices.filter((n) => n.standing);
+  const others = report.notices.filter((n) => !n.standing);
+  const ratioCars = report.cars.filter((c) => report.checks.ratio_reviews_due.includes(c.vehicle_id));
+  const baselineCars = report.cars.filter((c) => c.baseline_note !== null);
+  const noCapacity = report.checks.capacity.filter((c) => c.status === "unchecked");
+
+  return (
+    <div className="report">
+      <section>
+        <h2>
+          Week {report.week_start} to {report.week_end}
+        </h2>
+        <p className="note">Rebuilt at {show(report.rebuilt_at)}</p>
+      </section>
+
+      <section className="headline">
+        <Count label="cars flagged" list={head.cars_flagged} />
+        <Count label="cars watched" list={head.cars_watched} />
+        <Count label="held, odometer high" list={head.held_odometer_high} />
+      </section>
+
+      <section>
+        <h2>Fleet notices</h2>
+        {report.notices.length === 0 && <p className="note">No fleet notices this week.</p>}
+        {standing.map((n) => (
+          <NoticeView key={`${n.day}-${n.kind}-${n.problem}`} notice={n} />
+        ))}
+        {others.map((n) => (
+          <NoticeView key={`${n.day}-${n.kind}-${n.problem}`} notice={n} />
+        ))}
+      </section>
+
+      <section>
+        <h2>Cars flagged</h2>
+        {withFlags.length === 0 && <p className="note">No cars flagged this week.</p>}
+        {withFlags.map((c) => (
+          <FlaggedCar key={c.vehicle_id} car={c} />
+        ))}
+      </section>
+
+      <section>
+        <h2>Watch list: small gap building up, not yet a flag</h2>
+        {withWatch.length === 0 && <p className="note">Nothing on the watch list.</p>}
+        {withWatch.map((c) => (
+          <WatchCar key={c.vehicle_id} car={c} />
+        ))}
+      </section>
+
+      <section>
+        <h2>Checks</h2>
+        <h3>Steady ratio reviews</h3>
+        {ratioCars.length === 0 && <p className="note">None due.</p>}
+        {ratioCars.map((c) => (
+          <p key={c.vehicle_id}>
+            {c.registration}: review {c.steady_ratio.review_state}, ratio {c.steady_ratio.applying ? "applying" : "not applying"}
+            {c.steady_ratio.lapses_on ? `, stops applying on ${c.steady_ratio.lapses_on}` : ""}. Takes off about{" "}
+            {show(c.steady_ratio.ignored_km_week)} km a week. {c.steady_ratio.applied_text}
+          </p>
+        ))}
+        <h3>Own baseline against the model figure</h3>
+        {baselineCars.length === 0 && <p className="note">No notes.</p>}
+        {baselineCars.map((c) => (
+          <p key={c.vehicle_id}>
+            {c.registration}: {c.baseline_note?.text}
+          </p>
+        ))}
+        <h3>Odometer on a fill</h3>
+        {report.checks.event_odometer.length === 0 && <p className="note">No fills look wrong.</p>}
+        {report.checks.event_odometer.map((e) => (
+          <p key={e.event_id}>
+            {registration(e.vehicle_id)}: {e.label}. Entered {show(e.entered_km)} km on {e.occurred_at}, readings around it{" "}
+            {show(e.before_km)} km and {show(e.after_km)} km.
+          </p>
+        ))}
+        <h3>Tank or battery capacity not recorded</h3>
+        {noCapacity.length === 0 && <p className="note">Recorded for every car.</p>}
+        {noCapacity.map((c) => (
+          <p key={c.vehicle_id}>{c.registration}: unchecked, so an impossible fill cannot be caught.</p>
+        ))}
+        <h3>Shared meters</h3>
+        <p>{report.checks.shared_meters}</p>
+      </section>
+
+      <section>
+        <h2>Other cars</h2>
+        {quiet.length === 0 && <p className="note">None.</p>}
+        {quiet.map((c) => (
+          <p key={c.vehicle_id}>
+            {c.registration}:{" "}
+            {Object.entries(c.state_counts)
+              .filter(([, n]) => n > 0)
+              .map(([state, n]) => `${state} ${n}`)
+              .join(", ")}
+          </p>
+        ))}
+      </section>
+
+      <details className="settings">
+        <summary>Settings in force</summary>
+        <table>
+          <thead>
+            <tr>
+              <th>Setting</th>
+              <th>Value</th>
+              <th>Default</th>
+              <th>Changed</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.settings_in_force.map((s) => (
+              <tr key={s.key}>
+                <td>{s.key}</td>
+                <td>{s.value}</td>
+                <td>{s.default}</td>
+                <td>{s.overridden ? "yes" : "no"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </details>
+    </div>
+  );
+}
