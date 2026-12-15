@@ -12,6 +12,7 @@ from app.models import (
     DailyReconciliation,
     EnergyEvent,
     EnergyEventResult,
+    EnergyWindow,
     Flag,
     Owner,
     SteadyRatio,
@@ -39,7 +40,89 @@ ALWAYS_LISTED = (
 )
 
 
-def _flag_row(flag: Flag) -> dict:
+EVIDENCE_DAYS = 60
+
+
+def _evidence(session: Session, flag: Flag) -> dict:
+    keys = sorted(flag.evidence_days or [], reverse=True)
+    days = []
+    if keys:
+        wanted = [date.fromisoformat(k) for k in keys[:EVIDENCE_DAYS]]
+        found = {
+            r.day: r
+            for r in session.scalars(
+                select(DailyReconciliation).where(
+                    DailyReconciliation.vehicle_id == flag.vehicle_id,
+                    DailyReconciliation.day.in_(wanted),
+                )
+            )
+        }
+        days = [
+            {
+                "day": d.isoformat(),
+                "odo_km": found[d].odo_km,
+                "gps_km": found[d].gps_km,
+                "unexplained_km": found[d].unexplained_km,
+                "excess_km": found[d].excess_km,
+                "state": found[d].state,
+                "problem": found[d].problem,
+                "reason": found[d].reason,
+            }
+            for d in sorted(wanted, reverse=True)
+            if d in found
+        ]
+    windows = []
+    if flag.evidence_windows:
+        windows = [
+            {
+                "id": w.id,
+                "energy_type": w.energy_type,
+                "unit": w.unit,
+                "opened_at": w.opened_at.isoformat() if w.opened_at else None,
+                "closed_at": w.closed_at.isoformat() if w.closed_at else None,
+                "used_qty": w.used_qty,
+                "expected_qty": w.expected_qty,
+                "gap_qty": w.gap_qty,
+                "gap_pct": w.gap_pct,
+                "distance_km": w.distance_km,
+                "uncertainty_km": w.uncertainty_km,
+                "state": w.state,
+                "reason": w.reason,
+                "is_estimate": w.is_estimate,
+            }
+            for w in session.scalars(
+                select(EnergyWindow)
+                .where(EnergyWindow.id.in_(flag.evidence_windows))
+                .order_by(EnergyWindow.open_day, EnergyWindow.id)
+            )
+        ]
+    events = []
+    if flag.evidence_events:
+        events = [
+            {
+                "id": event.id,
+                "occurred_at": event.occurred_at.isoformat(),
+                "quantity": result.quantity_used,
+                "unit": result.unit,
+                "reason": result.held_reason,
+            }
+            for result, event in session.execute(
+                select(EnergyEventResult, EnergyEvent)
+                .join(EnergyEvent, EnergyEvent.id == EnergyEventResult.energy_event_id)
+                .where(EnergyEvent.id.in_(flag.evidence_events))
+                .order_by(EnergyEvent.occurred_at, EnergyEvent.id)
+            )
+        ]
+    return {
+        "days": days,
+        "windows": windows,
+        "events": events,
+        "total_days": len(keys),
+        "truncated": len(keys) > EVIDENCE_DAYS,
+    }
+
+
+def _flag_row(session: Session, flag: Flag) -> dict:
     row = {
         "id": flag.id,
         "kind": flag.kind,
@@ -53,6 +136,7 @@ def _flag_row(flag: Flag) -> dict:
         "explanation": flag.explanation,
         "suppressed_by_notice": flag.suppressed_by_notice,
         "held_label": HELD_LABEL if flag.suppressed_by_notice else None,
+        "evidence": _evidence(session, flag),
     }
     if flag.tier == "watch":
         facts = flag.facts or {}
@@ -62,7 +146,7 @@ def _flag_row(flag: Flag) -> dict:
     return row
 
 
-def _withdrawn_row(flag: Flag) -> dict:
+def _withdrawn_row(session: Session, flag: Flag) -> dict:
     return {
         "id": flag.id,
         "kind": flag.kind,
@@ -71,6 +155,14 @@ def _withdrawn_row(flag: Flag) -> dict:
         "withdrawn_at": flag.withdrawn_at.isoformat() if flag.withdrawn_at else None,
         "withdrawn_reason": flag.withdrawn_reason,
         "withdrawn_note": flag.withdrawn_note,
+        "evidence": _evidence(session, flag),
+    }
+
+
+def _named(cars):
+    return {
+        "count": len(cars),
+        "cars": [{"vehicle_id": c["vehicle_id"], "registration": c["registration"]} for c in cars],
     }
 
 
@@ -200,6 +292,16 @@ def fleet_report(
             "baseline_notes": [],
             "event_odometer": [],
         },
+        "headline": {
+            "week_start": None,
+            "week_end": None,
+            "rebuilt_at": rebuilt,
+            "cars_flagged": _named([]),
+            "cars_watched": _named([]),
+            "held_odometer_high": _named([]),
+            "standing_notices": 0,
+            "estimated_value_total": None,
+        },
         "cars": [],
         "cars_flagged": 0,
         "cars_watched": 0,
@@ -209,6 +311,8 @@ def fleet_report(
     start = end - timedelta(days=6)
     base["week_start"] = start.isoformat()
     base["week_end"] = end.isoformat()
+    base["headline"]["week_start"] = start.isoformat()
+    base["headline"]["week_end"] = end.isoformat()
     base["notices"] = [
         {
             "day": n["day"],
@@ -283,9 +387,9 @@ def fleet_report(
                 "registration": vehicle.registration,
                 "energy_type": vehicle.energy_type,
                 "flagged": bool(own),
-                "flags": [_flag_row(f) for f in live],
-                "watch": [_flag_row(f) for f in watch],
-                "withdrawn": [_withdrawn_row(f) for f in withdrawn],
+                "flags": [_flag_row(session, f) for f in live],
+                "watch": [_flag_row(session, f) for f in watch],
+                "withdrawn": [_withdrawn_row(session, f) for f in withdrawn],
                 "unexplained_km": round(sum(km_items), 1) if km_items else None,
                 "unexplained_energy": _energy_total(own),
                 "state_counts": counts,
@@ -306,6 +410,11 @@ def fleet_report(
     base["checks"]["ratio_reviews_due"] = [
         c["vehicle_id"] for c in cars if c["steady_ratio"]["review_state"] in ("due", "overdue", "outside_band")
     ]
+    high = set(base["checks"]["held_odometer_high"])
+    base["headline"]["cars_flagged"] = _named([c for c in cars if c["flagged"]])
+    base["headline"]["cars_watched"] = _named([c for c in cars if c["watch"] and not c["flagged"]])
+    base["headline"]["held_odometer_high"] = _named([c for c in cars if c["vehicle_id"] in high])
+    base["headline"]["standing_notices"] = sum(1 for n in base["notices"] if n["standing"])
     base["cars_flagged"] = sum(1 for c in cars if c["flagged"])
     base["cars_watched"] = sum(1 for c in cars if c["watch"] and not c["flagged"])
     return base
