@@ -501,6 +501,8 @@ class SteadyRatioConfirmation(Base):
     confirmed_at: Mapped[datetime] = mapped_column(DateTime)
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    lapsed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    lapse_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class SteadyRatio(Base):
@@ -519,3 +521,5 @@ class SteadyRatio(Base):
     review_state: Mapped[str] = mapped_column(String(12), default="none")
     ignored_km_week: Mapped[float | None] = mapped_column(Float, nullable=True)
     proposed_ignored_km_week: Mapped[float | None] = mapped_column(Float, nullable=True)
+    applying: Mapped[bool] = mapped_column(Boolean, default=False)
+    lapses_on: Mapped[date | None] = mapped_column(Date, nullable=True)

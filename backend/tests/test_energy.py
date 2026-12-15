@@ -738,7 +738,7 @@ def test_i4_a_car_worse_than_its_model_gets_a_note_and_judging_is_unchanged(clie
     car = report["cars"][0]
     assert car["baseline_note"]["state"] == "worse"
     assert car["baseline_note"]["text"] == (
-        "This car has used more energy per km than the model figure: about 13.3 percent more "
+        "This car has covered about 13.3 percent less distance on the same energy than the model figure "
         "(13.0 against 15.0 km/l)."
     )
     assert report["checks"]["baseline_notes"] == [car_id]
@@ -805,7 +805,7 @@ def test_i4_ev_own_history_is_in_battery_terms_and_says_where_it_was_measured():
     assert check["state"] == "worse" and check["measure_point"] == "wall"
     assert check["own_efficiency"] == pytest.approx(5.0, abs=0.01) and check["model_efficiency"] == 6.0
     text = baseline_text({**check, "confirmed_at": None})
-    assert text.startswith("This car has used more energy per km than the model figure: about 16.7 percent more (5.0 against 6.0 km/kWh).")
+    assert text.startswith("This car has covered about 16.7 percent less distance on the same energy than the model figure (5.0 against 6.0 km/kWh).")
     assert text.endswith("Measured at the wall.")
 
 

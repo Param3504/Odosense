@@ -77,12 +77,29 @@ def ignored_km_week(ratio, rows, settings, latest_day):
     return round(ratio * mean * 7, 1)
 
 
-def review_state(status, confirmed_at, reviewed_at, settings, now):
+LAPSE_STATES = {"review_overdue": "overdue", "outside_band": "outside_band"}
+
+
+def review_state(status, confirmed_at, reviewed_at, settings, now, lapse_reason=None):
     if confirmed_at is None:
-        return "none"
+        return "none", False, None
+    if lapse_reason in LAPSE_STATES:
+        return LAPSE_STATES[lapse_reason], False, None
     if status == "changed":
-        return "outside_band"
+        return "outside_band", False, None
     base = max(confirmed_at, reviewed_at) if reviewed_at is not None else confirmed_at
-    if now >= base + timedelta(days=int(settings.ratio_review_days)):
-        return "due"
-    return "ok"
+    review_at = base + timedelta(days=int(settings.ratio_review_days))
+    lapse_at = review_at + timedelta(days=int(settings.ratio_grace_days))
+    if now < review_at:
+        return "ok", True, None
+    if now < lapse_at:
+        return "due", True, lapse_at.date()
+    return "overdue", False, None
+
+
+def lapse_reason_for(state):
+    if state == "overdue":
+        return "review_overdue"
+    if state == "outside_band":
+        return "outside_band"
+    return None

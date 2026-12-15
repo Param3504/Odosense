@@ -162,6 +162,8 @@ def _vehicle_inputs(session, vehicle):
             "ignored_km_week": stored.ignored_km_week,
             "proposed_ignored_km_week": stored.proposed_ignored_km_week,
             "review_state": stored.review_state,
+            "applying": stored.applying,
+            "lapses_on": stored.lapses_on.isoformat() if stored.lapses_on else None,
         }
     return rows, intervals, windows, results, heartbeat, steady
 

@@ -16,6 +16,7 @@ from app.models import (
     Vehicle,
 )
 from app.services.rebuild import rebuild
+from app.timeutil import now_ist
 from test_distance import at, reading, run, trip
 from test_flagging import START, add_pattern, stored_flags, unit
 from test_upload import auth, make_owner
@@ -357,7 +358,7 @@ def test_a_leak_on_top_of_the_ratio_is_a_gap_on_the_extra_only(client, auth):
     assert all(r["state"] == "ok" for r in rows[:-1])
 
 
-def test_a_changed_ratio_is_reported_and_the_confirmed_one_still_applies(client, auth):
+def test_a_changed_ratio_is_reported_and_the_confirmed_one_stops_applying(client, auth):
     car_id = api_car(client, noisy(27))
     client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
     with client.session_factory() as s:
@@ -369,8 +370,9 @@ def test_a_changed_ratio_is_reported_and_the_confirmed_one_still_applies(client,
     body = client.get(f"/vehicles/{car_id}/steady-ratio", headers=auth).json()
     assert body["status"] == "changed"
     assert abs(body["confirmed_ratio"] - 0.12) < 0.005 and abs(body["proposed_ratio"] - 0.18) < 0.005
+    assert body["applying"] is False and body["review_state"] == "outside_band"
     rows = days_of(client, auth, car_id)
-    assert all(r["steady_ratio"] == body["confirmed_ratio"] for r in rows[-3:])
+    assert all(r["steady_ratio"] is None for r in rows)
     assert client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth).json()["status"] == "confirmed"
 
 
@@ -494,7 +496,7 @@ def test_i2_a_review_resets_the_clock_and_changes_no_number(client, auth):
     car_id = api_car(client, noisy(27))
     client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
     assert client.post(f"/vehicles/{car_id}/steady-ratio/review", headers=auth).status_code == 409
-    set_confirmed_at(client, car_id, datetime(2026, 1, 1, 9))
+    set_confirmed_at(client, car_id, now_ist() - timedelta(days=65))
     client.post("/rebuild", headers=auth)
     due = steady_of(client, auth, car_id)
     assert due["review_state"] == "due"
@@ -562,10 +564,10 @@ def test_i2_flag_text_states_the_km_a_week_taken_off_and_a_due_review(client, au
     flag = live()
     assert "This takes off about 84.0 km a week." in flag["explanation"]
     assert "due for review" not in flag["explanation"]
-    set_confirmed_at(client, car_id, datetime(2026, 1, 1, 9))
+    set_confirmed_at(client, car_id, now_ist() - timedelta(days=65))
     client.post("/rebuild", headers=auth)
     flag = live()
-    assert "The confirmed ratio is due for review." in flag["explanation"]
+    assert "The confirmed ratio is due for review and stops applying on" in flag["explanation"]
     detail = client.get(f"/flags/{flag['id']}", headers=auth).json()
     assert numbers(detail["explanation"]) <= fact_numbers(detail["facts"])
 

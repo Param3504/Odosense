@@ -64,6 +64,10 @@ def shape_steady(session: Session, vehicle: Vehicle) -> dict:
         "proposed_ignored_km_week": stored.proposed_ignored_km_week if stored else None,
         "ignored_km_week": stored.ignored_km_week if stored and confirmation else None,
         "review_state": stored.review_state if stored and confirmation else "none",
+        "applying": bool(stored.applying) if stored and confirmation else False,
+        "lapses_on": stored.lapses_on.isoformat() if stored and confirmation and stored.lapses_on else None,
+        "lapsed_at": confirmation.lapsed_at.isoformat() if confirmation and confirmation.lapsed_at else None,
+        "lapse_reason": confirmation.lapse_reason if confirmation else None,
         "reviewed_at": confirmation.reviewed_at.isoformat()
         if confirmation and confirmation.reviewed_at
         else None,
@@ -311,7 +315,16 @@ def confirm_steady_ratio(
 ):
     vehicle = owned_vehicle(session, owner, vehicle_id)
     stored = session.scalars(select(SteadyRatio).where(SteadyRatio.vehicle_id == vehicle.id)).first()
-    if stored is None or stored.status not in ("proposed", "changed") or stored.proposed_ratio is None:
+    lapsed = session.scalars(
+        select(SteadyRatioConfirmation.lapsed_at).where(SteadyRatioConfirmation.vehicle_id == vehicle.id)
+    ).first()
+    if stored is None or stored.proposed_ratio is None:
+        if lapsed is not None:
+            raise HTTPException(
+                status_code=409, detail="no proposal to confirm: remove the old figure"
+            )
+        raise HTTPException(status_code=409, detail="no proposal to confirm")
+    if stored.status not in ("proposed", "changed") and lapsed is None:
         raise HTTPException(status_code=409, detail="no proposal to confirm")
     now = now_ist()
     existing = session.scalars(
@@ -332,6 +345,9 @@ def confirm_steady_ratio(
         existing.ratio = stored.proposed_ratio
         existing.confirmed_at = now
         existing.note = note
+        existing.reviewed_at = None
+        existing.lapsed_at = None
+        existing.lapse_reason = None
     session.commit()
     rebuild(
         session, owner.id, {vehicle.id}, None, now, "data_changed", change_note="steady ratio confirmed"
@@ -442,10 +458,12 @@ def review_steady_ratio(
             status_code=409,
             detail="the ratio moved: confirm the new figure or remove the old one",
         )
-    if stored.review_state != "due":
+    if stored.review_state not in ("due", "overdue"):
         raise HTTPException(status_code=409, detail="nothing to review: the review is not due")
     now = now_ist()
     confirmation.reviewed_at = now
+    confirmation.lapsed_at = None
+    confirmation.lapse_reason = None
     session.commit()
     rebuild(
         session, owner.id, {vehicle.id}, None, now, "data_changed", change_note="steady ratio reviewed"

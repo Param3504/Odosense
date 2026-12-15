@@ -107,8 +107,15 @@ def _steady(session: Session, vehicle: Vehicle) -> dict:
         "status": status,
         "proposed_ratio": stored.proposed_ratio if stored else None,
         "confirmed_ratio": confirmation.ratio if confirmation else None,
-        "applied_text": steady_line(status, percent),
+        "applied_text": steady_line(
+            status,
+            percent,
+            bool(stored.applying) if stored else True,
+            stored.review_state if stored else None,
+        ),
         "review_state": stored.review_state if stored and confirmation else "none",
+        "applying": bool(stored.applying) if stored and confirmation else False,
+        "lapses_on": stored.lapses_on.isoformat() if stored and confirmation and stored.lapses_on else None,
         "ignored_km_week": stored.ignored_km_week if stored and confirmation else None,
         "proposed_ignored_km_week": stored.proposed_ignored_km_week if stored else None,
         "confirmed_at": confirmation.confirmed_at.isoformat() if confirmation else None,
@@ -297,7 +304,7 @@ def fleet_report(
     base["checks"]["baseline_notes"] = [c["vehicle_id"] for c in cars if c["baseline_note"]]
     base["checks"]["event_odometer"] = _event_odometer(session, owner)
     base["checks"]["ratio_reviews_due"] = [
-        c["vehicle_id"] for c in cars if c["steady_ratio"]["review_state"] in ("due", "outside_band")
+        c["vehicle_id"] for c in cars if c["steady_ratio"]["review_state"] in ("due", "overdue", "outside_band")
     ]
     base["cars_flagged"] = sum(1 for c in cars if c["flagged"])
     base["cars_watched"] = sum(1 for c in cars if c["watch"] and not c["flagged"])

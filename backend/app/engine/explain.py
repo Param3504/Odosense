@@ -26,8 +26,24 @@ def _percent(value):
     return f"{value:g}"
 
 
+def _lapsed(f):
+    text = f" The confirmed steady difference of {_percent(f['steady_ratio_applied_pct'])} percent no longer applies"
+    if f.get("steady_ratio_ignored_km_week") is not None:
+        text += f"; it was taking off about {km(f['steady_ratio_ignored_km_week'])} km a week"
+    text += "."
+    if f.get("steady_ratio_review") == "outside_band":
+        text += (
+            " The car's own pattern has moved away from it; confirm the new figure or remove the old one."
+        )
+    else:
+        text += " Its review is overdue; review it or confirm it again to apply it."
+    return text
+
+
 def _steady(f):
     if f.get("steady_ratio_applied_pct") is not None:
+        if f.get("steady_ratio_lapsed"):
+            return _lapsed(f)
         text = (
             " Judged after taking off the car's confirmed steady difference of "
             f"{_percent(f['steady_ratio_applied_pct'])} percent."
@@ -35,11 +51,9 @@ def _steady(f):
         if f.get("steady_ratio_ignored_km_week") is not None:
             text += f" This takes off about {km(f['steady_ratio_ignored_km_week'])} km a week."
         if f.get("steady_ratio_review") == "due":
-            text += " The confirmed ratio is due for review."
-        elif f.get("steady_ratio_review") == "outside_band":
             text += (
-                " The car's own pattern has moved away from the confirmed ratio; confirm the new "
-                "figure or remove the old one."
+                f" The confirmed ratio is due for review and stops applying on "
+                f"{f['steady_ratio_lapses_on']}."
             )
         return text
     if f.get("steady_ratio_proposed_pct") is not None:
@@ -257,23 +271,31 @@ def notice_text(kind, affected, assessed, run_days, standing, ended):
     return text
 
 
-def steady_line(status, confirmed_percent):
+def steady_line(status, confirmed_percent, applying=True, review_state=None):
     if confirmed_percent is None:
         return None
+    if not applying:
+        line = (
+            f"A confirmed steady difference of {_percent(confirmed_percent)} percent between "
+            "the odometer and GPS no longer applies and is not taken off this car's days."
+        )
+        if review_state == "outside_band":
+            line += " The car's own pattern has moved away from it; confirm the new figure or remove the old one."
+        else:
+            line += " Its review is overdue; review it or confirm it again to apply it."
+        return line
     line = (
         f"A confirmed steady difference of {_percent(confirmed_percent)} percent between "
         "the odometer and GPS is taken off this car's days."
     )
-    if status == "changed":
-        line += " The car's own pattern has since moved away from it; confirm again or remove it."
     return line
 
 
 def baseline_text(check):
     text = (
-        "This car has used more energy per km than the model figure: about "
-        f"{check['worse_share'] * 100:.1f} percent more ({check['own_efficiency']:.1f} against "
-        f"{check['model_efficiency']:.1f} {check['efficiency_unit']})."
+        "This car has covered about "
+        f"{check['worse_share'] * 100:.1f} percent less distance on the same energy than the model figure "
+        f"({check['own_efficiency']:.1f} against {check['model_efficiency']:.1f} {check['efficiency_unit']})."
     )
     if check.get("measure_point") in ("wall", "battery"):
         text += f" Measured at the {check['measure_point']}."

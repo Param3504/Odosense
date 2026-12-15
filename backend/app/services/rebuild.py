@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.config import load_settings
 from app.engine.distance import build_days
 from app.engine.energy import apply_overlay, baseline_check, build_energy
-from app.engine.ratio import ignored_km_week, propose_ratio, review_state
+from app.engine.ratio import ignored_km_week, lapse_reason_for, propose_ratio, review_state
 from app.services.flags import run_flag_pass, run_fleet_pass
 from app.models import (
     BaselineCheck,
@@ -199,6 +199,17 @@ def _store_steady(session, vehicle, proposal, confirmation, settings, latest, da
             and abs(proposal["proposed_ratio"] - confirmation.ratio) <= settings.steady_ratio_band + 1e-9
         )
         status = "confirmed" if close else "changed"
+    state, applying, lapses_on = review_state(
+        status,
+        confirmation.confirmed_at if confirmation is not None else None,
+        confirmation.reviewed_at if confirmation is not None else None,
+        settings,
+        now,
+        confirmation.lapse_reason if confirmation is not None and confirmation.lapsed_at is not None else None,
+    )
+    if confirmation is not None and confirmation.lapsed_at is None and not applying:
+        confirmation.lapsed_at = now
+        confirmation.lapse_reason = lapse_reason_for(state)
     session.execute(delete(SteadyRatio).where(SteadyRatio.vehicle_id == vehicle.id))
     session.add(
         SteadyRatio(
@@ -211,13 +222,9 @@ def _store_steady(session, vehicle, proposal, confirmation, settings, latest, da
             computed_on=latest,
             confirmed_ratio=confirmation.ratio if confirmation is not None else None,
             confirmed_at=confirmation.confirmed_at if confirmation is not None else None,
-            review_state=review_state(
-                status,
-                confirmation.confirmed_at if confirmation is not None else None,
-                confirmation.reviewed_at if confirmation is not None else None,
-                settings,
-                now,
-            ),
+            review_state=state,
+            applying=applying,
+            lapses_on=lapses_on,
             ignored_km_week=ignored_km_week(
                 confirmation.ratio if confirmation is not None else None, days, settings, latest
             ),
@@ -226,6 +233,7 @@ def _store_steady(session, vehicle, proposal, confirmation, settings, latest, da
             ),
         )
     )
+    return applying
 
 
 def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
@@ -245,7 +253,9 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
     confirmation = session.scalars(
         select(SteadyRatioConfirmation).where(SteadyRatioConfirmation.vehicle_id == vehicle.id)
     ).first()
-    if confirmation is not None:
+    _mark_settling(days, intervals, settings, now)
+    applying = _store_steady(session, vehicle, proposal, confirmation, settings, latest, days, now)
+    if applying:
         days, intervals = build_days(
             readings,
             trips,
@@ -257,8 +267,7 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
             (None, latest),
             steady_ratio=confirmation.ratio,
         )
-    _mark_settling(days, intervals, settings, now)
-    _store_steady(session, vehicle, proposal, confirmation, settings, latest, days, now)
+        _mark_settling(days, intervals, settings, now)
     energy_events = list(
         session.scalars(select(EnergyEvent).where(EnergyEvent.vehicle_id == vehicle.id))
     )

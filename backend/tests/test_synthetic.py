@@ -107,6 +107,14 @@ def test_episode_pause_0_reproduces_the_earlier_scoring_and_the_default_follows_
         assert scores["paused"][label]["possible"] == len(PLANTED) * len(SEEDS)
 
 
+def test_the_lapse_scoring_brings_back_exactly_what_the_ratio_hid():
+    lapse = full_score()["ratio_lapse"]
+    assert lapse["states"] == {"overdue": len(SEEDS)}
+    for stages in lapse["cars"].values():
+        assert stages["applying"] == {"flags": 0, "watch": 0}
+        assert stages["after"] == stages["before"]
+
+
 def test_results_file_matches_the_measured_numbers_and_states_the_limits():
     if not RESULTS.parent.exists():
         pytest.skip("docs folder is not present")
@@ -121,6 +129,7 @@ def test_results_file_matches_the_measured_numbers_and_states_the_limits():
     assert "## Watch tier (EC-036)" in text and "## distance_repeating removed" in text
     assert "## Episodes across days that cannot be judged (EC-041)" in text
     assert "Horizon sensitivity, 63 days" in text and "Decision." in text
+    assert "## Ratio lapse (EC-037)" in text
     assert "A confirmed ratio hides a drip of the same size" in text
     assert "The data are synthetic" in text
     assert "Flags before" in text and "Withdrawn after being shown" in text

@@ -311,8 +311,13 @@ def _steady_facts(steady):
         facts = {"steady_ratio_applied": applied, "steady_ratio_applied_pct": round(applied * 100, 1)}
         if steady.get("ignored_km_week") is not None:
             facts["steady_ratio_ignored_km_week"] = steady["ignored_km_week"]
-        if steady.get("review_state") in ("due", "outside_band"):
-            facts["steady_ratio_review"] = steady["review_state"]
+        if steady.get("applying"):
+            if steady.get("review_state") == "due" and steady.get("lapses_on"):
+                facts["steady_ratio_review"] = "due"
+                facts["steady_ratio_lapses_on"] = steady["lapses_on"]
+        else:
+            facts["steady_ratio_lapsed"] = True
+            facts["steady_ratio_review"] = steady.get("review_state")
         return facts
     if steady.get("status") == "proposed" and steady.get("proposed_ratio") is not None:
         facts = {

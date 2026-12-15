@@ -8,7 +8,7 @@ from app.engine.distance import build_days
 from app.engine.energy import build_energy
 from app.engine.explain import CAUSE_UNKNOWN_TEXT, flag_text
 from app.engine.fleet import build_fleet
-from app.engine.ratio import propose_ratio
+from app.engine.ratio import propose_ratio, review_state
 from app.engine.flagging import WATCH_KINDS
 from app.services.flags import _episodes_for, _overlaps, held_checks
 from app.services.rebuild import _mark_settling
@@ -521,6 +521,10 @@ def score(seeds=SEEDS):
     energy = {"theft_energy_gap": 0, "honest_energy_gap": 0}
     cover = {"held_with_sentence": 0, "held": 0, "other_held_with_sentence": 0, "other_held_flags": 0}
     cause = {"flags": 0, "with_sentence": 0}
+    lapse = {
+        name: {stage: {"flags": 0, "watch": 0} for stage in ("before", "applying", "after")} for name in RATIO
+    }
+    lapse_states = {}
     tiered = {label: _tier_empty() for label in TIERED}
     paused = {label: _tier_empty() for label, _, _ in PAUSE_SETS}
     for seed in seeds:
@@ -574,6 +578,16 @@ def score(seeds=SEEDS):
         drip["offered"] += 1 if status == "proposed" else 0
         drip["statuses"][status] = drip["statuses"].get(status, 0) + 1
         after = run_fleet(fleet, base, ratios={**ratios, "drip": DRIP_RATIO})
+        confirmed_at = datetime.combine(START + timedelta(days=DAYS), time(12))
+        lapsed_now = confirmed_at + timedelta(days=int(base.ratio_review_days + base.ratio_grace_days))
+        lapse_state, lapse_applying, _ = review_state("confirmed", confirmed_at, None, base, lapsed_now)
+        lapse_states[lapse_state] = lapse_states.get(lapse_state, 0) + 1
+        lapsed = run_fleet(fleet, base, ratios=ratios if lapse_applying else {}, now=lapsed_now)
+        for name in RATIO:
+            for stage, found in (("before", main), ("applying", after), ("after", lapsed)):
+                live = _live(found["cars"][name]["episodes"], RULESETS["S1"])
+                lapse[name][stage]["flags"] += sum(1 for e in live if e["tier"] == "flag")
+                lapse[name][stage]["watch"] += sum(1 for e in live if e["tier"] == "watch")
         for key, kinds in RULESETS.items():
             for name in RATIO:
                 steady[name]["before"][key] += len(_live(main["cars"][name]["episodes"], kinds))
@@ -607,6 +621,7 @@ def score(seeds=SEEDS):
         "late_data": late,
         "steady_ratio": steady,
         "drip_with_ratio": drip,
+        "ratio_lapse": {"cars": lapse, "states": lapse_states},
         "outage": outage,
         "outage_cover": cover,
         "energy": energy,
@@ -1025,6 +1040,34 @@ def render(result):
     ]
     for key in RULESETS:
         lines.append(f"| {key} | {drip['before'][key]} of {len(seeds)} | {drip['after'][key]} of {len(seeds)} |")
+    lapse = result["ratio_lapse"]
+    lines += [
+        "",
+        "## Ratio lapse (EC-037)",
+        "",
+        "The ratio cars of the table above, scored with rule set T (S1 with tiers) in three states for each seed in "
+        f"which a proposal was offered: before any confirmation, while the confirmed ratio applies, and after `now` "
+        f"is moved to the confirmation date plus ratio_review_days ({int(result['settings']['ratio_review_days'])}) "
+        f"plus ratio_grace_days ({int(result['settings']['ratio_grace_days'])}), when the ratio no longer applies "
+        "and is not passed to the engine. Review state at that date, from the engine: "
+        + ", ".join(f"{k} in {v} of {len(seeds)} seeds" for k, v in sorted(lapse["states"].items()))
+        + ". Flags and watch rows (live, not held), summed over seeds:",
+        "",
+        "| Car | Before confirmation (flags / watch rows) | While applying | After the lapse |",
+        "| --- | --- | --- | --- |",
+    ]
+    for name, stages in lapse["cars"].items():
+        lines.append(
+            f"| {name} | "
+            + " | ".join(f"{stages[k]['flags']} / {stages[k]['watch']}" for k in ("before", "applying", "after"))
+            + " |"
+        )
+    lines += [
+        "",
+        "A lapsed ratio hides nothing: the evidence that the ratio had hidden is judged again by the usual rules. "
+        "That is the intended cost of the lapse (an honest steady-ratio car shows its watch rows and flags again until "
+        "the owner reviews the ratio), and the table shows its size on this fleet.",
+    ]
     out = result["outage"]
     en = result["energy"]
     cause = result["cause_unknown"]
