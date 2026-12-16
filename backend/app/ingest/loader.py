@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import load_settings
+from app.ingest.matching import Resolver
 from app.ingest.parsers import REQUIRED_COLUMNS, ParseContext, Rejection, parse_row
 from app.ingest.report import UploadError, UploadTally, build_report
 from app.models import (
@@ -21,6 +22,7 @@ from app.models import (
     Vehicle,
     VehicleEvent,
 )
+from app.registration import registration_key
 from app.services.rebuild import rebuild
 from app.timeutil import now_ist
 
@@ -77,7 +79,7 @@ def _resolve_device(session, owner_id, vehicle_id, serial):
     return device.id
 
 
-def _load_vehicle(session, owner_id, parsed, tally, line, settings, existing):
+def _load_vehicle(session, owner_id, parsed, tally, line, settings, existing, resolver):
     current = existing.get(parsed["registration"])
     if current is not None:
         same = (
@@ -105,10 +107,13 @@ def _load_vehicle(session, owner_id, parsed, tally, line, settings, existing):
     if len(existing) >= limit:
         tally.issue(line, "rejected", f"fleet limit of {limit} cars reached")
         return
-    vehicle = Vehicle(owner_id=owner_id, **parsed)
+    vehicle = Vehicle(
+        owner_id=owner_id, registration_key=registration_key(parsed["registration"]), **parsed
+    )
     session.add(vehicle)
     session.flush()
     existing[vehicle.registration] = vehicle
+    resolver.add_car(vehicle)
     tally.loaded += 1
     tally.touch(vehicle.id, None)
 
@@ -317,12 +322,26 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
         },
     )
     tally = UploadTally(total=len(rows))
+    resolver = Resolver(session, owner_id, settings.reg_match_min_len, tally)
     for line, row in rows:
+        raw = (row.get("registration") or "").strip()
+        if raw:
+            outcome, car = resolver.resolve(raw)
+            if outcome == "invalid":
+                tally.issue(line, "rejected", "registration has no letters or digits")
+                continue
+            if outcome == "held":
+                tally.issue(line, "held", f"held: looks like car {car.registration}; not loaded")
+                continue
+            if outcome == "car":
+                if raw != car.registration:
+                    tally.issue(line, "matched", f"matched to car {car.registration}")
+                    row["registration"] = car.registration
         parsed = parse_row(kind, row, context)
         if isinstance(parsed, Rejection):
             tally.issue(line, "rejected", parsed.reason)
         elif kind == "vehicles":
-            _load_vehicle(session, owner_id, parsed, tally, line, settings, existing)
+            _load_vehicle(session, owner_id, parsed, tally, line, settings, existing, resolver)
         elif kind == "odometer":
             _load_odometer(session, owner_id, parsed, tally, line)
         elif kind == "trips":
@@ -344,9 +363,13 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
         rows_duplicate=tally.duplicates,
         rows_rejected=tally.rejected,
         rows_overlap=tally.overlaps,
+        rows_matched=tally.matched,
+        rows_held=tally.held,
     )
     session.add(upload)
     session.flush()
+    for match in tally.new_matches:
+        match.first_upload_id = upload.id
     for row_number, category, reason in tally.issues:
         session.add(
             UploadIssue(

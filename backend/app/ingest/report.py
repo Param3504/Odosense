@@ -1,6 +1,13 @@
 from dataclasses import dataclass, field
 
 
+HELD_MESSAGE = (
+    "Some rows were held because their registration looks like a car you already have. "
+    "They were not loaded and not rejected. Answer each match at POST /registration-matches/{id}, "
+    "then upload the same file again."
+)
+
+
 class UploadError(Exception):
     def __init__(self, status_code: int, detail: str):
         super().__init__(detail)
@@ -16,6 +23,9 @@ class UploadTally:
     rejected: int = 0
     overlaps: int = 0
     conflicts: int = 0
+    matched: int = 0
+    held: int = 0
+    new_matches: list = field(default_factory=list)
     issues: list = field(default_factory=list)
     vehicle_ids: set = field(default_factory=set)
     earliest: object = None
@@ -30,6 +40,10 @@ class UploadTally:
             self.overlaps += 1
         elif category == "conflict":
             self.conflicts += 1
+        elif category == "matched":
+            self.matched += 1
+        elif category == "held":
+            self.held += 1
 
     def touch(self, vehicle_id: int, moment):
         self.vehicle_ids.add(vehicle_id)
@@ -49,6 +63,9 @@ def build_report(upload, kind: str, tally: UploadTally) -> dict:
         "duplicates": tally.duplicates,
         "rejected": tally.rejected,
         "overlaps": tally.overlaps,
+        "matched": tally.matched,
+        "held": tally.held,
+        "message": HELD_MESSAGE if tally.held else None,
         "issues": [
             {"row": row, "category": category, "reason": reason}
             for row, category, reason in tally.issues

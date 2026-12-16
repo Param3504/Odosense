@@ -1,0 +1,98 @@
+from datetime import datetime
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.auth import current_owner
+from app.db import get_session
+from app.models import Owner, RegistrationMatch, Vehicle, VehicleAlias
+
+router = APIRouter()
+
+
+class Decision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["same_car", "different_car"]
+    note: str | None = Field(default=None, max_length=200)
+
+
+def shape(match: RegistrationMatch, candidate: Vehicle) -> dict:
+    return {
+        "id": match.id,
+        "registration_key": match.registration_key,
+        "raw_registration": match.raw_registration,
+        "candidate_vehicle_id": match.candidate_vehicle_id,
+        "candidate_registration": candidate.registration,
+        "status": match.status,
+        "rows_held": match.rows_held,
+        "created_at": match.created_at.isoformat(),
+    }
+
+
+@router.get("/registration-matches")
+def list_matches(
+    status: Literal["pending", "same_car", "different_car"] | None = None,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    query = (
+        select(RegistrationMatch, Vehicle)
+        .join(Vehicle, Vehicle.id == RegistrationMatch.candidate_vehicle_id)
+        .where(RegistrationMatch.owner_id == owner.id)
+        .order_by(RegistrationMatch.id)
+    )
+    if status is not None:
+        query = query.where(RegistrationMatch.status == status)
+    return [shape(match, candidate) for match, candidate in session.execute(query)]
+
+
+@router.post("/registration-matches/{match_id}")
+def decide(
+    match_id: int,
+    body: Decision,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    match = session.scalars(
+        select(RegistrationMatch).where(
+            RegistrationMatch.id == match_id, RegistrationMatch.owner_id == owner.id
+        )
+    ).first()
+    if match is None:
+        raise HTTPException(status_code=404, detail="match not found")
+    if match.status != "pending":
+        raise HTTPException(status_code=409, detail=f"match already decided as {match.status}")
+    if body.decision == "same_car":
+        taken = session.scalars(
+            select(Vehicle).where(
+                Vehicle.owner_id == owner.id, Vehicle.registration_key == match.registration_key
+            )
+        ).first()
+        alias = session.scalars(
+            select(VehicleAlias).where(
+                VehicleAlias.owner_id == owner.id, VehicleAlias.alias_key == match.registration_key
+            )
+        ).first()
+        if taken is not None and taken.id != match.candidate_vehicle_id:
+            raise HTTPException(status_code=409, detail="that registration is already another car")
+        if alias is not None and alias.vehicle_id != match.candidate_vehicle_id:
+            raise HTTPException(status_code=409, detail="that registration is already an alias of another car")
+        if alias is None and taken is None:
+            session.add(
+                VehicleAlias(
+                    owner_id=owner.id,
+                    vehicle_id=match.candidate_vehicle_id,
+                    alias_key=match.registration_key,
+                    created_at=datetime.now(),
+                )
+            )
+    match.status = body.decision
+    match.decided_at = datetime.now()
+    match.note = body.note
+    session.commit()
+    candidate = session.get(Vehicle, match.candidate_vehicle_id)
+    return shape(match, candidate)

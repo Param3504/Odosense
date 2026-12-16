@@ -42,6 +42,8 @@ DATA_TABLES = (
     "fleet_notices",
     "steady_ratios",
     "steady_ratio_confirmations",
+    "vehicle_aliases",
+    "registration_matches",
 )
 
 

@@ -55,6 +55,7 @@ class Settings:
     own_worse_pct: float = 0.10
     episode_pause: float = 0
     ratio_grace_days: float = 14
+    reg_match_min_len: float = 6
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -109,6 +110,7 @@ SETTING_RANGES = {
     "own_worse_pct": (0.03, 0.40, False),
     "episode_pause": (0, 1, True),
     "ratio_grace_days": (0, 90, True),
+    "reg_match_min_len": (4, 12, True),
 }
 
 READ_ONLY_KEYS = ("max_vehicles",)

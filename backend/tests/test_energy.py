@@ -602,10 +602,10 @@ def test_capacity_patch_rules_and_vehicle_upload(client, auth):
     add_vehicles(
         client,
         auth,
-        ("KA01AA0001,Dzire,petrol,18,km/l", "KA01AA0002,Prius,hybrid,20,km/l"),
+        ("KA01AA0001,Dzire,petrol,18,km/l", "KA09BB0002,Prius,hybrid,20,km/l"),
     )
     cars = {c["registration"]: c["id"] for c in client.get("/vehicles", headers=auth).json()}
-    petrol, hybrid = cars["KA01AA0001"], cars["KA01AA0002"]
+    petrol, hybrid = cars["KA01AA0001"], cars["KA09BB0002"]
     assert client.patch(f"/vehicles/{petrol}", json={"capacity_qty": 0}, headers=auth).status_code == 422
     assert client.patch(f"/vehicles/{hybrid}", json={"capacity_qty": 30}, headers=auth).status_code == 422
     ok = client.patch(f"/vehicles/{petrol}", json={"capacity_qty": 35}, headers=auth).json()
@@ -620,16 +620,16 @@ def test_capacity_patch_rules_and_vehicle_upload(client, auth):
         auth,
         "vehicles",
         header
-        + "KA01AA0003,Tiago,ev,6,km/kWh,26\n"
-        + "KA01AA0004,Prius,hybrid,20,km/l,30\n"
-        + "KA01AA0005,Dzire,petrol,18,km/l,-4\n"
+        + "KA03BB0003,Tiago,ev,6,km/kWh,26\n"
+        + "KA04BB0004,Prius,hybrid,20,km/l,30\n"
+        + "KA05BB0005,Dzire,petrol,18,km/l,-4\n"
         + "KA01AA0001,Dzire,petrol,18,km/l,\n",
     ).json()
     assert report["loaded"] == 1 and report["duplicates"] == 1 and report["rejected"] == 2
     cars = {c["registration"]: c for c in client.get("/vehicles", headers=auth).json()}
-    assert cars["KA01AA0003"]["capacity_qty"] == 26 and cars["KA01AA0003"]["capacity_unit"] == "kWh"
+    assert cars["KA03BB0003"]["capacity_qty"] == 26 and cars["KA03BB0003"]["capacity_unit"] == "kWh"
     conflict = post(
-        client, auth, "vehicles", header + "KA01AA0003,Tiago,ev,6,km/kWh,30\n"
+        client, auth, "vehicles", header + "KA03BB0003,Tiago,ev,6,km/kWh,30\n"
     ).json()
     assert conflict["issues"][0]["category"] == "conflict"
 

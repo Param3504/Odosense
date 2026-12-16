@@ -4,6 +4,7 @@ from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, 
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
+from app.registration import registration_key
 
 ENERGY_TYPES = ("petrol", "diesel", "cng", "ev", "hybrid")
 ENERGY_UNITS = ("litre", "kg", "kWh")
@@ -27,11 +28,17 @@ class Owner(Base):
 
 class Vehicle(Base):
     __tablename__ = "vehicles"
-    __table_args__ = (UniqueConstraint("owner_id", "registration"),)
+    __table_args__ = (
+        UniqueConstraint("owner_id", "registration"),
+        UniqueConstraint("owner_id", "registration_key"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
     registration: Mapped[str] = mapped_column(String(32))
+    registration_key: Mapped[str] = mapped_column(
+        String(32), default=lambda context: registration_key(context.get_current_parameters()["registration"])
+    )
     model: Mapped[str] = mapped_column(String(80))
     energy_type: Mapped[str] = mapped_column(String(16))
     baseline_efficiency: Mapped[float] = mapped_column(Float)
@@ -40,6 +47,34 @@ class Vehicle(Base):
     capacity_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     owner: Mapped[Owner] = relationship(back_populates="vehicles")
+
+
+class VehicleAlias(Base):
+    __tablename__ = "vehicle_aliases"
+    __table_args__ = (UniqueConstraint("owner_id", "alias_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
+    alias_key: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class RegistrationMatch(Base):
+    __tablename__ = "registration_matches"
+    __table_args__ = (UniqueConstraint("owner_id", "registration_key", "candidate_vehicle_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    registration_key: Mapped[str] = mapped_column(String(32))
+    raw_registration: Mapped[str] = mapped_column(String(32))
+    candidate_vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    rows_held: Mapped[int] = mapped_column(default=0)
+    first_upload_id: Mapped[int | None] = mapped_column(ForeignKey("uploads.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
 
 class Device(Base):
@@ -158,6 +193,8 @@ class Upload(Base):
     rows_duplicate: Mapped[int] = mapped_column(default=0)
     rows_rejected: Mapped[int] = mapped_column(default=0)
     rows_overlap: Mapped[int] = mapped_column(default=0)
+    rows_matched: Mapped[int] = mapped_column(default=0)
+    rows_held: Mapped[int] = mapped_column(default=0)
 
 
 class UploadIssue(Base):
