@@ -56,6 +56,12 @@ class Settings:
     episode_pause: float = 0
     ratio_grace_days: float = 14
     reg_match_min_len: float = 6
+    window_min_km: float = 20
+    window_max_round_share: float = 0.05
+    round_litre: float = 0.01
+    round_kg: float = 0.1
+    round_kwh: float = 1.0
+    ev_level_tol: float = 5
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -111,6 +117,12 @@ SETTING_RANGES = {
     "episode_pause": (0, 1, True),
     "ratio_grace_days": (0, 90, True),
     "reg_match_min_len": (4, 12, True),
+    "window_min_km": (0, 200, False),
+    "window_max_round_share": (0.01, 1.0, False),
+    "round_litre": (0, 1, False),
+    "round_kg": (0, 1, False),
+    "round_kwh": (0, 5, False),
+    "ev_level_tol": (1, 30, False),
 }
 
 READ_ONLY_KEYS = ("max_vehicles",)

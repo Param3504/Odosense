@@ -200,3 +200,29 @@ def test_owner_isolation(client, auth):
     assert items["persistence_days"]["overridden"] is False
     assert client.get("/flags", headers=other).json() == []
     assert len(client.get("/flags", headers=auth).json()) == 1
+
+
+def test_l8_new_short_window_and_level_settings_have_ranges_and_messages(client, auth):
+    cases = {
+        "round_kwh": (6, "round_kwh must be a number from 0 to 5, got 6"),
+        "ev_level_tol": (0, "ev_level_tol must be a number from 1 to 30, got 0"),
+        "window_max_round_share": (0, "window_max_round_share must be a number from 0.01 to 1, got 0"),
+        "window_min_km": (201, "window_min_km must be a number from 0 to 200, got 201"),
+        "round_litre": (1.5, "round_litre must be a number from 0 to 1, got 1.5"),
+        "round_kg": (-0.1, "round_kg must be a number from 0 to 1, got -0.1"),
+    }
+    for key, (value, message) in cases.items():
+        response = client.put("/settings", json={key: value}, headers=auth)
+        assert response.status_code == 422, key
+        assert response.json()["errors"][0]["message"] == message
+    ok = client.put(
+        "/settings",
+        json={"round_kwh": 5, "ev_level_tol": 30, "window_max_round_share": 1.0, "window_min_km": 0, "round_litre": 0},
+        headers=auth,
+    )
+    assert ok.status_code == 200
+    items = {i["key"]: i for i in client.get("/settings", headers=auth).json()}
+    assert items["window_min_km"]["value"] == 0 and items["window_min_km"]["default"] == 20
+    assert items["window_max_round_share"]["default"] == 0.05
+    assert (items["round_litre"]["default"], items["round_kg"]["default"], items["round_kwh"]["default"]) == (0.01, 0.1, 1.0)
+    assert items["ev_level_tol"]["default"] == 5

@@ -414,3 +414,39 @@ def test_device_seen_feeds_offline_state(client, auth):
     row = client.get(f"/vehicles/{vid}/days", headers=auth).json()["days"][-1]
     assert row["problem"] == "tracker_offline"
     assert row["revision_count"] == 1 and row["revisions"][0]["old_problem"] == "gps_shortfall"
+
+
+def test_l7_charge_level_is_checked_and_stored_and_idempotent(client, auth):
+    from app.models import EnergyEvent
+    from sqlalchemy import select
+
+    add_vehicles(client, auth, ("KA01AA0001,Dzire,petrol,18,km/l", "KA02EV0002,Tigor EV,ev,6.5,km/kWh"))
+    header = "registration,occurred_at,event_type,energy_type,quantity,unit,charge_level\n"
+    text = header + (
+        "KA02EV0002,2026-11-01T09:00:00,charge,ev,30,kWh,101\n"
+        "KA02EV0002,2026-11-01T10:00:00,charge,ev,30,kWh,-1\n"
+        "KA01AA0001,2026-11-01T11:00:00,refuel,petrol,20,litre,80\n"
+        "KA02EV0002,2026-11-01T12:00:00,charge,ev,30,kWh,abc\n"
+        "KA02EV0002,2026-11-01T13:00:00,charge,ev,30,kWh,80\n"
+        "KA02EV0002,2026-11-02T13:00:00,charge,ev,30,kWh,0\n"
+        "KA02EV0002,2026-11-03T13:00:00,charge,ev,30,kWh,\n"
+    )
+    first = post(client, auth, "energy", text).json()
+    assert first["loaded"] == 3 and first["rejected"] == 4
+    rejected = {i["row"]: i["reason"] for i in first["issues"] if i["category"] == "rejected"}
+    assert set(rejected) == {2, 3, 4, 5}
+    assert "0 to 100" in rejected[2] and "0 to 100" in rejected[3]
+    assert "ev only" in rejected[4] and "not a number" in rejected[5]
+    with client.session_factory() as s:
+        levels = [e.charge_level_pct for e in s.scalars(select(EnergyEvent).order_by(EnergyEvent.occurred_at))]
+    assert levels == [80.0, 0.0, None]
+    second = post(client, auth, "energy", text).json()
+    assert second["loaded"] == 0 and second["duplicates"] == 3
+    changed = post(client, auth, "energy", header + "KA02EV0002,2026-11-01T13:00:00,charge,ev,30,kWh,90\n").json()
+    assert changed["loaded"] == 0 and changed["issues"][0]["category"] == "conflict"
+
+
+def test_l7_a_file_without_a_charge_level_column_still_loads(client, auth):
+    add_vehicles(client, auth, ("KA02EV0002,Tigor EV,ev,6.5,km/kWh",))
+    header = "registration,occurred_at,event_type,energy_type,quantity,unit\n"
+    assert post(client, auth, "energy", header + "KA02EV0002,2026-11-01T09:00:00,charge,ev,30,kWh\n").json()["loaded"] == 1

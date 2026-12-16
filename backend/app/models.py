@@ -151,6 +151,7 @@ class EnergyEvent(Base):
     unit: Mapped[str] = mapped_column(String(8))
     amount: Mapped[float | None] = mapped_column(Float, nullable=True)
     odometer_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    charge_level_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
     source: Mapped[str] = mapped_column(String(16), default="manual")
 
 
@@ -359,6 +360,11 @@ class EnergyWindow(Base):
     revision_count: Mapped[int] = mapped_column(default=0)
     previous_state: Mapped[str | None] = mapped_column(String(16), nullable=True)
     previous_gap_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    rounding_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    level_start_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    level_end_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    level_uncertainty_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    joined_windows: Mapped[int] = mapped_column(default=0)
 
 
 class EnergyEventResult(Base):

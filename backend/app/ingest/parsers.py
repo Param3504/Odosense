@@ -257,6 +257,15 @@ def _energy_row(row, context):
             return Rejection(error)
         if odometer_km < 0:
             return Rejection("odometer_km must be at least 0")
+    charge_level_pct = None
+    if _text(row, "charge_level") is not None:
+        if energy_type != "ev":
+            return Rejection("charge_level applies to ev only")
+        charge_level_pct, error = _number(row, "charge_level")
+        if error:
+            return Rejection(error)
+        if charge_level_pct < 0 or charge_level_pct > 100:
+            return Rejection("charge_level must be from 0 to 100")
     return {
         "vehicle": vehicle,
         "occurred_at": occurred_at,
@@ -268,6 +277,7 @@ def _energy_row(row, context):
         "measure_point": measure_point,
         "amount": amount,
         "odometer_km": odometer_km,
+        "charge_level_pct": charge_level_pct,
         "source": _text(row, "source") or "manual",
         "device_serial": _text(row, "device_serial"),
     }

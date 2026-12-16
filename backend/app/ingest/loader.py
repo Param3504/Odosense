@@ -224,7 +224,7 @@ def _load_energy(session, owner_id, parsed, tally, line):
     if current is not None:
         same = all(
             getattr(current, name) == parsed[name]
-            for name in ("quantity", "unit", "is_full", "measure_point", "amount", "odometer_km")
+            for name in ("quantity", "unit", "is_full", "measure_point", "amount", "odometer_km", "charge_level_pct")
         )
         if same:
             tally.issue(line, "duplicate", "energy event already loaded")

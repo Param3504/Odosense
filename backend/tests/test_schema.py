@@ -205,3 +205,13 @@ def test_device_serial_is_unique(session):
         session.add(Device(owner_id=owner.id, kind="obd", serial="CHIP-0001"))
     with pytest.raises(IntegrityError):
         session.commit()
+
+
+def test_l1_columns_for_charge_levels_and_short_windows_exist(session):
+    inspector = inspect(session.get_bind())
+    events = {c["name"] for c in inspector.get_columns("energy_events")}
+    windows = {c["name"] for c in inspector.get_columns("energy_windows")}
+    assert "charge_level_pct" in events
+    assert {"rounding_qty", "level_start_pct", "level_end_pct", "level_uncertainty_qty", "joined_windows"} <= windows
+    vehicles = {c["name"] for c in inspector.get_columns("vehicles")}
+    assert "registration_key" in vehicles
