@@ -2,12 +2,23 @@ export type NamedCar = { vehicle_id: number; registration: string };
 
 export type CarList = { count: number; cars: NamedCar[] };
 
+export type LongRunning = {
+  vehicle_id: number;
+  registration: string;
+  flag_id: number;
+  running_km: number | null;
+  weeks_building: number | null;
+  building_days: number | null;
+};
+
 export type Headline = {
   week_start: string | null;
   week_end: string | null;
   rebuilt_at: string | null;
   cars_flagged: CarList;
   cars_watched: CarList;
+  cars_held: CarList;
+  long_running_watch: LongRunning[];
   held_odometer_high: CarList;
   standing_notices: number;
   estimated_value_total: number | null;
@@ -73,6 +84,9 @@ export type FlagRow = {
   building_days?: number | null;
   paused_days?: number | null;
   running_km?: number | null;
+  weeks_building?: number | null;
+  long_running?: boolean;
+  status?: string;
 };
 
 export type WithdrawnRow = {
@@ -105,6 +119,7 @@ export type Car = {
   energy_type: string;
   flagged: boolean;
   flags: FlagRow[];
+  held: FlagRow[];
   watch: FlagRow[];
   withdrawn: WithdrawnRow[];
   unexplained_km: number | null;

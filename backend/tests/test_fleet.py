@@ -787,7 +787,7 @@ def test_i3_the_report_lists_high_held_cars_first_and_does_not_count_them_flagge
     by_id = {c["vehicle_id"]: c for c in body["cars"]}
     assert by_id[high_id]["flagged"] is False
     assert body["cars_flagged"] == 0
-    assert any(f["suppressed_by_notice"] for f in by_id[high_id]["flags"])
+    assert any(f["suppressed_by_notice"] for f in by_id[high_id]["held"])
     listed = client.get("/fleet/notices", headers=auth).json()
     assert listed[0]["car_checks"]
 

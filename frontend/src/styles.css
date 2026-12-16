@@ -200,3 +200,8 @@ summary {
 .settings {
   margin-top: 32px;
 }
+
+.long-running {
+  border-left: 4px solid var(--warn);
+  padding-left: 12px;
+}

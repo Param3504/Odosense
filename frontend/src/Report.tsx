@@ -181,6 +181,28 @@ function WithdrawnView({ row }: { row: WithdrawnRow }) {
   );
 }
 
+function HeldCar({ car }: { car: Car }) {
+  return (
+    <section className="car">
+      <h3>{car.registration}</h3>
+      {car.held.map((f) => (
+        <FlagView key={f.id} flag={f} />
+      ))}
+    </section>
+  );
+}
+
+function WithdrawnCar({ car }: { car: Car }) {
+  return (
+    <section className="car">
+      <h3>{car.registration}</h3>
+      {car.withdrawn.map((w) => (
+        <WithdrawnView key={w.id} row={w} />
+      ))}
+    </section>
+  );
+}
+
 function FlaggedCar({ car }: { car: Car }) {
   return (
     <section className="car">
@@ -211,7 +233,9 @@ function WatchCar({ car }: { car: Car }) {
   return (
     <section className="car">
       <h3>{car.registration}</h3>
-      {car.watch.map((w) => (
+      {car.watch
+        .filter((w) => !w.long_running)
+        .map((w) => (
         <article key={w.id} className="flag watch">
           <div className="meta">
             Small gap building up, not yet a flag. Days building: {show(w.building_days)}. Days not judged:{" "}
@@ -256,9 +280,13 @@ export default function Report({ report }: { report: FleetReport }) {
   }
   const head = report.headline;
   const registration = (id: number) => report.cars.find((c) => c.vehicle_id === id)?.registration ?? "";
-  const withFlags = report.cars.filter((c) => c.flags.length > 0 || c.withdrawn.length > 0);
-  const withWatch = report.cars.filter((c) => c.watch.length > 0);
-  const quiet = report.cars.filter((c) => c.flags.length === 0 && c.withdrawn.length === 0 && c.watch.length === 0);
+  const withFlags = report.cars.filter((c) => c.flags.length > 0);
+  const withHeld = report.cars.filter((c) => c.held.length > 0);
+  const onlyWithdrawn = report.cars.filter((c) => c.flags.length === 0 && c.withdrawn.length > 0);
+  const withWatch = report.cars.filter((c) => c.watch.some((w) => !w.long_running));
+  const quiet = report.cars.filter(
+    (c) => c.flags.length === 0 && c.held.length === 0 && c.withdrawn.length === 0 && c.watch.length === 0,
+  );
   const standing = report.notices.filter((n) => n.standing);
   const others = report.notices.filter((n) => !n.standing);
   const ratioCars = report.cars.filter((c) => report.checks.ratio_reviews_due.includes(c.vehicle_id));
@@ -277,8 +305,21 @@ export default function Report({ report }: { report: FleetReport }) {
       <section className="headline">
         <Count label="cars flagged" list={head.cars_flagged} />
         <Count label="cars watched" list={head.cars_watched} />
+        <Count label="cars held" list={head.cars_held} />
         <Count label="held, odometer high" list={head.held_odometer_high} />
       </section>
+
+      {head.long_running_watch.length > 0 && (
+        <section className="long-running">
+          <h2>Long-running watch</h2>
+          {head.long_running_watch.map((r) => (
+            <p key={r.flag_id}>
+              {r.registration}: small gap building for {show(r.weeks_building)} weeks, {show(r.running_km)} km so far.
+              Days building: {show(r.building_days)}.
+            </p>
+          ))}
+        </section>
+      )}
 
       <section>
         <h2>Fleet notices</h2>
@@ -291,6 +332,19 @@ export default function Report({ report }: { report: FleetReport }) {
         ))}
       </section>
 
+      <section className="held-cars">
+        <h2>Held: GPS missing or very low</h2>
+        {withHeld.length === 0 && <p className="note">No cars held.</p>}
+        {withHeld.map((c) => (
+          <HeldCar key={c.vehicle_id} car={c} />
+        ))}
+        {head.held_odometer_high.count > 0 && (
+          <p className="note">
+            Odometer high on the held days: <Names list={head.held_odometer_high} />
+          </p>
+        )}
+      </section>
+
       <section>
         <h2>Cars flagged</h2>
         {withFlags.length === 0 && <p className="note">No cars flagged this week.</p>}
@@ -298,6 +352,15 @@ export default function Report({ report }: { report: FleetReport }) {
           <FlaggedCar key={c.vehicle_id} car={c} />
         ))}
       </section>
+
+      {onlyWithdrawn.length > 0 && (
+        <section>
+          <h2>Withdrawn this week</h2>
+          {onlyWithdrawn.map((c) => (
+            <WithdrawnCar key={c.vehicle_id} car={c} />
+          ))}
+        </section>
+      )}
 
       <section>
         <h2>Watch list: small gap building up, not yet a flag</h2>

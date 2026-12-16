@@ -191,6 +191,29 @@ def _held_facts(episode, checks, settings):
     )
 
 
+def _building_gap(episodes):
+    watches = [e for e in episodes if e["kind"] == "distance_cumulative" and e.get("tier") == "watch"]
+    for episode in episodes:
+        if episode["kind"] != "distance_persistent" or not episode["suppressed_by_notice"]:
+            continue
+        km = [
+            w["facts"].get("running_km")
+            for w in watches
+            if w["first_as_of"] <= episode["last_as_of"] and episode["first_as_of"] <= w["last_as_of"]
+        ]
+        km = [k for k in km if k]
+        if km:
+            episode["facts"]["building_gap_km"] = max(km)
+
+
+def _long_running(facts, settings):
+    days = facts.get("calendar_days")
+    if days is None:
+        return
+    facts["weeks_building"] = days // 7
+    facts["long_running"] = days >= settings.watch_promote_days
+
+
 def _episodes_for(vehicle, inputs, settings, latest_day, notice_open, checks=None):
     rows, intervals, windows, results, heartbeat, steady = inputs
     units = build_units(rows, intervals)
@@ -226,6 +249,7 @@ def _episodes_for(vehicle, inputs, settings, latest_day, notice_open, checks=Non
             if episode["kind"] in ("distance_persistent", "distance_cumulative"):
                 _held_facts(episode, (checks or {}).get(vehicle.id, {}), settings)
             episodes.append(episode)
+    _building_gap(episodes)
     if vehicle.energy_type != "hybrid":
         episodes += build_energy_flags(windows, results, settings, latest_day)
     return episodes, results
@@ -312,6 +336,8 @@ def _match(session, owner_id, vehicle, episodes, results, settings, now, reason,
 
     for episode, flag in pairing:
         tier = _tier_values(episode, flag, now)
+        if tier["tier"] == "watch":
+            _long_running(episode["facts"], settings)
         values = _episode_values(episode)
         values.update(tier)
         if flag is None:
@@ -337,6 +363,8 @@ def _match(session, owner_id, vehicle, episodes, results, settings, now, reason,
                 follow = restrict(episode, flag.checked_through)
                 if follow is not None:
                     follow_tier = _tier_values(follow, flag, now)
+                    if follow_tier["tier"] == "watch":
+                        _long_running(follow["facts"], settings)
                     follow_values = _episode_values(follow)
                     follow_values.update(follow_tier)
                     flag.status = "ended"

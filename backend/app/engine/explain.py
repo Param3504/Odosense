@@ -231,6 +231,12 @@ def _held_odometer(f):
     )
 
 
+def _held_building(f):
+    if not f.get("building_gap_km"):
+        return ""
+    return f" A small gap was also building on these days: {km(f['building_gap_km'])} km."
+
+
 def held_check_text(check):
     if check["usual_day_km"] is None:
         return (
@@ -250,7 +256,7 @@ def flag_text(code, facts):
     if facts.get("paid_only"):
         text += PAID_ONLY_TEXT
     if facts.get("held"):
-        text += HELD_TEXT + _held_odometer(facts)
+        text += HELD_TEXT + _held_odometer(facts) + _held_building(facts)
     return text
 
 

@@ -143,6 +143,9 @@ def _flag_row(session: Session, flag: Flag) -> dict:
         row["building_days"] = facts.get("watch_days")
         row["paused_days"] = facts.get("paused_days")
         row["running_km"] = facts.get("running_km")
+        row["weeks_building"] = facts.get("weeks_building")
+        row["long_running"] = bool(facts.get("long_running"))
+        row["status"] = flag.status
     return row
 
 
@@ -298,6 +301,8 @@ def fleet_report(
             "rebuilt_at": rebuilt,
             "cars_flagged": _named([]),
             "cars_watched": _named([]),
+            "cars_held": _named([]),
+            "long_running_watch": [],
             "held_odometer_high": _named([]),
             "standing_notices": 0,
             "estimated_value_total": None,
@@ -361,7 +366,11 @@ def fleet_report(
         mine = [r for r in rows if r.vehicle_id == vehicle.id]
         live_all = [f for f in flags if f.vehicle_id == vehicle.id and f.status != "withdrawn"]
         live = [f for f in live_all if f.tier == "flag"]
-        persistent = [f for f in live_all if f.kind == "distance_persistent"]
+        persistent = [
+            f
+            for f in live_all
+            if f.kind == "distance_persistent" and f.tier == "flag" and f.status == "open"
+        ]
         watch = [
             f
             for f in live_all
@@ -373,6 +382,7 @@ def fleet_report(
         ]
         withdrawn = [f for f in flags if f.vehicle_id == vehicle.id and f.status == "withdrawn"]
         own = [f for f in live if not f.suppressed_by_notice]
+        held = [f for f in live if f.suppressed_by_notice]
         counts = {state: 0 for state in STATES}
         for r in mine:
             counts[r.state] = counts.get(r.state, 0) + 1
@@ -387,7 +397,8 @@ def fleet_report(
                 "registration": vehicle.registration,
                 "energy_type": vehicle.energy_type,
                 "flagged": bool(own),
-                "flags": [_flag_row(session, f) for f in live],
+                "flags": [_flag_row(session, f) for f in own],
+                "held": [_flag_row(session, f) for f in held],
                 "watch": [_flag_row(session, f) for f in watch],
                 "withdrawn": [_withdrawn_row(session, f) for f in withdrawn],
                 "unexplained_km": round(sum(km_items), 1) if km_items else None,
@@ -403,7 +414,7 @@ def fleet_report(
                 "baseline_note": _baseline_note(session, vehicle),
             }
         )
-    cars.sort(key=lambda c: (not c["flagged"], not c["flags"], c["registration"]))
+    cars.sort(key=lambda c: (not c["flagged"], not c["held"], c["registration"]))
     base["cars"] = cars
     base["checks"]["baseline_notes"] = [c["vehicle_id"] for c in cars if c["baseline_note"]]
     base["checks"]["event_odometer"] = _event_odometer(session, owner)
@@ -413,6 +424,23 @@ def fleet_report(
     high = set(base["checks"]["held_odometer_high"])
     base["headline"]["cars_flagged"] = _named([c for c in cars if c["flagged"]])
     base["headline"]["cars_watched"] = _named([c for c in cars if c["watch"] and not c["flagged"]])
+    base["headline"]["cars_held"] = _named([c for c in cars if c["held"]])
+    base["headline"]["long_running_watch"] = sorted(
+        (
+            {
+                "vehicle_id": c["vehicle_id"],
+                "registration": c["registration"],
+                "flag_id": w["id"],
+                "running_km": w["running_km"],
+                "weeks_building": w["weeks_building"],
+                "building_days": w["building_days"],
+            }
+            for c in cars
+            for w in c["watch"]
+            if w["long_running"] and w["status"] == "open"
+        ),
+        key=lambda r: (-(r["running_km"] or 0), r["registration"]),
+    )
     base["headline"]["held_odometer_high"] = _named([c for c in cars if c["vehicle_id"] in high])
     base["headline"]["standing_notices"] = sum(1 for n in base["notices"] if n["standing"])
     base["cars_flagged"] = sum(1 for c in cars if c["flagged"])
