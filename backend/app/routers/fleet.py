@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_owner
 from app.db import get_session
-from app.engine.explain import HELD_LABEL, SETTLING_LABEL, UNCHECKED, baseline_text, steady_line
+from app.engine.explain import EV_LEVELS_MISSING, HELD_LABEL, SETTLING_LABEL, UNCHECKED, baseline_text, steady_line
 from app.models import (
     BaselineCheck,
     DailyReconciliation,
@@ -237,6 +237,27 @@ def _baseline_note(session: Session, vehicle: Vehicle):
     }
 
 
+def _ev_levels_missing(session: Session, owner: Owner, vehicles: list) -> list:
+    missing = {
+        vehicle_id
+        for vehicle_id in session.scalars(
+            select(EnergyWindow.vehicle_id)
+            .where(
+                EnergyWindow.owner_id == owner.id,
+                EnergyWindow.energy_type == "ev",
+                EnergyWindow.closed_at.is_not(None),
+                or_(EnergyWindow.level_start_pct.is_(None), EnergyWindow.level_end_pct.is_(None)),
+            )
+            .distinct()
+        )
+    }
+    return [
+        {"vehicle_id": v.id, "registration": v.registration, "text": EV_LEVELS_MISSING}
+        for v in vehicles
+        if v.id in missing and v.energy_type == "ev"
+    ]
+
+
 def _event_odometer(session: Session, owner: Owner) -> list:
     rows = session.execute(
         select(EnergyEventResult, EnergyEvent)
@@ -294,6 +315,7 @@ def fleet_report(
             "held_odometer_high": [],
             "baseline_notes": [],
             "event_odometer": [],
+            "ev_levels_missing": _ev_levels_missing(session, owner, vehicles),
         },
         "headline": {
             "week_start": None,

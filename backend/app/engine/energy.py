@@ -6,6 +6,7 @@ from datetime import date
 from app.engine.distance import choose_series, reset_times, step_distance
 
 MIN_KEY = {"litre": "energy_min_litre", "kg": "energy_min_kg", "kWh": "energy_min_kwh"}
+ROUND_KEY = {"litre": "round_litre", "kg": "round_kg", "kWh": "round_kwh"}
 WALL_LIKE = ("wall", "unspecified")
 
 
@@ -189,18 +190,33 @@ def _classify_events(events, reviews, vehicle, settings):
     return streams, quantity, info
 
 
-def _stream_spans(active):
+def _joined_spans(active, walk, quantity, results, history, ctx):
     fulls = [i for i, e in enumerate(active) if e.is_full]
-    if fulls:
-        spans = []
-        for k, i in enumerate(fulls):
-            end = fulls[k + 1] if k + 1 < len(fulls) else None
-            members = active[i + 1 : (end + 1 if end is not None else None)]
-            spans.append((active[i], members, end is not None))
-        return spans
-    if active:
-        return [(None, list(active), False)]
-    return []
+    if not fulls:
+        if active:
+            yield None, list(active), False, 0
+        return
+    k = 0
+    while k < len(fulls):
+        start = fulls[k]
+        opener = active[start]
+        j = k + 1
+        joined = 0
+        closed = False
+        while j < len(fulls):
+            members = active[start + 1 : fulls[j] + 1]
+            if _too_short(opener, members, walk, quantity, results, history, ctx):
+                joined += 1
+                j += 1
+                continue
+            closed = True
+            break
+        if closed:
+            yield opener, active[start + 1 : fulls[j] + 1], True, joined
+            k = j
+        else:
+            yield opener, active[start + 1 :], False, joined
+            return
 
 
 def _measure_point(members, opener, energy_type):
@@ -226,6 +242,68 @@ def _gap_state(gap, pct, uncertainty, minimum, settings):
     if gap > uncertainty:
         return "gap"
     return "uncertain"
+
+
+def _rounding(unit, count, settings):
+    return getattr(settings, ROUND_KEY[unit]) / 2 * count
+
+
+def _level(event):
+    return None if event is None else getattr(event, "charge_level_pct", None)
+
+
+def _levels(opener, members, closed, vehicle, measure_point, settings):
+    start = _level(opener)
+    end = _level(members[-1]) if closed and members else None
+    differ = start is not None and end is not None and abs(end - start) > settings.ev_level_tol
+    quantity = None
+    capacity = getattr(vehicle, "capacity_qty", None)
+    if differ and capacity:
+        factor = 1 + settings.ev_wall_loss if measure_point in WALL_LIKE else 1
+        quantity = abs(end - start) / 100 * capacity * factor
+    return start, end, differ, quantity
+
+
+def _verdict(gap, pct, uncertainty, minimum, rounding, differ, level, settings):
+    if pct is None or pct <= settings.energy_tol_pct or gap < minimum:
+        return "ok", None
+    if differ and level is None:
+        return "uncertain", "charge_levels_differ"
+    level = level or 0.0
+    if gap > uncertainty + rounding + level:
+        return "gap", None
+    if level and gap > uncertainty + rounding:
+        return "uncertain", "charge_levels_differ"
+    if rounding and gap > uncertainty + level:
+        return "uncertain", "within_rounding"
+    return "uncertain", "within_uncertainty"
+
+
+def _too_short(opener, members, walk, quantity, results, history, ctx):
+    vehicle, settings = ctx["vehicle"], ctx["settings"]
+    unit = opener.unit
+    used = sum(quantity[e.id] for e in members)
+    share = settings.window_max_round_share
+    if share < 1.0 and used > 0 and _rounding(unit, len(members), settings) > share * used:
+        return True
+    point = _measure_point(members, opener, opener.energy_type)
+    if point == "mixed" or settings.window_min_km <= 0:
+        return False
+    reason, low, high = walk.between(walk.bounds(opener), walk.bounds(members[-1]))
+    if reason is not None:
+        return False
+    distance = (low + high) / 2
+    uncertainty = (high - low) / 2
+    if distance >= settings.window_min_km:
+        return False
+    minimum = _minimum(unit, settings)
+    if distance + uncertainty <= settings.energy_zero_km and used >= minimum:
+        return False
+    if any(results[e.id]["no_distance"] for e in members):
+        return False
+    efficiency, _ = _efficiency(history, vehicle, settings)
+    factor = 1 + settings.ev_wall_loss if point in WALL_LIKE else 1
+    return used - distance / efficiency * factor < minimum
 
 
 def _new_window(index, energy_type, unit, opener, members, closed, held_ids, vehicle):
@@ -259,6 +337,11 @@ def _new_window(index, energy_type, unit, opener, members, closed, held_ids, veh
         "state": "pending",
         "reason": None,
         "no_distance": False,
+        "rounding_qty": None,
+        "level_start_pct": None,
+        "level_end_pct": None,
+        "level_uncertainty_qty": None,
+        "joined_windows": 0,
         "netted_with_index": None,
         "net_gap_qty": None,
         "net_state": None,
@@ -271,6 +354,12 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
     unit = window["unit"]
     window["used_qty"] = sum(quantity[e.id] for e in members)
     window["measure_point"] = _measure_point(members, opener, window["energy_type"])
+    rounding = _rounding(unit, len(members), settings)
+    window["rounding_qty"] = _round(rounding)
+    start, end, differ, level = _levels(opener, members, closed, vehicle, window["measure_point"], settings)
+    window["level_start_pct"] = start
+    window["level_end_pct"] = end
+    window["level_uncertainty_qty"] = _round(level)
     held = bool(window["held_event_ids"])
     default_reason = "held_event_excluded" if held else None
     window["reason"] = default_reason
@@ -285,6 +374,8 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
     if not closed and not stale:
         if opener is None:
             window["reason"] = "no_full_fill"
+        elif window["joined_windows"] > 0:
+            window["reason"] = "too_short"
         return
     if closed:
         first_bounds = walk.bounds(opener)
@@ -324,7 +415,7 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
         _expected_uncertainty=expected_uncertainty,
     )
     minimum = _minimum(unit, settings)
-    state = _gap_state(gap, pct, expected_uncertainty, minimum, settings)
+    state, why = _verdict(gap, pct, expected_uncertainty, minimum, rounding, differ, level, settings)
     if not closed:
         if opener is None:
             capacity = getattr(vehicle, "capacity_qty", None)
@@ -338,7 +429,7 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
         return
     window["no_distance"] = any(results[e.id]["no_distance"] for e in members)
     if state == "uncertain":
-        window.update(state="uncertain", reason="within_uncertainty")
+        window.update(state="uncertain", reason=why)
     else:
         window["state"] = state
     if state == "ok" and not held and window["used_qty"] > 0 and distance > 0:
@@ -450,7 +541,9 @@ def build_energy(
             continue
         history = []
         previous_window = None
-        for opener, members, closed in _stream_spans(active):
+        for opener, members, closed, joined in _joined_spans(
+            active, walk, quantity, results, history, ctx
+        ):
             window = _new_window(
                 len(windows),
                 energy_type,
@@ -461,6 +554,7 @@ def build_energy(
                 _held_in_span(held, opener, members, closed) if members or opener else [],
                 vehicle,
             )
+            window["joined_windows"] = joined
             windows.append(window)
             for member in members:
                 results[member.id]["window_index"] = window["index"]

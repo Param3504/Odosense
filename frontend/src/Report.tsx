@@ -401,6 +401,13 @@ export default function Report({ report }: { report: FleetReport }) {
         {noCapacity.map((c) => (
           <p key={c.vehicle_id}>{c.registration}: unchecked, so an impossible fill cannot be caught.</p>
         ))}
+        <h3>EV charge levels</h3>
+        {report.checks.ev_levels_missing.length === 0 && <p className="note">Nothing missing.</p>}
+        {report.checks.ev_levels_missing.map((e) => (
+          <p key={e.vehicle_id}>
+            {e.registration}: {e.text}.
+          </p>
+        ))}
         <h3>Shared meters</h3>
         <p>{report.checks.shared_meters}</p>
       </section>

@@ -310,6 +310,7 @@ def baseline_text(check):
     return text
 
 
+EV_LEVELS_MISSING = "EV windows are less certain than fuel windows because charge levels are not recorded"
 HELD_LABEL = "GPS missing or very low"
 SETTLING_LABEL = "data may still arrive"
 UNCHECKED = "unchecked"

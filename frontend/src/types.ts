@@ -180,6 +180,7 @@ export type Checks = {
   held_odometer_high: number[];
   baseline_notes: number[];
   event_odometer: EventOdometer[];
+  ev_levels_missing: { vehicle_id: number; registration: string; text: string }[];
 };
 
 export type SettingInForce = {
