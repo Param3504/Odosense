@@ -511,6 +511,24 @@ class Flag(Base):
     tier: Mapped[str] = mapped_column(String(8), default="flag")
     promoted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     promotion_reason: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    estimated_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    value_currency: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    value_basis: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
+
+class EnergyPrice(Base):
+    __tablename__ = "energy_prices"
+    __table_args__ = (UniqueConstraint("owner_id", "energy_type", "effective_from"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    energy_type: Mapped[str] = mapped_column(String(8))
+    unit: Mapped[str] = mapped_column(String(8))
+    price_per_unit: Mapped[float] = mapped_column(Float)
+    currency: Mapped[str] = mapped_column(String(8))
+    effective_from: Mapped[date] = mapped_column(Date)
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class FleetNotice(Base):

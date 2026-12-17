@@ -62,6 +62,8 @@ class Settings:
     round_kg: float = 0.1
     round_kwh: float = 1.0
     ev_level_tol: float = 5
+    stale_days: float = 3
+    learning_days: float = 28
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -123,6 +125,8 @@ SETTING_RANGES = {
     "round_kg": (0, 1, False),
     "round_kwh": (0, 5, False),
     "ev_level_tol": (1, 30, False),
+    "stale_days": (1, 60, True),
+    "learning_days": (7, 180, True),
 }
 
 READ_ONLY_KEYS = ("max_vehicles",)

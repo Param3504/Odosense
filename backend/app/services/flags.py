@@ -5,6 +5,7 @@ from sqlalchemy import delete, select
 
 from app.engine.explain import flag_text
 from app.engine.fleet import build_fleet
+from app.engine.money import efficiency_for, estimate, price_in_force
 from app.engine.flagging import (
     HOLDABLE_KINDS,
     WATCH_KINDS,
@@ -16,10 +17,12 @@ from app.engine.flagging import (
     restrict,
 )
 from app.models import (
+    BaselineCheck,
     DailyReconciliation,
     DeviceSeen,
     EnergyEvent,
     EnergyEventResult,
+    EnergyPrice,
     EnergyWindow,
     Flag,
     FleetNotice,
@@ -51,6 +54,9 @@ COMPARED = (
     "held_state",
     "tier",
     "promotion_reason",
+    "estimated_value",
+    "value_currency",
+    "value_basis",
 )
 
 
@@ -95,6 +101,9 @@ def _episode_values(episode):
         "status": episode["status"],
         "suppressed_by_notice": episode["suppressed_by_notice"],
         "held_state": episode["held_state"],
+        "estimated_value": episode["facts"].get("estimated_value"),
+        "value_currency": episode["facts"].get("currency"),
+        "value_basis": episode["facts"].get("value_basis"),
     }
 
 
@@ -275,7 +284,9 @@ def _checked_figure(flag):
     return flag.checked_unexplained_km
 
 
-def _match(session, owner_id, vehicle, episodes, results, settings, now, reason, change_note, diff):
+def _match(
+    session, owner_id, vehicle, episodes, results, settings, now, reason, change_note, diff, valuer=None
+):
     everything = list(
         session.scalars(
             select(Flag)
@@ -307,6 +318,11 @@ def _match(session, owner_id, vehicle, episodes, results, settings, now, reason,
         ]
         return max(floors) if floors else None
 
+    def valued(episode):
+        if valuer is not None:
+            episode["facts"].update(valuer(episode) or {})
+        return episode
+
     prepared = []
     for episode in episodes:
         floor = floor_for(episode)
@@ -314,7 +330,7 @@ def _match(session, owner_id, vehicle, episodes, results, settings, now, reason,
             episode = restrict(episode, floor)
             if episode is None:
                 continue
-        prepared.append(episode)
+        prepared.append(valued(episode))
 
     taken = {}
     pairing = []
@@ -362,6 +378,7 @@ def _match(session, owner_id, vehicle, episodes, results, settings, now, reason,
             ):
                 follow = restrict(episode, flag.checked_through)
                 if follow is not None:
+                    follow = valued(follow)
                     follow_tier = _tier_values(follow, flag, now)
                     if follow_tier["tier"] == "watch":
                         _long_running(follow["facts"], settings)
@@ -424,6 +441,19 @@ def _match(session, owner_id, vehicle, episodes, results, settings, now, reason,
         diff["withdrawn"].append({**_snapshot(flag), "reason": why})
 
 
+def _valuer(session, vehicle, settings, prices):
+    if not prices or vehicle.energy_type == "hybrid":
+        return None
+    check = session.scalars(select(BaselineCheck).where(BaselineCheck.vehicle_id == vehicle.id)).first()
+    efficiency = efficiency_for(vehicle, check, settings)
+
+    def value(episode):
+        price = price_in_force(prices, vehicle.energy_type, episode["last_as_of"])
+        return estimate(episode, vehicle.energy_type, price, efficiency, settings)
+
+    return value
+
+
 def run_flag_pass(
     session, owner_id, settings, latest_day, now, reason, change_note, notice_open, notices=None
 ):
@@ -432,10 +462,32 @@ def run_flag_pass(
         session.scalars(select(Vehicle).where(Vehicle.owner_id == owner_id).order_by(Vehicle.id))
     )
     diff = {"added": [], "withdrawn": [], "changed": []}
+    prices = [
+        {
+            "energy_type": p.energy_type,
+            "unit": p.unit,
+            "price_per_unit": p.price_per_unit,
+            "currency": p.currency,
+            "effective_from": p.effective_from,
+        }
+        for p in session.scalars(select(EnergyPrice).where(EnergyPrice.owner_id == owner_id))
+    ]
     for vehicle in vehicles:
         inputs = _vehicle_inputs(session, vehicle)
         episodes, results = _episodes_for(vehicle, inputs, settings, latest_day, notice_open, checks)
-        _match(session, owner_id, vehicle, episodes, results, settings, now, reason, change_note, diff)
+        _match(
+            session,
+            owner_id,
+            vehicle,
+            episodes,
+            results,
+            settings,
+            now,
+            reason,
+            change_note,
+            diff,
+            _valuer(session, vehicle, settings, prices),
+        )
     session.flush()
     registrations = {v.id: v.registration for v in vehicles}
     for key in ("added", "withdrawn", "changed"):

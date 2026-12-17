@@ -7,20 +7,26 @@ from sqlalchemy.orm import Session
 from app.auth import current_owner
 from app.db import get_session
 from app.engine.explain import EV_LEVELS_MISSING, HELD_LABEL, SETTLING_LABEL, UNCHECKED, baseline_text, steady_line
+from app.config import load_settings
 from app.models import (
     BaselineCheck,
     DailyReconciliation,
     EnergyEvent,
     EnergyEventResult,
+    EnergyPrice,
     EnergyWindow,
     Flag,
+    GpsTrip,
+    OdometerReading,
     Owner,
     SteadyRatio,
     SteadyRatioConfirmation,
+    Upload,
     Vehicle,
 )
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
+from app.timeutil import ist_day, now_ist
 
 router = APIRouter()
 
@@ -122,7 +128,7 @@ def _evidence(session: Session, flag: Flag) -> dict:
     }
 
 
-def _flag_row(session: Session, flag: Flag) -> dict:
+def _flag_row(session: Session, flag: Flag, priced: bool = False) -> dict:
     row = {
         "id": flag.id,
         "kind": flag.kind,
@@ -138,6 +144,9 @@ def _flag_row(session: Session, flag: Flag) -> dict:
         "held_label": HELD_LABEL if flag.suppressed_by_notice else None,
         "evidence": _evidence(session, flag),
     }
+    if priced:
+        row["estimated_value"] = flag.estimated_value
+        row["value_currency"] = flag.value_currency
     if flag.tier == "watch":
         facts = flag.facts or {}
         row["building_days"] = facts.get("watch_days")
@@ -279,9 +288,71 @@ def _event_odometer(session: Session, owner: Owner) -> list:
     ]
 
 
+def _priced_order(c):
+    if c["flagged"]:
+        valued = c["estimated_value"] is not None
+        figure = c["estimated_value"] if valued else (c["unexplained_km"] or 0)
+        return (0, 0 if valued else 1, -figure, c["registration"])
+    return (1 if c["held"] else 2, 0, 0, c["registration"])
+
+
+def _since(as_of: date, day: date | None):
+    return None if day is None else max(0, (as_of - day).days)
+
+
+def _freshness(session: Session, owner: Owner, as_of: date, stale_days: int) -> dict:
+    found = []
+    for kind, model, column in (
+        ("trips", GpsTrip, GpsTrip.started_at),
+        ("odometer", OdometerReading, OdometerReading.recorded_at),
+        ("energy", EnergyEvent, EnergyEvent.occurred_at),
+    ):
+        rows = session.execute(
+            select(model.source, func.max(column))
+            .where(model.owner_id == owner.id)
+            .group_by(model.source)
+            .order_by(model.source)
+        )
+        for source, latest in rows:
+            day = ist_day(latest)
+            days_since = _since(as_of, day)
+            found.append(
+                {
+                    "kind": kind,
+                    "source": source,
+                    "latest_day": day,
+                    "days_since": days_since,
+                    "lagging": kind != "odometer" and days_since > stale_days,
+                }
+            )
+    latest_day = max((f["latest_day"] for f in found), default=None)
+    uploaded = session.scalar(select(func.max(Upload.uploaded_at)).where(Upload.owner_id == owner.id))
+    since_data = _since(as_of, latest_day)
+    stale = latest_day is not None and since_data > stale_days
+    message = None
+    if stale:
+        message = (
+            f"Nothing has been checked since {latest_day.isoformat()}. "
+            f"The latest data is {since_data} days old. "
+            "Cars flagged 0 does not mean the fleet is clean."
+        )
+    return {
+        "as_of": as_of.isoformat(),
+        "last_upload_at": uploaded.isoformat() if uploaded else None,
+        "days_since_upload": _since(as_of, uploaded.date()) if uploaded else None,
+        "latest_data_day": latest_day.isoformat() if latest_day else None,
+        "days_since_data": since_data,
+        "stale_days": stale_days,
+        "stale": stale,
+        "message": message,
+        "sources": [{**f, "latest_day": f["latest_day"].isoformat()} for f in found],
+    }
+
+
 @router.get("/fleet/report")
 def fleet_report(
     end: date | None = None,
+    as_of: date | None = None,
     owner: Owner = Depends(current_owner),
     session: Session = Depends(get_session),
 ):
@@ -293,6 +364,10 @@ def fleet_report(
         ) or session.scalar(
             select(func.max(DailyReconciliation.day)).where(DailyReconciliation.owner_id == owner.id)
         )
+    settings = load_settings(session, owner.id)
+    freshness = _freshness(
+        session, owner, as_of if as_of is not None else now_ist().date(), int(settings.stale_days)
+    )
     items = [
         {"key": i["key"], "value": i["value"], "default": i["default"], "overridden": i["overridden"]}
         for i in settings_in_force(session, owner.id)
@@ -321,9 +396,12 @@ def fleet_report(
             "week_start": None,
             "week_end": None,
             "rebuilt_at": rebuilt,
+            "freshness": freshness,
             "cars_flagged": _named([]),
             "cars_watched": _named([]),
             "cars_held": _named([]),
+            "learning_cars": _named([]),
+            "earlier_flags": {"count": 0, "latest_last_as_of": None},
             "long_running_watch": [],
             "held_odometer_high": _named([]),
             "standing_notices": 0,
@@ -383,6 +461,26 @@ def fleet_report(
             .order_by(Flag.first_as_of, Flag.id)
         )
     )
+    days_of_data = dict(
+        session.execute(
+            select(DailyReconciliation.vehicle_id, func.count())
+            .where(DailyReconciliation.owner_id == owner.id, DailyReconciliation.state != "no_data")
+            .group_by(DailyReconciliation.vehicle_id)
+        ).all()
+    )
+    learning_days = int(settings.learning_days)
+    earlier = session.execute(
+        select(func.count(), func.max(Flag.last_as_of)).where(
+            Flag.owner_id == owner.id,
+            Flag.tier == "flag",
+            Flag.status != "withdrawn",
+            Flag.last_as_of < start,
+        )
+    ).one()
+    currency = session.scalar(
+        select(EnergyPrice.currency).where(EnergyPrice.owner_id == owner.id).order_by(EnergyPrice.id)
+    )
+    priced = currency is not None
     cars = []
     for vehicle in vehicles:
         mine = [r for r in rows if r.vehicle_id == vehicle.id]
@@ -419,9 +517,9 @@ def fleet_report(
                 "registration": vehicle.registration,
                 "energy_type": vehicle.energy_type,
                 "flagged": bool(own),
-                "flags": [_flag_row(session, f) for f in own],
-                "held": [_flag_row(session, f) for f in held],
-                "watch": [_flag_row(session, f) for f in watch],
+                "flags": [_flag_row(session, f, priced) for f in own],
+                "held": [_flag_row(session, f, priced) for f in held],
+                "watch": [_flag_row(session, f, priced) for f in watch],
                 "withdrawn": [_withdrawn_row(session, f) for f in withdrawn],
                 "unexplained_km": round(sum(km_items), 1) if km_items else None,
                 "unexplained_energy": _energy_total(own),
@@ -434,9 +532,29 @@ def fleet_report(
                 "steady_ratio": _steady(session, vehicle),
                 "capacity_recorded": vehicle.capacity_qty is not None,
                 "baseline_note": _baseline_note(session, vehicle),
+                "days_of_data": days_of_data.get(vehicle.id, 0),
+                "learning": days_of_data.get(vehicle.id, 0) < learning_days,
+                "learning_text": (
+                    f"{days_of_data.get(vehicle.id, 0)} days of data; fewer than {learning_days} means "
+                    "the car's own figures are still being learned."
+                    if days_of_data.get(vehicle.id, 0) < learning_days
+                    else None
+                ),
             }
         )
-    cars.sort(key=lambda c: (not c["flagged"], not c["held"], c["registration"]))
+    if priced:
+        for c, vehicle_flags in ((c, [f for f in flags if f.vehicle_id == c["vehicle_id"]]) for c in cars):
+            own_rows = [
+                f
+                for f in vehicle_flags
+                if f.status != "withdrawn" and f.tier == "flag" and not f.suppressed_by_notice
+            ]
+            values = [f.estimated_value for f in own_rows if f.estimated_value is not None]
+            c["estimated_value"] = round(sum(values), 2) if values else None
+            c["value_partial"] = any(f.estimated_value is None for f in own_rows)
+        cars.sort(key=_priced_order)
+    else:
+        cars.sort(key=lambda c: (not c["flagged"], not c["held"], c["registration"]))
     base["cars"] = cars
     base["checks"]["baseline_notes"] = [c["vehicle_id"] for c in cars if c["baseline_note"]]
     base["checks"]["event_odometer"] = _event_odometer(session, owner)
@@ -447,6 +565,11 @@ def fleet_report(
     base["headline"]["cars_flagged"] = _named([c for c in cars if c["flagged"]])
     base["headline"]["cars_watched"] = _named([c for c in cars if c["watch"] and not c["flagged"]])
     base["headline"]["cars_held"] = _named([c for c in cars if c["held"]])
+    base["headline"]["learning_cars"] = _named([c for c in cars if c["learning"]])
+    base["headline"]["earlier_flags"] = {
+        "count": earlier[0],
+        "latest_last_as_of": earlier[1].isoformat() if earlier[1] else None,
+    }
     base["headline"]["long_running_watch"] = sorted(
         (
             {
@@ -463,6 +586,13 @@ def fleet_report(
         ),
         key=lambda r: (-(r["running_km"] or 0), r["registration"]),
     )
+    flagged_cars = [c for c in cars if c["flagged"]]
+    if priced and flagged_cars and all(
+        c["estimated_value"] is not None and not c["value_partial"] for c in flagged_cars
+    ):
+        base["headline"]["estimated_value_total"] = round(sum(c["estimated_value"] for c in flagged_cars), 2)
+    if priced:
+        base["headline"]["value_currency"] = currency
     base["headline"]["held_odometer_high"] = _named([c for c in cars if c["vehicle_id"] in high])
     base["headline"]["standing_notices"] = sum(1 for n in base["notices"] if n["standing"])
     base["cars_flagged"] = sum(1 for c in cars if c["flagged"])

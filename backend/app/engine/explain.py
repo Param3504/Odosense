@@ -248,6 +248,25 @@ def held_check_text(check):
     )
 
 
+def _money(f):
+    if f.get("estimated_value") is None:
+        return ""
+    text = (
+        f" Estimate at your recorded price: {f['estimated_value']} {f['currency']} "
+        f"({f['value_qty']} {f['value_unit']} at {f['price_per_unit']} {f['currency']} "
+        f"per {f['value_unit']}, price from {f['price_from']})."
+    )
+    if f["value_basis"] == "km_at_car_figure":
+        source = "own history" if f["value_efficiency_source"] == "own" else "model figure"
+        text += (
+            f" Estimated from the car's efficiency: {f['value_km']} km at "
+            f"{f['value_efficiency']} {f['efficiency_unit']} ({source})."
+        )
+    if f.get("price_basis") == "wall":
+        text += " The price is taken as the wall price (charger or meter), not the battery."
+    return text
+
+
 def flag_text(code, facts):
     if facts.get("tier") == "watch":
         text = _watch(facts)
@@ -257,7 +276,7 @@ def flag_text(code, facts):
         text += PAID_ONLY_TEXT
     if facts.get("held"):
         text += HELD_TEXT + _held_odometer(facts) + _held_building(facts)
-    return text
+    return text + _money(facts)
 
 
 def notice_text(kind, affected, assessed, run_days, standing, ended):

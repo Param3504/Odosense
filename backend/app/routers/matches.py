@@ -50,6 +50,47 @@ def list_matches(
     return [shape(match, candidate) for match, candidate in session.execute(query)]
 
 
+class BulkDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["different_car"]
+    ids: list[int] | None = None
+    note: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/registration-matches/decide")
+def decide_many(
+    body: BulkDecision,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    owned = {
+        match.id: match
+        for match in session.scalars(
+            select(RegistrationMatch).where(RegistrationMatch.owner_id == owner.id)
+        )
+    }
+    if body.ids is None:
+        chosen = [match_id for match_id, match in owned.items() if match.status == "pending"]
+    else:
+        chosen = list(dict.fromkeys(body.ids))
+        if any(match_id not in owned for match_id in chosen):
+            raise HTTPException(status_code=404, detail="match not found")
+    decided = []
+    skipped = []
+    for match_id in sorted(chosen):
+        match = owned[match_id]
+        if match.status != "pending":
+            skipped.append(match_id)
+            continue
+        match.status = "different_car"
+        match.decided_at = datetime.now()
+        match.note = body.note
+        decided.append(match_id)
+    session.commit()
+    return {"decided": decided, "skipped": skipped}
+
+
 @router.post("/registration-matches/{match_id}")
 def decide(
     match_id: int,

@@ -11,17 +11,41 @@ export type LongRunning = {
   building_days: number | null;
 };
 
+export type FreshnessSource = {
+  kind: string;
+  source: string;
+  latest_day: string;
+  days_since: number;
+  lagging: boolean;
+};
+
+export type Freshness = {
+  as_of: string;
+  last_upload_at: string | null;
+  days_since_upload: number | null;
+  latest_data_day: string | null;
+  days_since_data: number | null;
+  stale_days: number;
+  stale: boolean;
+  message: string | null;
+  sources: FreshnessSource[];
+};
+
 export type Headline = {
   week_start: string | null;
   week_end: string | null;
   rebuilt_at: string | null;
+  freshness: Freshness;
   cars_flagged: CarList;
   cars_watched: CarList;
   cars_held: CarList;
+  learning_cars: CarList;
+  earlier_flags: { count: number; latest_last_as_of: string | null };
   long_running_watch: LongRunning[];
   held_odometer_high: CarList;
   standing_notices: number;
   estimated_value_total: number | null;
+  value_currency?: string | null;
 };
 
 export type EvidenceDay = {
@@ -87,6 +111,8 @@ export type FlagRow = {
   weeks_building?: number | null;
   long_running?: boolean;
   status?: string;
+  estimated_value?: number | null;
+  value_currency?: string | null;
 };
 
 export type WithdrawnRow = {
@@ -131,6 +157,11 @@ export type Car = {
   steady_ratio: SteadyRatio;
   capacity_recorded: boolean;
   baseline_note: BaselineNote;
+  days_of_data: number;
+  learning: boolean;
+  learning_text: string | null;
+  estimated_value?: number | null;
+  value_partial?: boolean;
 };
 
 export type CarCheck = {

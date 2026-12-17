@@ -40,6 +40,12 @@ def shape_flag(flag: Flag, registration: str, detail: bool = False) -> dict:
         "checked_at": flag.checked_at.isoformat() if flag.checked_at else None,
         "checked_note": flag.checked_note,
     }
+    if flag.estimated_value is not None:
+        shaped.update(
+            estimated_value=flag.estimated_value,
+            value_currency=flag.value_currency,
+            value_basis=flag.value_basis,
+        )
     if detail:
         shaped.update(
             facts=flag.facts,

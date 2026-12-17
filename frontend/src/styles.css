@@ -205,3 +205,10 @@ summary {
   border-left: 4px solid var(--warn);
   padding-left: 12px;
 }
+
+.stale {
+  border: 2px solid var(--warn);
+  padding: 12px;
+  margin-bottom: 16px;
+  font-weight: 600;
+}

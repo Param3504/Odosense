@@ -13,6 +13,7 @@ class Resolver:
         self.min_len = int(min_len)
         self.tally = tally
         self.cars = {}
+        self.created = set()
         self.vehicles = {}
         for vehicle in session.scalars(select(Vehicle).where(Vehicle.owner_id == owner_id)):
             self.cars[vehicle.registration_key] = vehicle
@@ -29,11 +30,14 @@ class Resolver:
     def add_car(self, vehicle):
         self.cars[vehicle.registration_key] = vehicle
         self.vehicles[vehicle.id] = vehicle
+        self.created.add(vehicle.registration_key)
 
     def _candidates(self, key):
         found = {}
         if len(key) >= self.min_len:
             for other, vehicle in list(self.cars.items()) + list(self.aliases.items()):
+                if other in self.created:
+                    continue
                 if len(other) >= self.min_len and one_edit(key, other):
                     found[vehicle.id] = vehicle
         return list(found.values())

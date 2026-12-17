@@ -107,7 +107,7 @@ def test_measure_point_only_for_ev(client, auth):
 
 
 def test_cap_rejects_eleventh_and_reupload_is_clean(client, auth):
-    rows = tuple(f"KA{n:02d}BB{n:04d},Dzire,petrol,18,km/l" for n in range(11))
+    rows = tuple(f"KA01AA{n + 1:04d},Dzire,petrol,18,km/l" for n in range(11))
     text = VEHICLE_HEADER + "\n".join(rows) + "\n"
     first = post(client, auth, "vehicles", text).json()
     assert first["loaded"] == 10 and first["rejected"] == 1
@@ -115,7 +115,7 @@ def test_cap_rejects_eleventh_and_reupload_is_clean(client, auth):
     assert first["issues"][0]["reason"] == "fleet limit of 10 cars reached"
     second = post(client, auth, "vehicles", text).json()
     assert second["loaded"] == 0 and second["duplicates"] == 10
-    assert second["rejected"] == 1
+    assert second["rejected"] == 0 and second["held"] == 1
     third = post(client, auth, "vehicles", VEHICLE_HEADER + "\n".join(rows[:10]) + "\n").json()
     assert third["loaded"] == 0 and third["rejected"] == 0 and third["duplicates"] == 10
     assert len(client.get("/vehicles", headers=auth).json()) == 10
@@ -392,7 +392,7 @@ def test_swap_with_other_owners_device_is_rejected(client, auth):
 
 def test_vehicles_file_accepts_odometer_max_km(client, auth):
     header = VEHICLE_HEADER.strip() + ",odometer_max_km\n"
-    text = header + "KA01AA0001,Dzire,petrol,18,km/l,1000000\nKA09BB0002,Dzire,petrol,18,km/l,0\n"
+    text = header + "KA01AA0001,Dzire,petrol,18,km/l,1000000\nKA01AA0002,Dzire,petrol,18,km/l,0\n"
     report = post(client, auth, "vehicles", text).json()
     assert report["loaded"] == 1 and report["rejected"] == 1
     assert client.get("/vehicles", headers=auth).json()[0]["odometer_max_km"] == 1000000

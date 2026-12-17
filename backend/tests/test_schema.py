@@ -27,6 +27,7 @@ DATA_TABLES = (
     "upload_issues",
     "device_seen",
     "baseline_checks",
+    "energy_prices",
     "baseline_confirmations",
     "energy_event_odometer_reviews",
     "vehicle_events",

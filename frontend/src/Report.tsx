@@ -4,6 +4,7 @@ import type {
   Evidence,
   FlagRow,
   FleetReport,
+  Freshness,
   Notice,
   WithdrawnRow,
 } from "./types";
@@ -24,11 +25,32 @@ function Names({ list }: { list: CarList }) {
   );
 }
 
-function Count({ label, list }: { label: string; list: CarList }) {
+function StaleNotice({ freshness }: { freshness: Freshness }) {
+  const lagging = freshness.sources.filter((s) => s.lagging);
+  return (
+    <section className="stale">
+      <p>{freshness.message}</p>
+      {lagging.length > 0 && (
+        <ul>
+          {lagging.map((s) => (
+            <li key={`${s.kind}-${s.source}`}>
+              {s.kind} source {s.source}: latest {s.latest_day}, {s.days_since} days ago.
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Count({ label, list, asOf }: { label: string; list: CarList; asOf: string | null }) {
   return (
     <div className="count">
       <div className="figure">{list.count}</div>
-      <div className="label">{label}</div>
+      <div className="label">
+        {label}
+        {asOf ? `, as of ${asOf}` : ""}
+      </div>
       <Names list={list} />
     </div>
   );
@@ -185,6 +207,7 @@ function HeldCar({ car }: { car: Car }) {
   return (
     <section className="car">
       <h3>{car.registration}</h3>
+      {car.learning_text && <p className="note">{car.learning_text}</p>}
       {car.held.map((f) => (
         <FlagView key={f.id} flag={f} />
       ))}
@@ -211,8 +234,15 @@ function FlaggedCar({ car }: { car: Car }) {
         {car.revised_days > 0 && <span className="badge"> revised</span>}
         {car.settling_label && <span className="badge"> {car.settling_label}</span>}
       </h3>
+      {car.learning_text && <p className="note">{car.learning_text}</p>}
       <div className="figures">
         {car.unexplained_km !== null && <span>Unexplained distance {car.unexplained_km} km</span>}
+        {car.estimated_value !== undefined && car.estimated_value !== null && (
+          <span>
+            Estimate at your recorded price {car.estimated_value} {show(car.flags[0]?.value_currency)}
+            {car.value_partial ? ", not counting flags that have no value" : ""}
+          </span>
+        )}
         {car.unexplained_energy !== null && (
           <span>
             Unexplained energy {car.unexplained_energy.value} {car.unexplained_energy.unit}
@@ -275,10 +305,17 @@ function NoticeView({ notice }: { notice: Notice }) {
 }
 
 export default function Report({ report }: { report: FleetReport }) {
-  if (report.week_start === null) {
-    return <p className="note">no data yet</p>;
-  }
   const head = report.headline;
+  const fresh = head.freshness;
+  const asOf = fresh.stale ? fresh.latest_data_day : null;
+  if (report.week_start === null) {
+    return (
+      <div className="report">
+        {fresh.stale && <StaleNotice freshness={fresh} />}
+        <p className="note">no data yet</p>
+      </div>
+    );
+  }
   const registration = (id: number) => report.cars.find((c) => c.vehicle_id === id)?.registration ?? "";
   const withFlags = report.cars.filter((c) => c.flags.length > 0);
   const withHeld = report.cars.filter((c) => c.held.length > 0);
@@ -295,6 +332,7 @@ export default function Report({ report }: { report: FleetReport }) {
 
   return (
     <div className="report">
+      {fresh.stale && <StaleNotice freshness={fresh} />}
       <section>
         <h2>
           Week {report.week_start} to {report.week_end}
@@ -303,11 +341,25 @@ export default function Report({ report }: { report: FleetReport }) {
       </section>
 
       <section className="headline">
-        <Count label="cars flagged" list={head.cars_flagged} />
-        <Count label="cars watched" list={head.cars_watched} />
-        <Count label="cars held" list={head.cars_held} />
-        <Count label="held, odometer high" list={head.held_odometer_high} />
+        <Count label="cars flagged" list={head.cars_flagged} asOf={asOf} />
+        <Count label="cars watched" list={head.cars_watched} asOf={asOf} />
+        <Count label="cars held" list={head.cars_held} asOf={asOf} />
+        <Count label="held, odometer high" list={head.held_odometer_high} asOf={asOf} />
+        <Count label="cars still learning" list={head.learning_cars} asOf={null} />
       </section>
+
+      {head.estimated_value_total !== null && (
+        <p className="note">
+          Estimate at your recorded price for the cars flagged: {head.estimated_value_total} {show(head.value_currency)}
+        </p>
+      )}
+
+      {head.earlier_flags.count > 0 && (
+        <p className="note">
+          Earlier flags before this week: {head.earlier_flags.count}, the latest last seen on{" "}
+          {show(head.earlier_flags.latest_last_as_of)}. They are not counted above.
+        </p>
+      )}
 
       {head.long_running_watch.length > 0 && (
         <section className="long-running">
@@ -323,7 +375,7 @@ export default function Report({ report }: { report: FleetReport }) {
 
       <section>
         <h2>Fleet notices</h2>
-        {report.notices.length === 0 && <p className="note">No fleet notices this week.</p>}
+        {report.notices.length === 0 && !fresh.stale && <p className="note">No fleet notices this week.</p>}
         {standing.map((n) => (
           <NoticeView key={`${n.day}-${n.kind}-${n.problem}`} notice={n} />
         ))}
@@ -334,7 +386,7 @@ export default function Report({ report }: { report: FleetReport }) {
 
       <section className="held-cars">
         <h2>Held: GPS missing or very low</h2>
-        {withHeld.length === 0 && <p className="note">No cars held.</p>}
+        {withHeld.length === 0 && !fresh.stale && <p className="note">No cars held.</p>}
         {withHeld.map((c) => (
           <HeldCar key={c.vehicle_id} car={c} />
         ))}
@@ -347,7 +399,7 @@ export default function Report({ report }: { report: FleetReport }) {
 
       <section>
         <h2>Cars flagged</h2>
-        {withFlags.length === 0 && <p className="note">No cars flagged this week.</p>}
+        {withFlags.length === 0 && !fresh.stale && <p className="note">No cars flagged this week.</p>}
         {withFlags.map((c) => (
           <FlaggedCar key={c.vehicle_id} car={c} />
         ))}
@@ -364,7 +416,7 @@ export default function Report({ report }: { report: FleetReport }) {
 
       <section>
         <h2>Watch list: small gap building up, not yet a flag</h2>
-        {withWatch.length === 0 && <p className="note">Nothing on the watch list.</p>}
+        {withWatch.length === 0 && !fresh.stale && <p className="note">Nothing on the watch list.</p>}
         {withWatch.map((c) => (
           <WatchCar key={c.vehicle_id} car={c} />
         ))}
@@ -422,6 +474,7 @@ export default function Report({ report }: { report: FleetReport }) {
               .filter(([, n]) => n > 0)
               .map(([state, n]) => `${state} ${n}`)
               .join(", ")}
+            {c.learning_text ? `. ${c.learning_text}` : ""}
           </p>
         ))}
       </section>

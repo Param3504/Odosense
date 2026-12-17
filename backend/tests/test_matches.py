@@ -1,5 +1,5 @@
 from app.config import Settings
-from app.models import Upload, Vehicle, VehicleAlias
+from app.models import RegistrationMatch, Upload, Vehicle, VehicleAlias
 from app.registration import one_edit, registration_key
 from sqlalchemy import select
 from test_upload import TRIP_HEADER, VEHICLE_HEADER, add_source, add_vehicles, auth, make_owner, post
@@ -241,3 +241,105 @@ def test_n_vehicles_keep_the_spelling_first_entered_and_store_the_key(client, au
     with client.session_factory() as s:
         car = s.scalars(select(Vehicle)).one()
         assert car.registration == "mh 12 ab 1234" and car.registration_key == "MH12AB1234"
+
+
+def plates(count, start=1):
+    return tuple(vehicle_row(f"KA01AA{n:04d}") for n in range(start, start + count))
+
+
+def test_n2_ten_plates_one_edit_apart_in_one_file_are_ten_cars(client, auth):
+    report = add_vehicles(client, auth, plates(10))
+    assert report["loaded"] == 10 and report["held"] == 0 and report["matched"] == 0
+    assert len(client.get("/vehicles", headers=auth).json()) == 10
+    with client.session_factory() as s:
+        assert s.scalars(select(RegistrationMatch)).all() == []
+
+
+def test_n2_a_later_file_with_a_near_plate_is_held_and_says_to_upload_again(client, auth):
+    add_vehicles(client, auth, plates(10))
+    report = add_vehicles(client, auth, (vehicle_row("KA01AA0O03"),))
+    assert report["held"] == 1 and report["loaded"] == 0
+    assert "upload the same file again" in report["message"]
+    match = pending(client, auth)
+    assert len(match) == 1 and match[0]["candidate_registration"] == "KA01AA0003"
+    assert len(client.get("/vehicles", headers=auth).json()) == 10
+
+
+def test_n2_reuploading_the_same_file_holds_nothing_and_a_new_near_plate_is_held(client, auth):
+    add_vehicles(client, auth, plates(10))
+    again = add_vehicles(client, auth, plates(10))
+    assert again["duplicates"] == 10 and again["held"] == 0
+    mixed = add_vehicles(client, auth, (vehicle_row("KA01AA0001"), vehicle_row("KA01AA0011")))
+    assert mixed["duplicates"] == 1 and mixed["held"] == 1 and mixed["loaded"] == 0
+
+
+def test_n2_a_row_near_a_stored_car_is_held_and_a_row_near_only_a_row_of_the_file_is_loaded(client, auth):
+    add_vehicles(client, auth, (vehicle_row("MH12AB1234"),))
+    report = add_vehicles(
+        client, auth, (vehicle_row("MH12AB1235"), vehicle_row("TN09ZZ9999"), vehicle_row("TN09ZZ9998"))
+    )
+    assert report["held"] == 1 and report["loaded"] == 2
+    assert set(car_ids(client, auth)) == {"MH12AB1234", "TN09ZZ9999", "TN09ZZ9998"}
+
+
+def test_n2_a_spelling_of_an_earlier_row_of_the_same_file_is_still_one_car(client, auth):
+    report = add_vehicles(client, auth, (vehicle_row("KA01AA0001"), vehicle_row("KA 01 AA 0001")))
+    assert report["loaded"] == 1 and report["duplicates"] == 1 and report["held"] == 0
+    assert len(client.get("/vehicles", headers=auth).json()) == 1
+
+
+def test_n2_the_order_of_rows_in_the_file_does_not_matter(client, auth):
+    report = add_vehicles(client, auth, tuple(reversed(plates(5))))
+    assert report["loaded"] == 5 and report["held"] == 0
+
+
+def hold_three(client, auth):
+    add_vehicles(client, auth, (vehicle_row("MH12AB1234"), vehicle_row("KA01AA0001"), vehicle_row("TN09ZZ9999")))
+    rows = (vehicle_row("MH12AB1235"), vehicle_row("KA01AA0002"), vehicle_row("TN09ZZ9998"))
+    assert add_vehicles(client, auth, rows)["held"] == 3
+    return rows
+
+
+def test_n2_bulk_decision_decides_all_pending_and_the_reupload_creates_the_cars(client, auth):
+    rows = hold_three(client, auth)
+    other = make_owner(client, "B Cabs", "token-b")
+    post(client, other, "vehicles", VEHICLE_HEADER + vehicle_row(CAR) + "\n")
+    post(client, other, "vehicles", VEHICLE_HEADER + vehicle_row(NEAR) + "\n")
+    ids = [m["id"] for m in pending(client, auth)]
+    reply = client.post("/registration-matches/decide", json={"decision": "different_car"}, headers=auth)
+    assert reply.status_code == 200
+    assert reply.json() == {"decided": ids, "skipped": []} and len(ids) == 3
+    assert pending(client, auth) == []
+    assert len(pending(client, other)) == 1
+    created = add_vehicles(client, auth, rows)
+    assert created["loaded"] == 3 and created["held"] == 0
+    assert len(client.get("/vehicles", headers=auth).json()) == 6
+
+
+def test_n2_bulk_decision_with_ids_skips_the_decided_and_is_all_or_nothing(client, auth):
+    hold_three(client, auth)
+    ids = [m["id"] for m in pending(client, auth)]
+    first = client.post(
+        "/registration-matches/decide", json={"decision": "different_car", "ids": ids[:2], "note": "own plates"}, headers=auth
+    ).json()
+    assert first == {"decided": ids[:2], "skipped": []}
+    assert [m["id"] for m in pending(client, auth)] == ids[2:]
+    second = client.post(
+        "/registration-matches/decide", json={"decision": "different_car", "ids": ids[:2]}, headers=auth
+    ).json()
+    assert second == {"decided": [], "skipped": ids[:2]}
+    other = make_owner(client, "B Cabs", "token-b")
+    post(client, other, "vehicles", VEHICLE_HEADER + vehicle_row(CAR) + "\n")
+    post(client, other, "vehicles", VEHICLE_HEADER + vehicle_row(NEAR) + "\n")
+    foreign = pending(client, other)[0]["id"]
+    refused = client.post(
+        "/registration-matches/decide", json={"decision": "different_car", "ids": [ids[2], foreign]}, headers=auth
+    )
+    assert refused.status_code == 404
+    assert [m["id"] for m in pending(client, auth)] == ids[2:]
+    assert len(pending(client, other)) == 1
+    assert client.post("/registration-matches/decide", json={"decision": "same_car"}, headers=auth).status_code == 422
+    assert client.post("/registration-matches/decide", json={"decision": "different_car"}, headers={}).status_code == 401
+    with client.session_factory() as s:
+        notes = [m.note for m in s.scalars(select(RegistrationMatch).where(RegistrationMatch.status == "different_car"))]
+        assert notes == ["own plates", "own plates"]
