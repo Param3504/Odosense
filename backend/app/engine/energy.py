@@ -67,8 +67,8 @@ def _judge_event_odometer(event, review, series_points, resets, settings):
 
 
 class _Walk:
-    def __init__(self, readings, events, resets, vehicle, settings, odometer_reviews=None):
-        series = choose_series(readings)
+    def __init__(self, readings, events, resets, vehicle, settings, odometer_reviews=None, series=None):
+        series = series if series is not None else choose_series(readings)
         series_points = sorted(
             ((r.recorded_at, r.reading_km) for r in readings if r.source == series),
             key=lambda p: p[0],
@@ -488,7 +488,7 @@ def _held_in_span(held, opener, members, closed):
 
 
 def build_energy(
-    events, reviews, readings, vehicle_events, vehicle, settings, latest_day, odometer_reviews=None
+    events, reviews, readings, vehicle_events, vehicle, settings, latest_day, odometer_reviews=None, series=None
 ):
     events = list(events)
     streams, quantity, info = _classify_events(events, list(reviews), vehicle, settings)
@@ -499,6 +499,7 @@ def build_energy(
         vehicle,
         settings,
         {r.energy_event_id: r for r in (odometer_reviews or [])},
+        series,
     )
     hybrid = vehicle.energy_type == "hybrid"
     results = {}

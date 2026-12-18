@@ -7,7 +7,7 @@ from app.models import Device, DeviceSeen, EnergyEvent, EnergyWindow, Flag, Dail
 from app.timeutil import now_ist
 from test_report import report
 from test_ratio import make_car
-from test_upload import VEHICLE_HEADER, auth, make_owner, post
+from test_upload import VEHICLE_HEADER, add_source, add_vehicles, auth, make_owner, post
 
 AS_OF = date(2026, 12, 10)
 
@@ -363,3 +363,105 @@ def test_u5_learning_days_range(client, auth):
         assert "from 7 to 180" in response.json()["errors"][0]["message"]
     for good in (7, 180):
         assert client.put("/settings", json={"learning_days": good}, headers=auth).status_code == 200
+
+
+NO_TYPE_HEADER = "registration,occurred_at,event_type,quantity,unit\n"
+
+
+def unchecked(client, auth):
+    return report(client, auth)["checks"]["fuel_type_unchecked"]
+
+
+def test_x1_a_file_without_the_type_column_lists_the_car_with_equal_counts(client, auth):
+    post(client, auth, "vehicles", VEHICLE_HEADER + "KA01DD0001,Ertiga,diesel,16,km/l\n")
+    text = NO_TYPE_HEADER + (
+        "KA01DD0001,2026-11-01T08:00:00,refuel,20,litre\n"
+        "KA01DD0001,2026-11-02T08:00:00,refuel,22,litre\n"
+        "KA01DD0001,2026-11-03T08:00:00,refuel,18,litre\n"
+    )
+    post(client, auth, "energy", text)
+    rows = unchecked(client, auth)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["events_total"] == 3 and row["events_unchecked"] == 3 and row["registration"] == "KA01DD0001"
+    assert row["text"] == (
+        "3 of 3 fills for this car had no fuel type in the file, so the fuel type was not checked. "
+        "A fill of a different fuel would count as this car's diesel."
+    )
+
+
+def test_x2_a_file_with_the_type_on_every_row_is_not_listed(client, auth):
+    post(client, auth, "vehicles", VEHICLE_HEADER + "KA01DD0001,Ertiga,diesel,16,km/l\n")
+    post(client, auth, "energy", energy_text("KA01DD0001,2026-11-01T08:00:00,refuel,diesel,20,litre"))
+    assert unchecked(client, auth) == []
+
+
+def test_x3_a_mix_gives_exact_counts(client, auth):
+    post(client, auth, "vehicles", VEHICLE_HEADER + "KA01DD0001,Ertiga,diesel,16,km/l\n")
+    post(client, auth, "energy", energy_text("KA01DD0001,2026-11-01T08:00:00,refuel,diesel,20,litre"))
+    text = NO_TYPE_HEADER + (
+        "KA01DD0001,2026-11-02T08:00:00,refuel,20,litre\nKA01DD0001,2026-11-03T08:00:00,refuel,20,litre\n"
+    )
+    post(client, auth, "energy", text)
+    row = unchecked(client, auth)[0]
+    assert row["events_total"] == 3 and row["events_unchecked"] == 2
+    assert row["text"].startswith("2 of 3 fills for this car had no fuel type in the file")
+
+
+def test_x4_a_hybrid_car_is_never_listed(client, auth):
+    post(client, auth, "vehicles", VEHICLE_HEADER + "KA03HY0003,Hybrid,hybrid,20,km/l\n")
+    post(client, auth, "energy", energy_text("KA03HY0003,2026-11-01T08:00:00,refuel,petrol,10,litre"))
+    missing = NO_TYPE_HEADER + "KA03HY0003,2026-11-02T08:00:00,refuel,10,litre\n"
+    assert post(client, auth, "energy", missing).json()["rejected"] == 1
+    assert unchecked(client, auth) == []
+    with client.session_factory() as s:
+        assert s.scalars(select(EnergyEvent)).one().type_stated is True
+
+
+def test_x5_two_owners_see_only_their_own_cars(client, auth):
+    other = make_owner(client, "B Cabs", "token-b")
+    post(client, auth, "vehicles", VEHICLE_HEADER + "KA01DD0001,Ertiga,diesel,16,km/l\n")
+    post(client, auth, "energy", NO_TYPE_HEADER + "KA01DD0001,2026-11-01T08:00:00,refuel,20,litre\n")
+    post(client, other, "vehicles", VEHICLE_HEADER + "KB02DD0002,Ertiga,diesel,16,km/l\n")
+    post(client, other, "energy", energy_text("KB02DD0002,2026-11-01T08:00:00,refuel,diesel,20,litre"))
+    assert [r["registration"] for r in unchecked(client, auth)] == ["KA01DD0001"]
+    assert unchecked(client, other) == []
+
+
+def test_x6_a_backlog_flag_that_ended_long_before_the_latest_day_is_an_earlier_flag(client, auth):
+    add_vehicles(client, auth)
+    add_source(client, auth, "platform", "all_movement")
+    first = date(2026, 10, 1)
+    days = [first + timedelta(days=i) for i in range(60)]
+    gap = range(4, 20)
+    odo = "registration,recorded_at,reading_km\nKA01AA0001,2026-09-30T12:00:00,1000\n"
+    trips = "registration,started_at,ended_at,distance_km,source\n"
+    for i, day in enumerate(days):
+        odo += f"KA01AA0001,{day}T12:00:00,{1000 + 100 * (i + 1)}\n"
+        trips += f"KA01AA0001,{day}T08:00:00,{day}T09:00:00,{88 if i in gap else 100},platform\n"
+    assert post(client, auth, "trips", trips).status_code == 200
+    assert post(client, auth, "odometer", odo).status_code == 200
+    body = report(client, auth, as_of="2026-11-30")
+    head = body["headline"]
+    assert head["week_end"] == "2026-11-29"
+    with client.session_factory() as s:
+        flags = list(s.scalars(select(Flag).where(Flag.tier == "flag")))
+    assert flags and all(f.last_as_of.isoformat() < head["week_start"] for f in flags)
+    assert head["cars_flagged"]["count"] == 0
+    assert head["earlier_flags"]["count"] == len([f for f in flags if f.status != "withdrawn"]) >= 1
+    assert head["earlier_flags"]["latest_last_as_of"] == max(
+        f.last_as_of.isoformat() for f in flags if f.status != "withdrawn"
+    )
+
+
+def test_x7_reading_the_check_writes_nothing(client, auth):
+    post(client, auth, "vehicles", VEHICLE_HEADER + "KA01DD0001,Ertiga,diesel,16,km/l\n")
+    post(client, auth, "energy", NO_TYPE_HEADER + "KA01DD0001,2026-11-01T08:00:00,refuel,20,litre\n")
+
+    def counts():
+        with client.session_factory() as s:
+            return {t.name: s.scalar(select(func.count()).select_from(t)) for t in Base.metadata.sorted_tables}
+
+    before = counts()
+    report(client, auth)
+    assert counts() == before

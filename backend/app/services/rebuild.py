@@ -4,8 +4,9 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.config import load_settings
-from app.engine.distance import build_days
+from app.engine.distance import build_days, choose_series
 from app.engine.energy import apply_overlay, baseline_check, build_energy
+from app.engine.readings import check_readings, mark_joined_days
 from app.engine.ratio import ignored_km_week, lapse_reason_for, propose_ratio, review_state
 from app.services.flags import run_flag_pass, run_fleet_pass
 from app.models import (
@@ -23,11 +24,14 @@ from app.models import (
     Flag,
     GpsTrip,
     OdometerReading,
+    OdometerReadingResult,
+    OdometerReadingReview,
     Owner,
     ReconciliationInterval,
     SteadyRatio,
     SteadyRatioConfirmation,
     TripSource,
+    Upload,
     Vehicle,
     VehicleEvent,
 )
@@ -236,6 +240,12 @@ def _store_steady(session, vehicle, proposal, confirmation, settings, latest, da
     return applying
 
 
+def _trim(days, retired):
+    if retired is None:
+        return days
+    return [row for row in days if row["day"] <= retired]
+
+
 def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
     owner_id = vehicle.owner_id
     readings = list(
@@ -246,9 +256,24 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
     events = list(
         session.scalars(select(VehicleEvent).where(VehicleEvent.vehicle_id == vehicle.id))
     )
-    days, intervals = build_days(
-        readings, trips, sources, seen, events, vehicle, settings, (None, latest)
+    retired = vehicle.retired_on
+    if retired is not None:
+        readings = [r for r in readings if r.recorded_at.date() <= retired]
+        trips = [t for t in trips if t.started_at.date() <= retired]
+        seen = [d for d in seen if d.seen_on <= retired]
+    series = choose_series(readings)
+    reading_reviews = list(
+        session.scalars(
+            select(OdometerReadingReview).where(OdometerReadingReview.vehicle_id == vehicle.id)
+        )
     )
+    used, reading_results = check_readings(
+        readings, trips, sources, events, vehicle, settings, reading_reviews
+    )
+    days, intervals = build_days(
+        used, trips, sources, seen, events, vehicle, settings, (None, latest), series=series
+    )
+    days = _trim(days, retired)
     proposal = propose_ratio(days, settings, latest)
     confirmation = session.scalars(
         select(SteadyRatioConfirmation).where(SteadyRatioConfirmation.vehicle_id == vehicle.id)
@@ -257,7 +282,7 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
     applying = _store_steady(session, vehicle, proposal, confirmation, settings, latest, days, now)
     if applying:
         days, intervals = build_days(
-            readings,
+            used,
             trips,
             sources,
             seen,
@@ -266,11 +291,15 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
             settings,
             (None, latest),
             steady_ratio=confirmation.ratio,
+            series=series,
         )
+        days = _trim(days, retired)
         _mark_settling(days, intervals, settings, now)
     energy_events = list(
         session.scalars(select(EnergyEvent).where(EnergyEvent.vehicle_id == vehicle.id))
     )
+    if retired is not None:
+        energy_events = [e for e in energy_events if e.occurred_at.date() <= retired]
     reviews = list(
         session.scalars(
             select(EnergyEventReview).where(EnergyEventReview.vehicle_id == vehicle.id)
@@ -282,7 +311,7 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
         )
     )
     windows, results, notices = build_energy(
-        energy_events, reviews, readings, events, vehicle, settings, latest, odometer_reviews
+        energy_events, reviews, used, events, vehicle, settings, latest, odometer_reviews, series
     )
     baseline_confirmation = session.scalars(
         select(BaselineConfirmation).where(BaselineConfirmation.vehicle_id == vehicle.id)
@@ -310,6 +339,12 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
         )
     )
     days = apply_overlay(days, windows, settings, hybrid=vehicle.energy_type == "hybrid")
+    mark_joined_days(days, used, reading_results, series)
+    session.execute(
+        delete(OdometerReadingResult).where(OdometerReadingResult.vehicle_id == vehicle.id)
+    )
+    for result in reading_results:
+        session.add(OdometerReadingResult(owner_id=owner_id, vehicle_id=vehicle.id, **result))
     old_windows = _window_snapshot(session, vehicle.id)
     old = {
         row.day: _snapshot(row)
@@ -436,6 +471,28 @@ def _shape_flag(item, with_reason=False):
     return shaped
 
 
+def _mark_uploads(session, owner_id, vehicles, upload_id, largest_upload, now):
+    if upload_id is not None:
+        upload = session.get(Upload, upload_id)
+        if upload is not None and upload.owner_id == owner_id:
+            upload.rebuild_state = "done"
+            upload.rebuilt_at = now
+            upload.rebuild_error = None
+    all_ids = set(session.scalars(select(Vehicle.id).where(Vehicle.owner_id == owner_id)))
+    if largest_upload is None or {v.id for v in vehicles} != all_ids:
+        return
+    for upload in session.scalars(
+        select(Upload).where(
+            Upload.owner_id == owner_id,
+            Upload.id <= largest_upload,
+            Upload.rebuild_state.in_(("pending", "failed")),
+        )
+    ):
+        upload.rebuild_state = "done"
+        upload.rebuilt_at = now
+        upload.rebuild_error = None
+
+
 def rebuild_with_summary(
     session: Session,
     owner_id: int,
@@ -446,8 +503,12 @@ def rebuild_with_summary(
     settings=None,
     dry_run=False,
     change_note=None,
+    upload_id=None,
 ) -> dict:
     settings = settings or load_settings(session, owner_id)
+    largest_upload = session.scalar(
+        select(func.max(Upload.id)).where(Upload.owner_id == owner_id)
+    )
     sources = list(session.scalars(select(TripSource).where(TripSource.owner_id == owner_id)))
     latest = _owner_latest_day(session, owner_id)
     ids = set(vehicle_ids)
@@ -476,6 +537,8 @@ def rebuild_with_summary(
     owner = session.get(Owner, owner_id)
     if owner is not None:
         owner.last_rebuilt_at = now
+    if not dry_run:
+        _mark_uploads(session, owner_id, vehicles, upload_id, largest_upload, now)
     after_days = _day_states(session, owner_id)
     days_changed = sum(
         1 for key, value in after_days.items() if key in before_days and before_days[key] != value
@@ -519,8 +582,9 @@ def rebuild(
     settings=None,
     dry_run=False,
     change_note=None,
+    upload_id=None,
 ) -> dict:
     result = rebuild_with_summary(
-        session, owner_id, vehicle_ids, from_day, now, reason, settings, dry_run, change_note
+        session, owner_id, vehicle_ids, from_day, now, reason, settings, dry_run, change_note, upload_id
     )
     return {"vehicles": result["vehicles"], "days": result["days"]}

@@ -1,12 +1,20 @@
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth import current_owner
 from app.db import get_session
-from app.engine.explain import EV_LEVELS_MISSING, HELD_LABEL, SETTLING_LABEL, UNCHECKED, baseline_text, steady_line
+from app.engine.explain import (
+    EV_LEVELS_MISSING,
+    HELD_LABEL,
+    SETTLING_LABEL,
+    UNCHECKED,
+    baseline_text,
+    reading_held_text,
+    steady_line,
+)
 from app.config import load_settings
 from app.models import (
     BaselineCheck,
@@ -18,6 +26,7 @@ from app.models import (
     Flag,
     GpsTrip,
     OdometerReading,
+    OdometerReadingResult,
     Owner,
     SteadyRatio,
     SteadyRatioConfirmation,
@@ -288,6 +297,65 @@ def _event_odometer(session: Session, owner: Owner) -> list:
     ]
 
 
+def _fuel_type_unchecked(session: Session, owner: Owner, vehicles: list) -> list:
+    counts = {
+        vehicle_id: (total, unchecked or 0)
+        for vehicle_id, total, unchecked in session.execute(
+            select(
+                EnergyEvent.vehicle_id,
+                func.count(),
+                func.sum(case((EnergyEvent.type_stated.is_(False), 1), else_=0)),
+            )
+            .where(EnergyEvent.owner_id == owner.id)
+            .group_by(EnergyEvent.vehicle_id)
+        )
+    }
+    found = []
+    for vehicle in vehicles:
+        total, unchecked = counts.get(vehicle.id, (0, 0))
+        if unchecked == 0 or vehicle.energy_type == "hybrid":
+            continue
+        found.append(
+            {
+                "vehicle_id": vehicle.id,
+                "registration": vehicle.registration,
+                "events_total": total,
+                "events_unchecked": unchecked,
+                "text": (
+                    f"{unchecked} of {total} fills for this car had no fuel type in the file, so the "
+                    f"fuel type was not checked. A fill of a different fuel would count as this car's "
+                    f"{vehicle.energy_type}."
+                ),
+            }
+        )
+    return found
+
+
+def _readings_held(session: Session, owner: Owner, vehicles: list) -> list:
+    registrations = {v.id: v.registration for v in vehicles}
+    rows = session.scalars(
+        select(OdometerReadingResult)
+        .where(OdometerReadingResult.owner_id == owner.id, OdometerReadingResult.state == "held")
+        .order_by(OdometerReadingResult.recorded_at, OdometerReadingResult.id)
+    )
+    held = []
+    for r in rows:
+        row = {
+            "vehicle_id": r.vehicle_id,
+            "registration": registrations.get(r.vehicle_id, ""),
+            "reading_id": r.odometer_reading_id,
+            "recorded_at": r.recorded_at.isoformat(),
+            "reading_km": r.reading_km,
+            "previous_km": r.previous_km,
+            "next_km": r.next_km,
+            "previous_gps_km": r.previous_gps_km,
+            "next_gps_km": r.next_gps_km,
+        }
+        row["text"] = reading_held_text(row)
+        held.append(row)
+    return held
+
+
 def _priced_order(c):
     if c["flagged"]:
         valued = c["estimated_value"] is not None
@@ -349,6 +417,52 @@ def _freshness(session: Session, owner: Owner, as_of: date, stale_days: int) -> 
     }
 
 
+def _report_lag(session: Session, owner: Owner) -> dict:
+    rebuilt = owner.last_rebuilt_at.isoformat() if owner.last_rebuilt_at else None
+    open_uploads = list(
+        session.scalars(
+            select(Upload)
+            .where(Upload.owner_id == owner.id, Upload.rebuild_state.in_(("pending", "failed")))
+            .order_by(Upload.uploaded_at.desc(), Upload.id.desc())
+        )
+    )
+    pending = sum(1 for u in open_uploads if u.rebuild_state == "pending")
+    failed = sum(1 for u in open_uploads if u.rebuild_state == "failed")
+    latest = open_uploads[0].uploaded_at.isoformat() if open_uploads else None
+    message = None
+    if open_uploads:
+        figures = f"Figures are as of {rebuilt}." if rebuilt else "No figures have been built yet."
+        if failed:
+            message = (
+                f"The rebuild after the upload of {latest} failed, so this report does not include it. "
+                f"{figures} Run a rebuild; the file is stored."
+            )
+        else:
+            message = (
+                f"The latest upload ({latest}) is not in this report yet. {figures} "
+                "Cars flagged 0 does not mean the fleet is clean."
+            )
+    return {
+        "rebuilt_at": rebuilt,
+        "pending_uploads": pending,
+        "failed_uploads": failed,
+        "latest_upload_at": latest,
+        "lagging": bool(open_uploads),
+        "message": message,
+        "uploads": [
+            {
+                "upload_id": u.id,
+                "kind": u.kind,
+                "filename": u.filename,
+                "uploaded_at": u.uploaded_at.isoformat(),
+                "state": u.rebuild_state,
+                "error": u.rebuild_error,
+            }
+            for u in open_uploads[:5]
+        ],
+    }
+
+
 @router.get("/fleet/report")
 def fleet_report(
     end: date | None = None,
@@ -391,12 +505,15 @@ def fleet_report(
             "baseline_notes": [],
             "event_odometer": [],
             "ev_levels_missing": _ev_levels_missing(session, owner, vehicles),
+            "odometer_readings_held": _readings_held(session, owner, vehicles),
+            "fuel_type_unchecked": _fuel_type_unchecked(session, owner, vehicles),
         },
         "headline": {
             "week_start": None,
             "week_end": None,
             "rebuilt_at": rebuilt,
             "freshness": freshness,
+            "report_lag": _report_lag(session, owner),
             "cars_flagged": _named([]),
             "cars_watched": _named([]),
             "cars_held": _named([]),
@@ -404,6 +521,7 @@ def fleet_report(
             "earlier_flags": {"count": 0, "latest_last_as_of": None},
             "long_running_watch": [],
             "held_odometer_high": _named([]),
+            "readings_held": _named([]),
             "standing_notices": 0,
             "estimated_value_total": None,
         },
@@ -483,6 +601,12 @@ def fleet_report(
     priced = currency is not None
     cars = []
     for vehicle in vehicles:
+        if (
+            vehicle.retired_on is not None
+            and vehicle.retired_on < end
+            and not any(f.vehicle_id == vehicle.id for f in flags)
+        ):
+            continue
         mine = [r for r in rows if r.vehicle_id == vehicle.id]
         live_all = [f for f in flags if f.vehicle_id == vehicle.id and f.status != "withdrawn"]
         live = [f for f in live_all if f.tier == "flag"]
@@ -516,6 +640,7 @@ def fleet_report(
                 "vehicle_id": vehicle.id,
                 "registration": vehicle.registration,
                 "energy_type": vehicle.energy_type,
+                "retired_on": vehicle.retired_on.isoformat() if vehicle.retired_on else None,
                 "flagged": bool(own),
                 "flags": [_flag_row(session, f, priced) for f in own],
                 "held": [_flag_row(session, f, priced) for f in held],
@@ -532,6 +657,9 @@ def fleet_report(
                 "steady_ratio": _steady(session, vehicle),
                 "capacity_recorded": vehicle.capacity_qty is not None,
                 "baseline_note": _baseline_note(session, vehicle),
+                "readings_held": sum(
+                    1 for h in base["checks"]["odometer_readings_held"] if h["vehicle_id"] == vehicle.id
+                ),
                 "days_of_data": days_of_data.get(vehicle.id, 0),
                 "learning": days_of_data.get(vehicle.id, 0) < learning_days,
                 "learning_text": (
@@ -594,6 +722,7 @@ def fleet_report(
     if priced:
         base["headline"]["value_currency"] = currency
     base["headline"]["held_odometer_high"] = _named([c for c in cars if c["vehicle_id"] in high])
+    base["headline"]["readings_held"] = _named([c for c in cars if c["readings_held"] > 0])
     base["headline"]["standing_notices"] = sum(1 for n in base["notices"] if n["standing"])
     base["cars_flagged"] = sum(1 for c in cars if c["flagged"])
     base["cars_watched"] = sum(1 for c in cars if c["watch"] and not c["flagged"])

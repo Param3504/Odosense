@@ -84,6 +84,11 @@ def _overlaps(first_a, last_a, first_b, last_b, close_days):
     return first_a <= last_b + gap and first_b <= last_a + gap
 
 
+def _retired_prefix(facts):
+    retired = facts.get("car_retired")
+    return f"Car retired on {retired}. " if retired else ""
+
+
 def _episode_values(episode):
     return {
         "first_as_of": episode["first_as_of"],
@@ -97,7 +102,7 @@ def _episode_values(episode):
         "evidence_windows": list(episode["evidence_windows"]),
         "evidence_events": list(episode["evidence_events"]),
         "facts": episode["facts"],
-        "explanation": flag_text(episode["code"], episode["facts"]),
+        "explanation": _retired_prefix(episode["facts"]) + flag_text(episode["code"], episode["facts"]),
         "status": episode["status"],
         "suppressed_by_notice": episode["suppressed_by_notice"],
         "held_state": episode["held_state"],
@@ -261,6 +266,11 @@ def _episodes_for(vehicle, inputs, settings, latest_day, notice_open, checks=Non
     _building_gap(episodes)
     if vehicle.energy_type != "hybrid":
         episodes += build_energy_flags(windows, results, settings, latest_day)
+    retired = getattr(vehicle, "retired_on", None)
+    if retired is not None:
+        for episode in episodes:
+            episode["status"] = "ended"
+            episode["facts"]["car_retired"] = retired.isoformat()
     return episodes, results
 
 

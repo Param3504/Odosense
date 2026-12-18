@@ -45,6 +45,8 @@ DATA_TABLES = (
     "steady_ratio_confirmations",
     "vehicle_aliases",
     "registration_matches",
+    "odometer_reading_reviews",
+    "odometer_reading_results",
 )
 
 

@@ -333,3 +333,16 @@ EV_LEVELS_MISSING = "EV windows are less certain than fuel windows because charg
 HELD_LABEL = "GPS missing or very low"
 SETTLING_LABEL = "data may still arrive"
 UNCHECKED = "unchecked"
+
+
+def _km(value):
+    return f"{round(value, 1):.1f}".rstrip("0").rstrip(".")
+
+
+def reading_held_text(row):
+    return (
+        f"This odometer reading ({_km(row['reading_km'])} km on {row['recorded_at']}) looks wrong. "
+        f"The readings before ({_km(row['previous_km'])} km) and after ({_km(row['next_km'])} km) agree "
+        f"with the GPS trips ({_km(row['previous_gps_km'])} km and {_km(row['next_gps_km'])} km between "
+        "them and this reading), so it was left out. Confirm it or enter the right figure."
+    )

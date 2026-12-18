@@ -255,12 +255,14 @@ def _finalize(unit, ratios, seen_days, settings, steady_ratio=None):
     return result
 
 
-def build_days(readings, trips, sources, device_seen, events, vehicle, settings, span, steady_ratio=None):
+def build_days(
+    readings, trips, sources, device_seen, events, vehicle, settings, span, steady_ratio=None, series=None
+):
     source_map = {s.name: s for s in sources}
     grouped = _group_trips(trips)
     seen_days = {d.seen_on for d in device_seen}
     resets = reset_times(events)
-    series = choose_series(readings)
+    series = series if series is not None else choose_series(readings)
     closes = _day_closes(readings, series) if series else {}
 
     data_days = [r.recorded_at.date() for r in readings] + [t.started_at.date() for t in trips]

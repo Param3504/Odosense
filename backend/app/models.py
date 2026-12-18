@@ -45,6 +45,8 @@ class Vehicle(Base):
     efficiency_unit: Mapped[str] = mapped_column(String(16))
     odometer_max_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     capacity_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    retired_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    retired_note: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     owner: Mapped[Owner] = relationship(back_populates="vehicles")
 
@@ -152,6 +154,7 @@ class EnergyEvent(Base):
     amount: Mapped[float | None] = mapped_column(Float, nullable=True)
     odometer_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     charge_level_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    type_stated: Mapped[bool] = mapped_column(Boolean, default=False)
     source: Mapped[str] = mapped_column(String(16), default="manual")
 
 
@@ -196,6 +199,9 @@ class Upload(Base):
     rows_overlap: Mapped[int] = mapped_column(default=0)
     rows_matched: Mapped[int] = mapped_column(default=0)
     rows_held: Mapped[int] = mapped_column(default=0)
+    rebuild_state: Mapped[str] = mapped_column(String(8), default="done")
+    rebuilt_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    rebuild_error: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
 
 class UploadIssue(Base):
@@ -415,6 +421,38 @@ class EnergyEventOdometerReview(Base):
     corrected_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     decided_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class OdometerReadingReview(Base):
+    __tablename__ = "odometer_reading_reviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    odometer_reading_id: Mapped[int] = mapped_column(ForeignKey("odometer_readings.id"), unique=True)
+    status: Mapped[str] = mapped_column(String(12))
+    corrected_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class OdometerReadingResult(Base):
+    __tablename__ = "odometer_reading_results"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
+    odometer_reading_id: Mapped[int] = mapped_column(ForeignKey("odometer_readings.id"), unique=True)
+    state: Mapped[str] = mapped_column(String(12))
+    reading_km: Mapped[float] = mapped_column(Float)
+    used_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    previous_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    next_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    previous_gps_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    next_gps_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    first_error_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    second_error_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class BaselineCheck(Base):

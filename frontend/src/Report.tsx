@@ -6,6 +6,7 @@ import type {
   FleetReport,
   Freshness,
   Notice,
+  ReportLag,
   WithdrawnRow,
 } from "./types";
 
@@ -39,6 +40,22 @@ function StaleNotice({ freshness }: { freshness: Freshness }) {
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+function LagNotice({ lag }: { lag: ReportLag }) {
+  return (
+    <section className="stale lag">
+      <p>{lag.message}</p>
+      <ul>
+        {lag.uploads.map((u) => (
+          <li key={u.upload_id}>
+            {u.kind} file {u.filename}, uploaded {u.uploaded_at}: {u.state}
+            {u.error ? ` (${u.error})` : ""}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -307,10 +324,13 @@ function NoticeView({ notice }: { notice: Notice }) {
 export default function Report({ report }: { report: FleetReport }) {
   const head = report.headline;
   const fresh = head.freshness;
-  const asOf = fresh.stale ? fresh.latest_data_day : null;
+  const lag = head.report_lag;
+  const quiet = fresh.stale || lag.lagging;
+  const asOf = lag.lagging && lag.rebuilt_at ? lag.rebuilt_at.slice(0, 10) : fresh.stale ? fresh.latest_data_day : null;
   if (report.week_start === null) {
     return (
       <div className="report">
+        {lag.lagging && <LagNotice lag={lag} />}
         {fresh.stale && <StaleNotice freshness={fresh} />}
         <p className="note">no data yet</p>
       </div>
@@ -321,7 +341,7 @@ export default function Report({ report }: { report: FleetReport }) {
   const withHeld = report.cars.filter((c) => c.held.length > 0);
   const onlyWithdrawn = report.cars.filter((c) => c.flags.length === 0 && c.withdrawn.length > 0);
   const withWatch = report.cars.filter((c) => c.watch.some((w) => !w.long_running));
-  const quiet = report.cars.filter(
+  const quietCars = report.cars.filter(
     (c) => c.flags.length === 0 && c.held.length === 0 && c.withdrawn.length === 0 && c.watch.length === 0,
   );
   const standing = report.notices.filter((n) => n.standing);
@@ -332,6 +352,7 @@ export default function Report({ report }: { report: FleetReport }) {
 
   return (
     <div className="report">
+      {lag.lagging && <LagNotice lag={lag} />}
       {fresh.stale && <StaleNotice freshness={fresh} />}
       <section>
         <h2>
@@ -375,7 +396,7 @@ export default function Report({ report }: { report: FleetReport }) {
 
       <section>
         <h2>Fleet notices</h2>
-        {report.notices.length === 0 && !fresh.stale && <p className="note">No fleet notices this week.</p>}
+        {report.notices.length === 0 && !quiet && <p className="note">No fleet notices this week.</p>}
         {standing.map((n) => (
           <NoticeView key={`${n.day}-${n.kind}-${n.problem}`} notice={n} />
         ))}
@@ -386,7 +407,7 @@ export default function Report({ report }: { report: FleetReport }) {
 
       <section className="held-cars">
         <h2>Held: GPS missing or very low</h2>
-        {withHeld.length === 0 && !fresh.stale && <p className="note">No cars held.</p>}
+        {withHeld.length === 0 && !quiet && <p className="note">No cars held.</p>}
         {withHeld.map((c) => (
           <HeldCar key={c.vehicle_id} car={c} />
         ))}
@@ -399,7 +420,7 @@ export default function Report({ report }: { report: FleetReport }) {
 
       <section>
         <h2>Cars flagged</h2>
-        {withFlags.length === 0 && !fresh.stale && <p className="note">No cars flagged this week.</p>}
+        {withFlags.length === 0 && !quiet && <p className="note">No cars flagged this week.</p>}
         {withFlags.map((c) => (
           <FlaggedCar key={c.vehicle_id} car={c} />
         ))}
@@ -416,7 +437,7 @@ export default function Report({ report }: { report: FleetReport }) {
 
       <section>
         <h2>Watch list: small gap building up, not yet a flag</h2>
-        {withWatch.length === 0 && !fresh.stale && <p className="note">Nothing on the watch list.</p>}
+        {withWatch.length === 0 && !quiet && <p className="note">Nothing on the watch list.</p>}
         {withWatch.map((c) => (
           <WatchCar key={c.vehicle_id} car={c} />
         ))}
@@ -466,8 +487,8 @@ export default function Report({ report }: { report: FleetReport }) {
 
       <section>
         <h2>Other cars</h2>
-        {quiet.length === 0 && <p className="note">None.</p>}
-        {quiet.map((c) => (
+        {quietCars.length === 0 && <p className="note">None.</p>}
+        {quietCars.map((c) => (
           <p key={c.vehicle_id}>
             {c.registration}:{" "}
             {Object.entries(c.state_counts)

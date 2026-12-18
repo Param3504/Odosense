@@ -31,11 +31,31 @@ export type Freshness = {
   sources: FreshnessSource[];
 };
 
+export type ReportLagUpload = {
+  upload_id: number;
+  kind: string;
+  filename: string;
+  uploaded_at: string;
+  state: string;
+  error: string | null;
+};
+
+export type ReportLag = {
+  rebuilt_at: string | null;
+  pending_uploads: number;
+  failed_uploads: number;
+  latest_upload_at: string | null;
+  lagging: boolean;
+  message: string | null;
+  uploads: ReportLagUpload[];
+};
+
 export type Headline = {
   week_start: string | null;
   week_end: string | null;
   rebuilt_at: string | null;
   freshness: Freshness;
+  report_lag: ReportLag;
   cars_flagged: CarList;
   cars_watched: CarList;
   cars_held: CarList;

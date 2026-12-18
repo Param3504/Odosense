@@ -212,6 +212,7 @@ def _energy_row(row, context):
     if event_type not in ("refuel", "charge"):
         return Rejection("event_type must be refuel or charge")
     energy_type = (_text(row, "energy_type") or "").lower() or None
+    type_stated = energy_type is not None
     if energy_type is None:
         if vehicle.energy_type == "hybrid":
             return Rejection("energy_type is required for a hybrid vehicle")
@@ -271,6 +272,7 @@ def _energy_row(row, context):
         "occurred_at": occurred_at,
         "event_type": event_type,
         "energy_type": energy_type,
+        "type_stated": type_stated,
         "quantity": quantity,
         "unit": unit,
         "is_full": is_full,

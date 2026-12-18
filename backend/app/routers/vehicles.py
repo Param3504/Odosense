@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth import current_owner
+from app.config import load_settings
 from app.db import get_session
 from app.models import (
     UNIT_FOR_EFFICIENCY,
@@ -39,6 +40,13 @@ SETTLING_LABEL = "data may still arrive"
 class VehiclePatch(BaseModel):
     odometer_max_km: float | None = Field(default=None, gt=0)
     capacity_qty: float | None = Field(default=None, gt=0)
+
+
+class RetireBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    retired_on: date
+    note: str | None = Field(default=None, max_length=200)
 
 
 class SteadyConfirm(BaseModel):
@@ -86,6 +94,7 @@ def shape(v: Vehicle) -> dict:
         "odometer_max_km": v.odometer_max_km,
         "capacity_qty": v.capacity_qty,
         "capacity_unit": UNIT_FOR_EFFICIENCY.get(v.efficiency_unit),
+        "retired_on": v.retired_on.isoformat() if v.retired_on else None,
     }
 
 
@@ -292,6 +301,47 @@ def patch_vehicle(
         vehicle.odometer_max_km = body.odometer_max_km
     if "capacity_qty" in body.model_fields_set:
         vehicle.capacity_qty = body.capacity_qty
+    session.commit()
+    rebuild(session, owner.id, {vehicle.id}, None, now_ist(), "data_changed")
+    return shape(vehicle)
+
+
+@router.post("/vehicles/{vehicle_id}/retire")
+def retire_vehicle(
+    vehicle_id: int,
+    body: RetireBody,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    if body.retired_on > now_ist().date():
+        raise HTTPException(status_code=422, detail="retired_on cannot be in the future")
+    vehicle.retired_on = body.retired_on
+    vehicle.retired_note = body.note
+    session.commit()
+    rebuild(session, owner.id, {vehicle.id}, None, now_ist(), "data_changed")
+    return shape(vehicle)
+
+
+@router.delete("/vehicles/{vehicle_id}/retire")
+def unretire_vehicle(
+    vehicle_id: int,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    if vehicle.retired_on is None:
+        raise HTTPException(status_code=409, detail="car is not retired")
+    limit = int(load_settings(session, owner.id).max_vehicles)
+    live = session.scalar(
+        select(func.count())
+        .select_from(Vehicle)
+        .where(Vehicle.owner_id == owner.id, Vehicle.retired_on.is_(None))
+    )
+    if live >= limit:
+        raise HTTPException(status_code=409, detail=f"fleet limit of {limit} cars reached")
+    vehicle.retired_on = None
+    vehicle.retired_note = None
     session.commit()
     rebuild(session, owner.id, {vehicle.id}, None, now_ist(), "data_changed")
     return shape(vehicle)

@@ -1,7 +1,6 @@
 import csv
 import hashlib
 import io
-from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -59,6 +58,14 @@ def _read_rows(content: bytes, kind: str):
     return rows
 
 
+def _after_retirement(tally, line, vehicle, moment):
+    if vehicle.retired_on is None:
+        return
+    day = moment.date() if hasattr(moment, "date") else moment
+    if day > vehicle.retired_on:
+        tally.issue(line, "info", "after retirement date")
+
+
 def _check_device(session, owner_id, serial):
     if serial is None:
         return None
@@ -104,7 +111,7 @@ def _load_vehicle(session, owner_id, parsed, tally, line, settings, existing, re
             )
         return
     limit = int(settings.max_vehicles)
-    if len(existing) >= limit:
+    if sum(1 for v in existing.values() if v.retired_on is None) >= limit:
         tally.issue(line, "rejected", f"fleet limit of {limit} cars reached")
         return
     vehicle = Vehicle(
@@ -151,6 +158,7 @@ def _load_odometer(session, owner_id, parsed, tally, line):
     session.flush()
     tally.loaded += 1
     tally.touch(vehicle.id, parsed["recorded_at"])
+    _after_retirement(tally, line, vehicle, parsed["recorded_at"])
 
 
 def _load_trip(session, owner_id, parsed, tally, line):
@@ -204,6 +212,7 @@ def _load_trip(session, owner_id, parsed, tally, line):
     session.flush()
     tally.loaded += 1
     tally.touch(vehicle.id, parsed["started_at"])
+    _after_retirement(tally, line, vehicle, parsed["started_at"])
 
 
 def _load_energy(session, owner_id, parsed, tally, line):
@@ -239,6 +248,7 @@ def _load_energy(session, owner_id, parsed, tally, line):
     session.flush()
     tally.loaded += 1
     tally.touch(vehicle.id, parsed["occurred_at"])
+    _after_retirement(tally, line, vehicle, parsed["occurred_at"])
 
 
 def _load_device_seen(session, owner_id, parsed, tally, line):
@@ -270,6 +280,7 @@ def _load_device_seen(session, owner_id, parsed, tally, line):
     session.flush()
     tally.loaded += 1
     tally.touch(vehicle.id, parsed["seen_on"])
+    _after_retirement(tally, line, vehicle, parsed["seen_on"])
 
 
 def _load_vehicle_event(session, owner_id, parsed, tally, line):
@@ -305,6 +316,7 @@ def _load_vehicle_event(session, owner_id, parsed, tally, line):
     session.flush()
     tally.loaded += 1
     tally.touch(vehicle.id, parsed["effective_at"])
+    _after_retirement(tally, line, vehicle, parsed["effective_at"])
 
 
 def load_file(session: Session, owner_id: int, kind: str, filename: str, content: bytes) -> dict:
@@ -357,7 +369,7 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
         kind=kind,
         filename=filename[:255],
         sha256=hashlib.sha256(content).hexdigest(),
-        uploaded_at=datetime.now(),
+        uploaded_at=now_ist(),
         rows_total=tally.total,
         rows_loaded=tally.loaded,
         rows_duplicate=tally.duplicates,
@@ -365,6 +377,7 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
         rows_overlap=tally.overlaps,
         rows_matched=tally.matched,
         rows_held=tally.held,
+        rebuild_state="pending" if tally.vehicle_ids else "none",
     )
     session.add(upload)
     session.flush()
@@ -382,5 +395,23 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
         )
     session.commit()
     if tally.vehicle_ids:
-        rebuild(session, owner_id, tally.vehicle_ids, tally.earliest, now_ist(), "data_changed")
+        upload_id = upload.id
+        try:
+            rebuild(
+                session,
+                owner_id,
+                tally.vehicle_ids,
+                tally.earliest,
+                now_ist(),
+                "data_changed",
+                upload_id=upload_id,
+            )
+        except Exception as error:
+            session.rollback()
+            upload = session.get(Upload, upload_id)
+            upload.rebuild_state = "failed"
+            upload.rebuild_error = type(error).__name__[:80]
+            session.commit()
+        else:
+            session.refresh(upload)
     return build_report(upload, kind, tally)

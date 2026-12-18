@@ -8,6 +8,12 @@ HELD_MESSAGE = (
 )
 
 
+REBUILD_FAILED_MESSAGE = (
+    "The file is stored, but rebuilding the report failed, so the report does not include it yet. "
+    "Run POST /rebuild to try again."
+)
+
+
 class UploadError(Exception):
     def __init__(self, status_code: int, detail: str):
         super().__init__(detail)
@@ -72,4 +78,6 @@ def build_report(upload, kind: str, tally: UploadTally) -> dict:
         ],
         "vehicles_affected": sorted(tally.vehicle_ids),
         "rebuilt_from": tally.earliest.isoformat() if tally.earliest else None,
+        "rebuild_state": upload.rebuild_state,
+        "rebuild_message": REBUILD_FAILED_MESSAGE if upload.rebuild_state == "failed" else None,
     }
