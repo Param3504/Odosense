@@ -238,6 +238,9 @@ class VehicleEvent(Base):
     effective_at: Mapped[datetime] = mapped_column(DateTime)
     device_id: Mapped[int | None] = mapped_column(ForeignKey("devices.id"), nullable=True)
     note: Mapped[str] = mapped_column(Text, default="")
+    new_energy_type: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    new_baseline_efficiency: Mapped[float | None] = mapped_column(Float, nullable=True)
+    new_efficiency_unit: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
 
 class ReconciliationInterval(Base):

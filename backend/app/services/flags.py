@@ -5,7 +5,7 @@ from sqlalchemy import delete, select
 
 from app.engine.explain import flag_text
 from app.engine.fleet import build_fleet
-from app.engine.money import efficiency_for, estimate, price_in_force
+from app.engine.eras import CHANGE_KIND, build_eras, era_on
 from app.engine.flagging import (
     HOLDABLE_KINDS,
     WATCH_KINDS,
@@ -16,6 +16,7 @@ from app.engine.flagging import (
     growth_threshold,
     restrict,
 )
+from app.engine.money import efficiency_for, estimate, price_in_force
 from app.models import (
     BaselineCheck,
     DailyReconciliation,
@@ -29,6 +30,7 @@ from app.models import (
     ReconciliationInterval,
     SteadyRatio,
     Vehicle,
+    VehicleEvent,
 )
 
 FROZEN_TEXT = (
@@ -265,7 +267,9 @@ def _episodes_for(vehicle, inputs, settings, latest_day, notice_open, checks=Non
             episodes.append(episode)
     _building_gap(episodes)
     if vehicle.energy_type != "hybrid":
-        episodes += build_energy_flags(windows, results, settings, latest_day)
+        changed = {r.day for r in rows if getattr(r, "reason", None) == "baseline_changed"}
+        judged = [w for w in windows if w.close_day not in changed]
+        episodes += build_energy_flags(judged, results, settings, latest_day)
     retired = getattr(vehicle, "retired_on", None)
     if retired is not None:
         for episode in episodes:
@@ -455,11 +459,20 @@ def _valuer(session, vehicle, settings, prices):
     if not prices or vehicle.energy_type == "hybrid":
         return None
     check = session.scalars(select(BaselineCheck).where(BaselineCheck.vehicle_id == vehicle.id)).first()
-    efficiency = efficiency_for(vehicle, check, settings)
+    changes = list(
+        session.scalars(
+            select(VehicleEvent).where(
+                VehicleEvent.vehicle_id == vehicle.id, VehicleEvent.kind == CHANGE_KIND
+            )
+        )
+    )
+    eras = build_eras(vehicle, changes)
 
     def value(episode):
-        price = price_in_force(prices, vehicle.energy_type, episode["last_as_of"])
-        return estimate(episode, vehicle.energy_type, price, efficiency, settings)
+        era = era_on(eras, episode["last_as_of"])
+        efficiency = efficiency_for(era, check if era is eras[-1] else None, settings)
+        price = price_in_force(prices, era.energy_type, episode["last_as_of"])
+        return estimate(episode, era.energy_type, price, efficiency, settings)
 
     return value
 

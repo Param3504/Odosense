@@ -4,10 +4,12 @@ from bisect import bisect_left, bisect_right
 from datetime import date
 
 from app.engine.distance import choose_series, reset_times, step_distance
+from app.engine.eras import build_eras
 
 MIN_KEY = {"litre": "energy_min_litre", "kg": "energy_min_kg", "kWh": "energy_min_kwh"}
 ROUND_KEY = {"litre": "round_litre", "kg": "round_kg", "kWh": "round_kwh"}
 WALL_LIKE = ("wall", "unspecified")
+UNIT_OF_EFFICIENCY = {"km/l": "litre", "km/kg": "kg", "km/kWh": "kWh"}
 
 
 def _round(value, places=4):
@@ -148,16 +150,18 @@ def _clusters(events, settings):
     return groups
 
 
-def _effective_capacity(vehicle, cluster, settings):
+def _effective_capacity(vehicle, cluster, settings, eras):
     capacity = getattr(vehicle, "capacity_qty", None)
     if not capacity or vehicle.energy_type == "hybrid":
+        return None
+    if len(eras) > 1 and cluster[0].unit != UNIT_OF_EFFICIENCY.get(eras[0].efficiency_unit):
         return None
     if all(e.energy_type == "ev" and e.measure_point in (None, "wall") for e in cluster):
         return capacity * (1 + settings.ev_wall_loss)
     return capacity
 
 
-def _classify_events(events, reviews, vehicle, settings):
+def _classify_events(events, reviews, vehicle, settings, eras):
     by_event = {r.energy_event_id: r for r in reviews}
     quantity = {}
     for event in events:
@@ -170,7 +174,7 @@ def _classify_events(events, reviews, vehicle, settings):
         streams.setdefault(event.energy_type, []).append(event)
     for stream in streams.values():
         for cluster in _clusters(stream, settings):
-            effective = _effective_capacity(vehicle, cluster, settings)
+            effective = _effective_capacity(vehicle, cluster, settings, eras)
             over = effective is not None and sum(quantity[e.id] for e in cluster) > effective
             for event in cluster:
                 review = by_event.get(event.id)
@@ -230,10 +234,10 @@ def _measure_point(members, opener, energy_type):
     return next(iter(points), "unspecified")
 
 
-def _efficiency(history, vehicle, settings):
+def _efficiency(history, era, settings):
     if len(history) >= settings.own_history_windows:
         return statistics.median(value for _, value in history), "own"
-    return vehicle.baseline_efficiency, "model_baseline"
+    return era.baseline_efficiency, "model_baseline"
 
 
 def _gap_state(gap, pct, uncertainty, minimum, settings):
@@ -301,12 +305,12 @@ def _too_short(opener, members, walk, quantity, results, history, ctx):
         return False
     if any(results[e.id]["no_distance"] for e in members):
         return False
-    efficiency, _ = _efficiency(history, vehicle, settings)
+    efficiency, _ = _efficiency(history, ctx["era"], settings)
     factor = 1 + settings.ev_wall_loss if point in WALL_LIKE else 1
     return used - distance / efficiency * factor < minimum
 
 
-def _new_window(index, energy_type, unit, opener, members, closed, held_ids, vehicle):
+def _new_window(index, energy_type, unit, opener, members, closed, held_ids, era):
     first = opener if opener is not None else members[0]
     last = members[-1] if members else None
     return {
@@ -329,7 +333,7 @@ def _new_window(index, energy_type, unit, opener, members, closed, held_ids, veh
         "expected_qty": None,
         "expected_uncertainty_qty": None,
         "efficiency": None,
-        "efficiency_unit": vehicle.efficiency_unit,
+        "efficiency_unit": era.efficiency_unit,
         "efficiency_source": None,
         "gap_qty": None,
         "gap_pct": None,
@@ -366,6 +370,12 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
     if window["measure_point"] == "mixed":
         window.update(state="not_assessable", reason="mixed_measure_point")
         return
+    if not closed and ctx["era_ended"]:
+        last = members[-1] if members else opener
+        window.update(
+            state="unverifiable", reason="type_changed", close_day=last.occurred_at.date()
+        )
+        return
     stale = (
         not closed
         and latest_day is not None
@@ -394,7 +404,7 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
         return
     distance = (low + high) / 2
     uncertainty = (high - low) / 2
-    efficiency, source = _efficiency(history, vehicle, settings)
+    efficiency, source = _efficiency(history, ctx["era"], settings)
     factor = 1 + settings.ev_wall_loss if window["measure_point"] in WALL_LIKE else 1
     expected = distance / efficiency * factor
     expected_uncertainty = uncertainty / efficiency * factor
@@ -491,7 +501,8 @@ def build_energy(
     events, reviews, readings, vehicle_events, vehicle, settings, latest_day, odometer_reviews=None, series=None
 ):
     events = list(events)
-    streams, quantity, info = _classify_events(events, list(reviews), vehicle, settings)
+    eras = build_eras(vehicle, vehicle_events)
+    streams, quantity, info = _classify_events(events, list(reviews), vehicle, settings, eras)
     walk = _Walk(
         list(readings),
         events,
@@ -521,7 +532,6 @@ def build_energy(
             **info[event.id],
             **walk.event_odometer.get(event.id, {}),
         }
-    ctx = {"vehicle": vehicle, "settings": settings, "latest_day": latest_day}
     for energy_type, stream in sorted(streams.items()):
         active = [e for e in stream if not info[e.id]["held"]]
         held = [e for e in stream if info[e.id]["held"]]
@@ -540,32 +550,54 @@ def build_energy(
             )
         if hybrid:
             continue
-        history = []
-        previous_window = None
-        for opener, members, closed, joined in _joined_spans(
-            active, walk, quantity, results, history, ctx
-        ):
-            window = _new_window(
-                len(windows),
-                energy_type,
-                (opener or members[0]).unit,
-                opener,
-                members,
-                closed,
-                _held_in_span(held, opener, members, closed) if members or opener else [],
-                vehicle,
-            )
-            window["joined_windows"] = joined
-            windows.append(window)
-            for member in members:
-                results[member.id]["window_index"] = window["index"]
-            _judge(window, opener, members, closed, walk, quantity, results, history, ctx)
-            if closed and previous_window is not None and _try_net(
-                previous_window, window, history, notices, settings
+        for number, era in enumerate(eras):
+            if len(eras) > 1 and era.energy_type != energy_type:
+                continue
+            start = era.start
+            end = eras[number + 1].start if number + 1 < len(eras) else None
+            segment = [
+                e
+                for e in active
+                if (start is None or e.occurred_at >= start) and (end is None or e.occurred_at < end)
+            ]
+            segment_held = [
+                e
+                for e in held
+                if (start is None or e.occurred_at >= start) and (end is None or e.occurred_at < end)
+            ]
+            ctx = {
+                "vehicle": vehicle,
+                "settings": settings,
+                "latest_day": latest_day,
+                "era": era,
+                "era_ended": end is not None,
+            }
+            history = []
+            previous_window = None
+            for opener, members, closed, joined in _joined_spans(
+                segment, walk, quantity, results, history, ctx
             ):
-                previous_window = None
-            else:
-                previous_window = window if closed else None
+                window = _new_window(
+                    len(windows),
+                    energy_type,
+                    (opener or members[0]).unit,
+                    opener,
+                    members,
+                    closed,
+                    _held_in_span(segment_held, opener, members, closed) if members or opener else [],
+                    era,
+                )
+                window["joined_windows"] = joined
+                windows.append(window)
+                for member in members:
+                    results[member.id]["window_index"] = window["index"]
+                _judge(window, opener, members, closed, walk, quantity, results, history, ctx)
+                if closed and previous_window is not None and _try_net(
+                    previous_window, window, history, notices, settings
+                ):
+                    previous_window = None
+                else:
+                    previous_window = window if closed else None
     for window in windows:
         for key in [k for k in window if k.startswith("_")]:
             del window[key]
@@ -605,12 +637,13 @@ def apply_overlay(days, windows, settings, hybrid=False):
     return rows
 
 
-def baseline_check(windows, vehicle, settings, confirmation=None):
+def baseline_check(windows, vehicle, settings, confirmation=None, vehicle_events=()):
+    era = build_eras(vehicle, vehicle_events)[-1]
     result = {
         "state": "insufficient",
         "own_efficiency": None,
-        "model_efficiency": vehicle.baseline_efficiency,
-        "efficiency_unit": vehicle.efficiency_unit,
+        "model_efficiency": era.baseline_efficiency,
+        "efficiency_unit": era.efficiency_unit,
         "worse_share": None,
         "windows_used": 0,
         "measure_point": None,
@@ -621,6 +654,7 @@ def baseline_check(windows, vehicle, settings, confirmation=None):
         w
         for w in windows
         if w["closed_at"] is not None
+        and (era.start is None or (w["opened_at"] or w["closed_at"]) >= era.start)
         and w["state"] == "ok"
         and not w["held_event_ids"]
         and w["used_qty"] > 0
@@ -638,12 +672,12 @@ def baseline_check(windows, vehicle, settings, confirmation=None):
         factor = 1 + settings.ev_wall_loss if point in WALL_LIKE else 1
         values.append(w["distance_km"] * factor / w["used_qty"])
     own = statistics.median(values)
-    model = vehicle.baseline_efficiency
+    model = era.baseline_efficiency
     share = (model - own) / model if model else None
     result.update(
         own_efficiency=round(own, 4),
         worse_share=None if share is None else round(share, 4),
-        measure_point=point if vehicle.energy_type == "ev" else None,
+        measure_point=point if era.energy_type == "ev" else None,
         state="worse" if share is not None and share > settings.own_worse_pct else "none",
     )
     if (

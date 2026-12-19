@@ -305,7 +305,10 @@ def test_u4_a_petrol_row_on_a_diesel_car_is_rejected_and_stores_nothing(client, 
     assert report_["loaded"] == 0 and report_["rejected"] == 1
     issue = report_["issues"][0]
     assert issue["row"] == 2 and issue["category"] == "rejected"
-    assert issue["reason"] == "energy type petrol does not fit vehicle energy type diesel"
+    assert issue["reason"] == (
+        "energy type petrol does not fit vehicle energy type diesel; "
+        "if the car was converted, record an energy type change"
+    )
     assert stored_events(client) == 0
     with client.session_factory() as s:
         assert s.scalar(select(func.count()).select_from(EnergyWindow)) == 0

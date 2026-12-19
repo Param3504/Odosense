@@ -308,10 +308,16 @@ def _load_vehicle_event(session, owner_id, parsed, tally, line):
         )
     ).first()
     if current is not None:
-        if current.note == parsed["note"]:
+        same = (
+            current.note == parsed["note"]
+            and current.new_energy_type == parsed["new_energy_type"]
+            and current.new_baseline_efficiency == parsed["new_baseline_efficiency"]
+            and current.new_efficiency_unit == parsed["new_efficiency_unit"]
+        )
+        if same:
             tally.issue(line, "duplicate", "vehicle event already loaded")
         else:
-            tally.issue(line, "conflict", "vehicle event exists with a different note")
+            tally.issue(line, "conflict", "vehicle event exists with different details")
         return
     device_id = _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"])
     session.add(
@@ -322,6 +328,9 @@ def _load_vehicle_event(session, owner_id, parsed, tally, line):
             effective_at=parsed["effective_at"],
             device_id=device_id,
             note=parsed["note"],
+            new_energy_type=parsed["new_energy_type"],
+            new_baseline_efficiency=parsed["new_baseline_efficiency"],
+            new_efficiency_unit=parsed["new_efficiency_unit"],
         )
     )
     session.flush()
@@ -337,7 +346,15 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
         v.registration: v
         for v in session.scalars(select(Vehicle).where(Vehicle.owner_id == owner_id))
     }
+    changes = {}
+    for event in session.scalars(
+        select(VehicleEvent)
+        .where(VehicleEvent.owner_id == owner_id, VehicleEvent.kind == "energy_type_change")
+        .order_by(VehicleEvent.effective_at)
+    ):
+        changes.setdefault(event.vehicle_id, []).append((event.effective_at, event.new_energy_type))
     context = ParseContext(
+        type_changes=changes,
         vehicles=existing,
         sources={
             s.name

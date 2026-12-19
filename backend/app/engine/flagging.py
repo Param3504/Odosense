@@ -37,7 +37,11 @@ def _r2(value):
 
 def build_units(day_rows, intervals):
     units = []
-    settling_days = {r.day for r in day_rows if getattr(r, "settling", False)}
+    settling_days = {
+        r.day
+        for r in day_rows
+        if getattr(r, "settling", False) or getattr(r, "reason", None) == "baseline_changed"
+    }
     for row in day_rows:
         if row.interval_id is not None:
             continue
@@ -54,7 +58,8 @@ def build_units(day_rows, intervals):
                 "problem": row.problem,
                 "counting": counting,
                 "held": row.fleet_hold is not None,
-                "settling": bool(getattr(row, "settling", False)),
+                "settling": bool(getattr(row, "settling", False))
+                or getattr(row, "reason", None) == "baseline_changed",
                 "excess_km": row.excess_km,
                 "odo_km": row.odo_km,
                 "gps_surplus_km": row.gps_surplus_km,
@@ -617,7 +622,7 @@ def _without_distance_flags(results, settings, latest_day):
 def _unverifiable_flags(windows, settings, latest_day):
     flags = []
     for window in windows:
-        if window.state != "unverifiable" or latest_day is None:
+        if window.state != "unverifiable" or latest_day is None or getattr(window, "reason", None) == "type_changed":
             continue
         first = window.open_day + timedelta(days=int(settings.energy_open_days) + 1)
         suspect = bool(window.estimate_suspect)

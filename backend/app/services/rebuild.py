@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.config import load_settings
 from app.engine.distance import build_days, choose_series
 from app.engine.energy import apply_overlay, baseline_check, build_energy
+from app.engine.eras import build_eras, mark_baseline_changed
 from app.engine.readings import check_readings, mark_joined_days
 from app.engine.ratio import ignored_km_week, lapse_reason_for, propose_ratio, review_state
 from app.freshness import counted, latest_counted
@@ -273,7 +274,12 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
         used, trips, sources, seen, events, vehicle, settings, (None, latest), series=series
     )
     days = _trim(days, retired)
-    proposal = propose_ratio(days, settings, latest)
+    current = build_eras(vehicle, events)[-1]
+    proposal = propose_ratio(
+        [r for r in days if current.start is None or r["day"] >= current.start.date()],
+        settings,
+        latest,
+    )
     confirmation = session.scalars(
         select(SteadyRatioConfirmation).where(SteadyRatioConfirmation.vehicle_id == vehicle.id)
     ).first()
@@ -314,7 +320,7 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
     baseline_confirmation = session.scalars(
         select(BaselineConfirmation).where(BaselineConfirmation.vehicle_id == vehicle.id)
     ).first()
-    checked = baseline_check(windows, vehicle, settings, baseline_confirmation)
+    checked = baseline_check(windows, vehicle, settings, baseline_confirmation, events)
     session.execute(delete(BaselineCheck).where(BaselineCheck.vehicle_id == vehicle.id))
     session.add(
         BaselineCheck(
@@ -337,6 +343,7 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
         )
     )
     days = apply_overlay(days, windows, settings, hybrid=vehicle.energy_type == "hybrid")
+    mark_baseline_changed(days, build_eras(vehicle, events), settings)
     mark_joined_days(days, used, reading_results, series)
     session.execute(
         delete(OdometerReadingResult).where(OdometerReadingResult.vehicle_id == vehicle.id)

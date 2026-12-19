@@ -17,7 +17,7 @@ REQUIRED_COLUMNS = {
     "vehicle_events": ("registration", "kind", "effective_at"),
 }
 
-EVENT_KINDS = ("odometer_reset", "tracker_swap", "ownership_change")
+EVENT_KINDS = ("odometer_reset", "tracker_swap", "ownership_change", "energy_type_change")
 
 MAX_SPEED_KMH = 200.0
 EFFICIENCY_UNITS_FOR_TYPE = {
@@ -38,6 +38,7 @@ class Rejection:
 class ParseContext:
     vehicles: dict = field(default_factory=dict)
     sources: set = field(default_factory=set)
+    type_changes: dict = field(default_factory=dict)
 
 
 def _text(row, key):
@@ -201,6 +202,14 @@ def _trip_row(row, context):
     }
 
 
+def _era_type(vehicle, context, occurred_at):
+    found = vehicle.energy_type
+    for effective_at, new_type in context.type_changes.get(vehicle.id, ()):
+        if effective_at <= occurred_at:
+            found = new_type
+    return found
+
+
 def _energy_row(row, context):
     vehicle, error = _vehicle_for(row, context)
     if error:
@@ -213,18 +222,25 @@ def _energy_row(row, context):
         return Rejection("event_type must be refuel or charge")
     energy_type = (_text(row, "energy_type") or "").lower() or None
     type_stated = energy_type is not None
+    era_type = _era_type(vehicle, context, occurred_at)
     if energy_type is None:
         if vehicle.energy_type == "hybrid":
             return Rejection("energy_type is required for a hybrid vehicle")
-        energy_type = vehicle.energy_type
+        energy_type = era_type
     if energy_type not in UNIT_FOR_ENERGY_TYPE:
         return Rejection(f"energy_type {energy_type} is not valid for an energy event")
     if vehicle.energy_type == "hybrid":
         if energy_type not in ("petrol", "cng"):
             return Rejection(f"energy type {energy_type} does not fit a hybrid vehicle")
-    elif energy_type != vehicle.energy_type:
+    elif energy_type != era_type:
+        if era_type != vehicle.energy_type:
+            return Rejection(
+                f"energy type {energy_type} does not fit vehicle energy type {era_type} "
+                "after the energy_type_change event"
+            )
         return Rejection(
-            f"energy type {energy_type} does not fit vehicle energy type {vehicle.energy_type}"
+            f"energy type {energy_type} does not fit vehicle energy type {era_type}; "
+            "if the car was converted, record an energy type change"
         )
     quantity, error = _number(row, "quantity")
     if error:
@@ -315,12 +331,33 @@ def _vehicle_event_row(row, context):
     serial = _text(row, "device_serial")
     if kind == "tracker_swap" and serial is None:
         return Rejection("device_serial is required for tracker_swap")
+    new_type = new_baseline = new_unit = None
+    if kind == "energy_type_change":
+        if vehicle.energy_type == "hybrid":
+            return Rejection("energy_type_change does not apply to a hybrid vehicle")
+        new_type = (_text(row, "new_energy_type") or "").lower()
+        if new_type not in UNIT_FOR_ENERGY_TYPE:
+            return Rejection("new_energy_type must be one of petrol, diesel, cng, ev")
+        new_baseline, error = _number(row, "new_baseline_efficiency")
+        if error:
+            return Rejection(error)
+        if new_baseline <= 0:
+            return Rejection("new_baseline_efficiency must be above 0")
+        new_unit = _text(row, "new_efficiency_unit")
+        if new_unit not in EFFICIENCY_UNITS_FOR_TYPE[new_type]:
+            allowed = " or ".join(EFFICIENCY_UNITS_FOR_TYPE[new_type])
+            return Rejection(
+                f"new_efficiency_unit {new_unit} does not fit energy type {new_type}; use {allowed}"
+            )
     return {
         "vehicle": vehicle,
         "kind": kind,
         "effective_at": effective_at,
         "device_serial": serial,
         "note": _text(row, "note") or "",
+        "new_energy_type": new_type,
+        "new_baseline_efficiency": new_baseline,
+        "new_efficiency_unit": new_unit,
     }
 
 
