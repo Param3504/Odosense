@@ -7,6 +7,7 @@ from app.config import load_settings
 from app.engine.distance import build_days, choose_series
 from app.engine.energy import apply_overlay, baseline_check, build_energy
 from app.engine.eras import build_eras, mark_baseline_changed
+from app.engine.filltime import check_fill_times
 from app.engine.readings import check_readings, mark_joined_days
 from app.engine.ratio import ignored_km_week, lapse_reason_for, propose_ratio, review_state
 from app.freshness import counted, latest_counted
@@ -21,6 +22,7 @@ from app.models import (
     EnergyEventOdometerReview,
     EnergyEventResult,
     EnergyEventReview,
+    EnergyEventTimeReview,
     EnergyNotice,
     EnergyWindow,
     Flag,
@@ -314,12 +316,20 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
             select(EnergyEventOdometerReview).where(EnergyEventOdometerReview.vehicle_id == vehicle.id)
         )
     )
+    time_reviews = list(
+        session.scalars(
+            select(EnergyEventTimeReview).where(EnergyEventTimeReview.vehicle_id == vehicle.id)
+        )
+    )
+    energy_events, time_fields = check_fill_times(energy_events, trips, time_reviews, settings)
     windows, results, notices = build_energy(
         energy_events, reviews, used, events, vehicle, settings, latest, odometer_reviews, series
     )
     baseline_confirmation = session.scalars(
         select(BaselineConfirmation).where(BaselineConfirmation.vehicle_id == vehicle.id)
     ).first()
+    for result in results:
+        result.update(time_fields[result["energy_event_id"]])
     checked = baseline_check(windows, vehicle, settings, baseline_confirmation, events)
     session.execute(delete(BaselineCheck).where(BaselineCheck.vehicle_id == vehicle.id))
     session.add(

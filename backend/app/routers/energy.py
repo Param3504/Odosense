@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -7,9 +8,16 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_owner
 from app.db import get_session
-from app.models import EnergyEvent, EnergyEventOdometerReview, EnergyEventResult, EnergyEventReview, Owner
+from app.models import (
+    EnergyEvent,
+    EnergyEventOdometerReview,
+    EnergyEventResult,
+    EnergyEventReview,
+    EnergyEventTimeReview,
+    Owner,
+)
 from app.services.rebuild import rebuild
-from app.timeutil import now_ist
+from app.timeutil import now_ist, to_ist
 
 router = APIRouter()
 
@@ -107,5 +115,58 @@ def review_event_odometer(
         "reading_km": review.corrected_km,
         "odometer_state": result.odometer_state,
         "odometer_used_km": result.odometer_used_km,
+        "decided_at": review.decided_at.isoformat(),
+    }
+
+
+class TimeBody(BaseModel):
+    status: Literal["confirmed", "corrected"]
+    corrected_at: datetime | None = None
+    note: str | None = None
+
+
+@router.post("/energy-events/{event_id}/time")
+def review_event_time(
+    event_id: int,
+    body: TimeBody,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    event = session.scalars(
+        select(EnergyEvent).where(EnergyEvent.id == event_id, EnergyEvent.owner_id == owner.id)
+    ).first()
+    if event is None:
+        raise HTTPException(status_code=404, detail="energy event not found")
+    if body.status == "corrected" and body.corrected_at is None:
+        raise HTTPException(status_code=422, detail="corrected_at is required")
+    result = session.scalars(
+        select(EnergyEventResult).where(EnergyEventResult.energy_event_id == event.id)
+    ).first()
+    if result is None or not result.time_note:
+        raise HTTPException(status_code=409, detail="this fill has no time note")
+    now = now_ist()
+    review = session.scalars(
+        select(EnergyEventTimeReview).where(EnergyEventTimeReview.energy_event_id == event.id)
+    ).first()
+    if review is None:
+        review = EnergyEventTimeReview(
+            owner_id=owner.id, vehicle_id=event.vehicle_id, energy_event_id=event.id
+        )
+        session.add(review)
+    review.status = body.status
+    review.corrected_at = to_ist(body.corrected_at) if body.status == "corrected" else None
+    review.note = body.note
+    review.decided_at = now
+    session.commit()
+    rebuild(session, owner.id, {event.vehicle_id}, None, now, "data_changed")
+    result = session.scalars(
+        select(EnergyEventResult).where(EnergyEventResult.energy_event_id == event.id)
+    ).first()
+    return {
+        "energy_event_id": event.id,
+        "status": review.status,
+        "corrected_at": review.corrected_at.isoformat() if review.corrected_at else None,
+        "time_note": result.time_note,
+        "time_state": result.time_state,
         "decided_at": review.decided_at.isoformat(),
     }

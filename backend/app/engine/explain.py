@@ -346,3 +346,11 @@ def reading_held_text(row):
         f"with the GPS trips ({_km(row['previous_gps_km'])} km and {_km(row['next_gps_km'])} km between "
         "them and this reading), so it was left out. Confirm it or enter the right figure."
     )
+
+
+def fill_inside_trip_text(row):
+    return (
+        f"A fill was recorded at {row['occurred_at']} while the car's trips show it moving "
+        f"({row['trip_started_at']} to {row['trip_ended_at']}). Check the time. "
+        "The fill may have been timed by a different clock from the trips."
+    )

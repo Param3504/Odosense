@@ -30,6 +30,7 @@ DATA_TABLES = (
     "energy_prices",
     "baseline_confirmations",
     "energy_event_odometer_reviews",
+    "energy_event_time_reviews",
     "vehicle_events",
     "reconciliation_intervals",
     "daily_reconciliations",

@@ -12,6 +12,7 @@ from app.engine.explain import (
     SETTLING_LABEL,
     UNCHECKED,
     baseline_text,
+    fill_inside_trip_text,
     reading_held_text,
     steady_line,
 )
@@ -277,6 +278,31 @@ def _ev_levels_missing(session: Session, owner: Owner, vehicles: list) -> list:
     ]
 
 
+def _fill_inside_trip(session: Session, owner: Owner, vehicles: list) -> list:
+    registrations = {v.id: v.registration for v in vehicles}
+    rows = session.execute(
+        select(EnergyEventResult, EnergyEvent)
+        .join(EnergyEvent, EnergyEvent.id == EnergyEventResult.energy_event_id)
+        .where(EnergyEventResult.owner_id == owner.id, EnergyEventResult.time_note.is_(True))
+        .order_by(EnergyEvent.occurred_at, EnergyEvent.id)
+    )
+    found = []
+    for result, event in rows:
+        row = {
+            "vehicle_id": result.vehicle_id,
+            "registration": registrations.get(result.vehicle_id, ""),
+            "event_id": event.id,
+            "occurred_at": (result.time_used_at or event.occurred_at).isoformat(),
+            "trip_started_at": result.time_trip_started_at.isoformat(),
+            "trip_ended_at": result.time_trip_ended_at.isoformat(),
+            "trip_source": result.time_trip_source,
+            "state": result.time_state,
+        }
+        row["text"] = fill_inside_trip_text(row)
+        found.append(row)
+    return found
+
+
 def _event_odometer(session: Session, owner: Owner) -> list:
     rows = session.execute(
         select(EnergyEventResult, EnergyEvent)
@@ -515,6 +541,7 @@ def fleet_report(
             "event_odometer": [],
             "ev_levels_missing": _ev_levels_missing(session, owner, vehicles),
             "odometer_readings_held": _readings_held(session, owner, vehicles),
+            "fill_inside_trip": _fill_inside_trip(session, owner, vehicles),
             "fuel_type_unchecked": _fuel_type_unchecked(session, owner, vehicles),
         },
         "headline": {

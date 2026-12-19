@@ -398,6 +398,12 @@ class EnergyEventResult(Base):
     odometer_used_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     odometer_before_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     odometer_after_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    time_note: Mapped[bool] = mapped_column(Boolean, default=False)
+    time_state: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    time_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    time_trip_started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    time_trip_ended_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    time_trip_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class EnergyEventReview(Base):
@@ -422,6 +428,19 @@ class EnergyEventOdometerReview(Base):
     energy_event_id: Mapped[int] = mapped_column(ForeignKey("energy_events.id"), unique=True)
     status: Mapped[str] = mapped_column(String(12))
     corrected_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class EnergyEventTimeReview(Base):
+    __tablename__ = "energy_event_time_reviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    energy_event_id: Mapped[int] = mapped_column(ForeignKey("energy_events.id"), unique=True)
+    status: Mapped[str] = mapped_column(String(12))
+    corrected_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     decided_at: Mapped[datetime] = mapped_column(DateTime)
 

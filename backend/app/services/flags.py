@@ -153,7 +153,7 @@ def _vehicle_inputs(session, vehicle):
         results.append(
             SimpleNamespace(
                 energy_event_id=result.energy_event_id,
-                occurred_at=occurred_at,
+                occurred_at=result.time_used_at or occurred_at,
                 held=result.held,
                 no_distance=result.no_distance,
                 quantity_used=result.quantity_used,
