@@ -16,6 +16,7 @@ from app.engine.explain import (
     steady_line,
 )
 from app.config import load_settings
+from app.freshness import counted_by_source, ignored_counts
 from app.models import (
     BaselineCheck,
     DailyReconciliation,
@@ -377,13 +378,7 @@ def _freshness(session: Session, owner: Owner, as_of: date, stale_days: int) -> 
         ("odometer", OdometerReading, OdometerReading.recorded_at),
         ("energy", EnergyEvent, EnergyEvent.occurred_at),
     ):
-        rows = session.execute(
-            select(model.source, func.max(column))
-            .where(model.owner_id == owner.id)
-            .group_by(model.source)
-            .order_by(model.source)
-        )
-        for source, latest in rows:
+        for source, latest in counted_by_source(session, owner.id, model, column, as_of):
             day = ist_day(latest)
             days_since = _since(as_of, day)
             found.append(
@@ -399,6 +394,13 @@ def _freshness(session: Session, owner: Owner, as_of: date, stale_days: int) -> 
     uploaded = session.scalar(select(func.max(Upload.uploaded_at)).where(Upload.owner_id == owner.id))
     since_data = _since(as_of, latest_day)
     stale = latest_day is not None and since_data > stale_days
+    future_rows, after_retirement_rows = ignored_counts(session, owner.id, as_of)
+    ignored_text = None
+    if future_rows or after_retirement_rows:
+        ignored_text = (
+            f"{future_rows} rows dated after {as_of.isoformat()} and {after_retirement_rows} rows dated "
+            "after a car's retirement were stored but not counted as checked data."
+        )
     message = None
     if stale:
         message = (
@@ -416,6 +418,11 @@ def _freshness(session: Session, owner: Owner, as_of: date, stale_days: int) -> 
         "stale": stale,
         "message": message,
         "sources": [{**f, "latest_day": f["latest_day"].isoformat()} for f in found],
+        "ignored": {
+            "future_rows": future_rows,
+            "after_retirement_rows": after_retirement_rows,
+            "text": ignored_text,
+        },
     }
 
 

@@ -147,10 +147,6 @@ def test_t7_as_of_defaults_to_the_ist_date_of_the_clock(client, auth):
     assert f["as_of"] == today.isoformat() and f["days_since_data"] == 2
 
 
-def test_t7_a_future_data_day_is_zero_days_old(client, auth):
-    seed(client, trips=[("platform", AS_OF + timedelta(days=2))])
-    f = fresh(client, auth)
-    assert f["days_since_data"] == 0 and f["stale"] is False
 
 
 def test_t8_stale_days_range_and_effect(client, auth):
@@ -465,3 +461,189 @@ def test_x7_reading_the_check_writes_nothing(client, auth):
     before = counts()
     report(client, auth)
     assert counts() == before
+
+
+def rebuild_owner(client, name="A Cabs", now=None):
+    from app.models import Vehicle
+    from app.services.rebuild import rebuild
+
+    with client.session_factory() as s:
+        owner = owner_of(s, name)
+        ids = {v.id for v in s.scalars(select(Vehicle).where(Vehicle.owner_id == owner.id))}
+        rebuild(s, owner.id, ids, None, now or now_ist(), "data_changed")
+        s.commit()
+
+
+def ignored_of(client, auth, **params):
+    return report(client, auth, **params)["headline"]["freshness"]
+
+
+def test_z1_a_future_row_does_not_hide_a_dead_feed(client, auth):
+    today = now_ist().date()
+    for kind in ("trip", "reading", "energy"):
+        name = f"{kind} Cabs"
+        make_owner(client, name, f"token-{kind}")
+        headers = {"Authorization": f"Bearer token-{kind}"}
+        old = today - timedelta(days=20)
+        far = today + timedelta(days=30)
+        seed(
+            client,
+            name=name,
+            trips=[("platform", old)] + ([("platform", far)] if kind == "trip" else []),
+            odometer=[("manual", old)] + ([("manual", far)] if kind == "reading" else []),
+            energy=[("platform", old)] + ([("platform", far)] if kind == "energy" else []),
+        )
+        f = ignored_of(client, headers)
+        assert f["stale"] is True
+        assert f["latest_data_day"] == old.isoformat() and f["days_since_data"] == 20
+        assert old.isoformat() in f["message"]
+        assert f["ignored"]["future_rows"] == 1 and f["ignored"]["after_retirement_rows"] == 0
+        text = f["ignored"]["text"]
+        assert numbers_in(text)[:1] == [1.0]
+        assert today.isoformat() in text
+        assert set(numbers_in(text)) <= {1.0, 0.0} | set(numbers_in(today.isoformat()))
+
+
+def test_z2_nothing_is_judged_after_today(client, auth):
+    today = now_ist().date()
+    seed(
+        client,
+        trips=[("platform", today - timedelta(days=21)), ("platform", today - timedelta(days=20)), ("platform", today + timedelta(days=30))],
+        odometer=[("manual", today - timedelta(days=21)), ("manual", today - timedelta(days=20)), ("manual", today + timedelta(days=30))],
+    )
+    rebuild_owner(client)
+    with client.session_factory() as s:
+        days = [r.day for r in s.scalars(select(DailyReconciliation))]
+        assert days and max(days) <= today
+        assert s.scalar(select(func.count()).select_from(Flag).where(Flag.last_as_of > today)) == 0
+    body = report(client, auth)
+    assert body["week_end"] == (today - timedelta(days=20)).isoformat()
+
+
+def test_z3_today_counts_and_tomorrow_does_not(client, auth):
+    today = now_ist().date()
+    seed(client, trips=[("platform", today)])
+    f = ignored_of(client, auth)
+    assert f["latest_data_day"] == today.isoformat() and f["ignored"]["future_rows"] == 0
+    make_owner(client, "B Cabs", "token-b")
+    seed(client, name="B Cabs", trips=[("platform", today + timedelta(days=1))])
+    other = ignored_of(client, {"Authorization": "Bearer token-b"})
+    assert other["latest_data_day"] is None and other["ignored"]["future_rows"] == 1
+
+
+def test_z4_rows_after_a_retirement_do_not_move_the_freshness_date(client, auth):
+    from app.models import Vehicle
+
+    today = now_ist().date()
+    retired = today - timedelta(days=30)
+    with client.session_factory() as s:
+        owner = owner_of(s)
+        a = make_car(s, owner, "KA01AA0001")
+        b = make_car(s, owner, "KA01AA0002")
+        a.retired_on = retired
+        for car, day in ((a, retired + timedelta(days=5)), (a, retired - timedelta(days=1)), (b, today - timedelta(days=20))):
+            at = datetime.combine(day, datetime.min.time()) + timedelta(hours=8)
+            s.add(GpsTrip(owner_id=owner.id, vehicle_id=car.id, started_at=at, ended_at=at + timedelta(hours=1), distance_km=10, source="platform"))
+        s.commit()
+    f = ignored_of(client, auth)
+    assert f["stale"] is True and f["latest_data_day"] == (today - timedelta(days=20)).isoformat()
+    assert f["ignored"]["after_retirement_rows"] == 1 and f["ignored"]["future_rows"] == 0
+    assert "1 rows dated after a car's retirement" in f["ignored"]["text"]
+
+
+def test_z4_a_retired_car_with_all_rows_after_its_date_gives_no_latest_day(client, auth):
+    today = now_ist().date()
+    retired = today - timedelta(days=30)
+    with client.session_factory() as s:
+        owner = owner_of(s)
+        car = make_car(s, owner, "KA01AA0001")
+        car.retired_on = retired
+        at = datetime.combine(retired + timedelta(days=5), datetime.min.time()) + timedelta(hours=8)
+        s.add(GpsTrip(owner_id=owner.id, vehicle_id=car.id, started_at=at, ended_at=at + timedelta(hours=1), distance_km=10, source="platform"))
+        s.commit()
+    f = ignored_of(client, auth)
+    assert f["latest_data_day"] is None and f["stale"] is False and f["ignored"]["after_retirement_rows"] == 1
+
+
+def future_files(today):
+    day = (today + timedelta(days=3)).isoformat()
+    return {
+        "trips": f"registration,started_at,ended_at,distance_km,source\nKA01AA0001,{day}T08:00:00,{day}T09:00:00,10,platform\n",
+        "odometer": f"registration,recorded_at,reading_km\nKA01AA0001,{day}T12:00:00,5000\n",
+        "energy": f"registration,occurred_at,event_type,energy_type,quantity,unit\nKA01AA0001,{day}T08:00:00,refuel,petrol,5,litre\n",
+        "device_seen": f"registration,device_serial,seen_on\nKA01AA0001,CHIP-1,{day}\n",
+    }
+
+
+def test_z5_an_upload_with_a_future_row_loads_it_and_adds_an_info_issue(client, auth):
+    today = now_ist().date()
+    add_vehicles(client, auth)
+    add_source(client, auth, "platform", "all_movement")
+    for kind, text in future_files(today).items():
+        result = post(client, auth, kind, text).json()
+        assert result["loaded"] == 1 and result["rejected"] == 0, kind
+        assert {"row": 2, "category": "info", "reason": "dated in the future"} in result["issues"], kind
+    with client.session_factory() as s:
+        assert s.scalar(select(func.count()).select_from(GpsTrip)) == 1
+        assert s.scalars(select(OdometerReading)).one().reading_km == 5000
+        assert s.scalar(select(func.count()).select_from(EnergyEvent)) == 1
+        assert s.scalar(select(func.count()).select_from(DeviceSeen)) == 1
+
+
+def test_z6_a_later_rebuild_judges_the_stored_future_row(client, auth):
+    today = now_ist().date()
+    add_vehicles(client, auth)
+    add_source(client, auth, "platform", "all_movement")
+    first = (today + timedelta(days=3)).isoformat()
+    before = (today + timedelta(days=2)).isoformat()
+    post(client, auth, "odometer", f"registration,recorded_at,reading_km\nKA01AA0001,{before}T12:00:00,1000\nKA01AA0001,{first}T12:00:00,1100\n")
+    post(client, auth, "trips", f"registration,started_at,ended_at,distance_km,source\nKA01AA0001,{first}T08:00:00,{first}T09:00:00,100,platform\n")
+    with client.session_factory() as s:
+        assert s.scalar(select(func.count()).select_from(DailyReconciliation).where(DailyReconciliation.day >= today + timedelta(days=2))) == 0
+    rebuild_owner(client, now=datetime.combine(today + timedelta(days=4), datetime.min.time()))
+    with client.session_factory() as s:
+        row = s.scalars(select(DailyReconciliation).where(DailyReconciliation.day == today + timedelta(days=3))).one()
+        assert row.state != "no_data" and row.odo_km == 100
+
+
+def test_z7_only_future_rows_give_no_latest_day_and_the_report_returns(client, auth):
+    today = now_ist().date()
+    seed(client, trips=[("platform", today + timedelta(days=5))], odometer=[("manual", today + timedelta(days=5))])
+    rebuild_owner(client)
+    body = report(client, auth)
+    f = body["headline"]["freshness"]
+    assert f["latest_data_day"] is None and f["stale"] is False and f["ignored"]["future_rows"] == 2
+    assert body["week_start"] is None
+
+
+def test_z8_another_owners_future_rows_are_not_counted(client, auth):
+    today = now_ist().date()
+    make_owner(client, "B Cabs", "token-b")
+    seed(client, trips=[("platform", today - timedelta(days=1))])
+    seed(client, name="B Cabs", trips=[("platform", today + timedelta(days=9))])
+    assert ignored_of(client, auth)["ignored"] == {"future_rows": 0, "after_retirement_rows": 0, "text": None}
+    assert ignored_of(client, {"Authorization": "Bearer token-b"})["ignored"]["future_rows"] == 1
+
+
+def test_z9_no_such_rows_gives_zero_counts_and_a_read_writes_nothing(client, auth):
+    today = now_ist().date()
+    seed(client, trips=[("platform", today - timedelta(days=1))], odometer=[("manual", today - timedelta(days=1))])
+    rebuild_owner(client)
+    f = ignored_of(client, auth)
+    assert f["ignored"] == {"future_rows": 0, "after_retirement_rows": 0, "text": None}
+
+    def counts():
+        with client.session_factory() as s:
+            return {t.name: s.scalar(select(func.count()).select_from(t)) for t in Base.metadata.sorted_tables}
+
+    before = counts()
+    ignored_of(client, auth)
+    assert counts() == before
+
+
+def test_z_an_earlier_as_of_changes_the_ignored_count_and_not_the_stored_judgement(client, auth):
+    seed(client, trips=[("platform", AS_OF - timedelta(days=1)), ("platform", AS_OF + timedelta(days=2))])
+    f = fresh(client, auth)
+    assert f["latest_data_day"] == "2026-12-09" and f["days_since_data"] == 1
+    assert f["ignored"]["future_rows"] == 1
+    assert f["ignored"]["text"].startswith("1 rows dated after 2026-12-10 and 0 rows")

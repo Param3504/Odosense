@@ -47,6 +47,10 @@ function StaleNotice({ freshness }: { freshness: Freshness }) {
   );
 }
 
+function IgnoredLine({ freshness }: { freshness: Freshness }) {
+  return freshness.ignored.text ? <p className="note ignored">{freshness.ignored.text}</p> : null;
+}
+
 function LagNotice({ lag }: { lag: ReportLag }) {
   return (
     <section className="stale lag">
@@ -424,6 +428,7 @@ export default function Report({
       <div className="report">
         {lag.lagging && <LagNotice lag={lag} />}
         {fresh.stale && <StaleNotice freshness={fresh} />}
+        <IgnoredLine freshness={fresh} />
         <p className="note">no data yet</p>
       </div>
     );
@@ -446,6 +451,7 @@ export default function Report({
     <div className="report">
       {lag.lagging && <LagNotice lag={lag} />}
       {fresh.stale && <StaleNotice freshness={fresh} />}
+      <IgnoredLine freshness={fresh} />
       <section>
         <h2>
           Week {report.week_start} to {report.week_end}

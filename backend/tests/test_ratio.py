@@ -277,13 +277,16 @@ def test_recent_days_inside_the_lag_are_not_used():
     assert result["days_used"] == 13 and result["status"] == "insufficient"
 
 
-def api_car(client, gps, per_day=100.0, registration="KA01AA0001", owner_name="A Cabs"):
+EARLY = START - timedelta(days=80)
+
+
+def api_car(client, gps, per_day=100.0, registration="KA01AA0001", owner_name="A Cabs", start=START):
     with client.session_factory() as s:
         owner = s.scalars(select(Owner).where(Owner.name == owner_name)).one()
         if s.scalars(select(TripSource).where(TripSource.owner_id == owner.id)).first() is None:
             s.add(TripSource(owner_id=owner.id, name="platform", coverage="all_movement"))
         car = make_car(s, owner, registration)
-        add_days(s, owner, car, gps, per_day=per_day)
+        add_days(s, owner, car, gps, per_day=per_day, start=start)
         s.commit()
         rebuild(s, owner.id, {car.id}, None, datetime(2026, 12, 20, 9), "data_changed")
         s.commit()
@@ -292,7 +295,7 @@ def api_car(client, gps, per_day=100.0, registration="KA01AA0001", owner_name="A
 
 def days_of(client, auth, car_id):
     rows = client.get(
-        f"/vehicles/{car_id}/days", params={"from": "2026-10-01", "to": "2026-12-31"}, headers=auth
+        f"/vehicles/{car_id}/days", params={"from": "2026-06-01", "to": "2026-12-31"}, headers=auth
     ).json()["days"]
     return [r for r in rows if r["state"] != "no_data"]
 
@@ -359,12 +362,12 @@ def test_a_leak_on_top_of_the_ratio_is_a_gap_on_the_extra_only(client, auth):
 
 
 def test_a_changed_ratio_is_reported_and_the_confirmed_one_stops_applying(client, auth):
-    car_id = api_car(client, noisy(27))
+    car_id = api_car(client, noisy(27), start=EARLY)
     client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
     with client.session_factory() as s:
         owner = s.scalars(select(Owner)).one()
         car = s.get(Vehicle, car_id)
-        add_days(s, owner, car, [82.0] * 100, start=START + timedelta(days=27), first=3700.0, baseline=False)
+        add_days(s, owner, car, [82.0] * 100, start=EARLY + timedelta(days=27), first=3700.0, baseline=False)
         s.commit()
     client.post("/rebuild", headers=auth)
     body = client.get(f"/vehicles/{car_id}/steady-ratio", headers=auth).json()
@@ -511,12 +514,12 @@ def test_i2_a_review_resets_the_clock_and_changes_no_number(client, auth):
 
 
 def test_i2_a_moved_ratio_is_outside_the_band_at_once(client, auth):
-    car_id = api_car(client, noisy(27))
+    car_id = api_car(client, noisy(27), start=EARLY)
     client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
     with client.session_factory() as s:
         owner = s.scalars(select(Owner)).one()
         car = s.get(Vehicle, car_id)
-        add_days(s, owner, car, [80.0] * 100, start=START + timedelta(days=27), first=3700.0, baseline=False)
+        add_days(s, owner, car, [80.0] * 100, start=EARLY + timedelta(days=27), first=3700.0, baseline=False)
         s.commit()
     client.post("/rebuild", headers=auth)
     assert steady_of(client, auth, car_id)["review_state"] == "outside_band"
@@ -531,13 +534,13 @@ def test_i2_a_moved_ratio_is_outside_the_band_at_once(client, auth):
 
 
 def test_i2_a_proposal_that_is_no_longer_offered_is_outside_the_band(client, auth):
-    car_id = api_car(client, noisy(27))
+    car_id = api_car(client, noisy(27), start=EARLY)
     client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
     with client.session_factory() as s:
         owner = s.scalars(select(Owner)).one()
         car = s.get(Vehicle, car_id)
         scattered = [100.0, 95.0, 90.0, 85.0, 80.0] * 8
-        add_days(s, owner, car, scattered, start=START + timedelta(days=27), first=3700.0, baseline=False)
+        add_days(s, owner, car, scattered, start=EARLY + timedelta(days=27), first=3700.0, baseline=False)
         s.commit()
     client.post("/rebuild", headers=auth)
     body = steady_of(client, auth, car_id)

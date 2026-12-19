@@ -8,6 +8,7 @@ from app.engine.distance import build_days, choose_series
 from app.engine.energy import apply_overlay, baseline_check, build_energy
 from app.engine.readings import check_readings, mark_joined_days
 from app.engine.ratio import ignored_km_week, lapse_reason_for, propose_ratio, review_state
+from app.freshness import counted, latest_counted
 from app.services.flags import run_flag_pass, run_fleet_pass
 from app.models import (
     BaselineCheck,
@@ -56,13 +57,11 @@ def _unchanged(old, new):
     )
 
 
-def _owner_latest_day(session, owner_id):
-    latest_reading = session.scalar(
-        select(func.max(OdometerReading.recorded_at)).where(OdometerReading.owner_id == owner_id)
+def _owner_latest_day(session, owner_id, today):
+    latest_reading = latest_counted(
+        session, owner_id, OdometerReading, OdometerReading.recorded_at, today
     )
-    latest_trip = session.scalar(
-        select(func.max(GpsTrip.started_at)).where(GpsTrip.owner_id == owner_id)
-    )
+    latest_trip = latest_counted(session, owner_id, GpsTrip, GpsTrip.started_at, today)
     moments = [m for m in (latest_reading, latest_trip) if m is not None]
     if not moments:
         return None
@@ -257,10 +256,10 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
         session.scalars(select(VehicleEvent).where(VehicleEvent.vehicle_id == vehicle.id))
     )
     retired = vehicle.retired_on
-    if retired is not None:
-        readings = [r for r in readings if r.recorded_at.date() <= retired]
-        trips = [t for t in trips if t.started_at.date() <= retired]
-        seen = [d for d in seen if d.seen_on <= retired]
+    today = now.date()
+    readings = [r for r in readings if counted(r.recorded_at, retired, today)]
+    trips = [t for t in trips if counted(t.started_at, retired, today)]
+    seen = [d for d in seen if counted(d.seen_on, retired, today)]
     series = choose_series(readings)
     reading_reviews = list(
         session.scalars(
@@ -298,8 +297,7 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
     energy_events = list(
         session.scalars(select(EnergyEvent).where(EnergyEvent.vehicle_id == vehicle.id))
     )
-    if retired is not None:
-        energy_events = [e for e in energy_events if e.occurred_at.date() <= retired]
+    energy_events = [e for e in energy_events if counted(e.occurred_at, retired, today)]
     reviews = list(
         session.scalars(
             select(EnergyEventReview).where(EnergyEventReview.vehicle_id == vehicle.id)
@@ -510,7 +508,7 @@ def rebuild_with_summary(
         select(func.max(Upload.id)).where(Upload.owner_id == owner_id)
     )
     sources = list(session.scalars(select(TripSource).where(TripSource.owner_id == owner_id)))
-    latest = _owner_latest_day(session, owner_id)
+    latest = _owner_latest_day(session, owner_id, now.date())
     ids = set(vehicle_ids)
     ids |= _stale_vehicle_ids(session, owner_id, latest, ids)
     vehicles = list(

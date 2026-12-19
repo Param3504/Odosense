@@ -5,7 +5,7 @@ from sqlalchemy import select
 from app.models import Flag, Owner, SteadyRatioConfirmation, Vehicle
 from app.timeutil import now_ist
 from test_flagging import START, fact_numbers, numbers
-from test_ratio import add_days, api_car, days_of, noisy, rebuild_at, set_confirmed_at, steady_of
+from test_ratio import EARLY, add_days, api_car, days_of, noisy, rebuild_at, set_confirmed_at, steady_of
 from test_upload import auth, make_owner
 
 CONFIRMED = datetime(2026, 12, 1, 9)
@@ -115,12 +115,12 @@ def test_k2_review_of_an_outside_band_ratio_is_refused(client, auth):
 
 
 def test_k2_outside_band_is_immediate_and_sticky_until_the_owner_confirms(client, auth):
-    car_id = confirm(client, auth, noisy(27))
+    car_id = confirm(client, auth, noisy(27), start=EARLY)
     confirmed_ratio = steady_of(client, auth, car_id)["confirmed_ratio"]
     with client.session_factory() as s:
         owner = s.scalars(select(Owner)).one()
         car = s.get(Vehicle, car_id)
-        add_days(s, owner, car, [80.0] * 25, start=START + timedelta(days=27), first=3700.0, baseline=False)
+        add_days(s, owner, car, [80.0] * 25, start=EARLY + timedelta(days=27), first=3700.0, baseline=False)
         s.commit()
     client.post("/rebuild", headers=auth)
     body = steady_of(client, auth, car_id)
@@ -134,7 +134,7 @@ def test_k2_outside_band_is_immediate_and_sticky_until_the_owner_confirms(client
         owner = s.scalars(select(Owner)).one()
         car = s.get(Vehicle, car_id)
         add_days(
-            s, owner, car, noisy(60), start=START + timedelta(days=52), first=6200.0, baseline=False
+            s, owner, car, noisy(60), start=EARLY + timedelta(days=52), first=6200.0, baseline=False
         )
         s.commit()
     client.post("/rebuild", headers=auth)

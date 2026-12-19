@@ -29,6 +29,7 @@ export type Freshness = {
   stale: boolean;
   message: string | null;
   sources: FreshnessSource[];
+  ignored: { future_rows: number; after_retirement_rows: number; text: string | null };
 };
 
 export type ReportLagUpload = {

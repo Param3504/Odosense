@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import io
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -23,7 +24,7 @@ from app.models import (
 )
 from app.registration import registration_key
 from app.services.rebuild import rebuild
-from app.timeutil import now_ist
+from app.timeutil import ist_day, now_ist
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 50000
@@ -64,6 +65,12 @@ def _after_retirement(tally, line, vehicle, moment):
     day = moment.date() if hasattr(moment, "date") else moment
     if day > vehicle.retired_on:
         tally.issue(line, "info", "after retirement date")
+
+
+def _future(tally, line, moment):
+    day = ist_day(moment) if isinstance(moment, datetime) else moment
+    if day > now_ist().date():
+        tally.issue(line, "info", "dated in the future")
 
 
 def _check_device(session, owner_id, serial):
@@ -159,6 +166,7 @@ def _load_odometer(session, owner_id, parsed, tally, line):
     tally.loaded += 1
     tally.touch(vehicle.id, parsed["recorded_at"])
     _after_retirement(tally, line, vehicle, parsed["recorded_at"])
+    _future(tally, line, parsed["recorded_at"])
 
 
 def _load_trip(session, owner_id, parsed, tally, line):
@@ -213,6 +221,7 @@ def _load_trip(session, owner_id, parsed, tally, line):
     tally.loaded += 1
     tally.touch(vehicle.id, parsed["started_at"])
     _after_retirement(tally, line, vehicle, parsed["started_at"])
+    _future(tally, line, parsed["started_at"])
 
 
 def _load_energy(session, owner_id, parsed, tally, line):
@@ -249,6 +258,7 @@ def _load_energy(session, owner_id, parsed, tally, line):
     tally.loaded += 1
     tally.touch(vehicle.id, parsed["occurred_at"])
     _after_retirement(tally, line, vehicle, parsed["occurred_at"])
+    _future(tally, line, parsed["occurred_at"])
 
 
 def _load_device_seen(session, owner_id, parsed, tally, line):
@@ -281,6 +291,7 @@ def _load_device_seen(session, owner_id, parsed, tally, line):
     tally.loaded += 1
     tally.touch(vehicle.id, parsed["seen_on"])
     _after_retirement(tally, line, vehicle, parsed["seen_on"])
+    _future(tally, line, parsed["seen_on"])
 
 
 def _load_vehicle_event(session, owner_id, parsed, tally, line):
