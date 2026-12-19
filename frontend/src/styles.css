@@ -212,3 +212,10 @@ summary {
   margin-bottom: 16px;
   font-weight: 600;
 }
+
+.held-readings .actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+  align-items: center;
+}

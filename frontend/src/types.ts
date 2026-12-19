@@ -63,6 +63,7 @@ export type Headline = {
   earlier_flags: { count: number; latest_last_as_of: string | null };
   long_running_watch: LongRunning[];
   held_odometer_high: CarList;
+  readings_held: CarList;
   standing_notices: number;
   estimated_value_total: number | null;
   value_currency?: string | null;
@@ -224,7 +225,23 @@ export type CapacityCheck = {
   status: string;
 };
 
+export type HeldReading = {
+  vehicle_id: number;
+  registration: string;
+  reading_id: number;
+  recorded_at: string;
+  reading_km: number;
+  previous_km: number | null;
+  next_km: number | null;
+  previous_recorded_at: string | null;
+  next_recorded_at: string | null;
+  previous_gps_km: number | null;
+  next_gps_km: number | null;
+  text: string;
+};
+
 export type Checks = {
+  odometer_readings_held: HeldReading[];
   capacity: CapacityCheck[];
   shared_meters: string;
   ratio_reviews_due: number[];

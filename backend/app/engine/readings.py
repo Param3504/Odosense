@@ -90,6 +90,8 @@ def check_readings(readings, trips, sources, events, vehicle, settings, reviews=
             "used_km": None if is_held else figures[i],
             "previous_km": None,
             "next_km": None,
+            "previous_recorded_at": None,
+            "next_recorded_at": None,
             "previous_gps_km": None,
             "next_gps_km": None,
             "first_error_km": None,
@@ -101,6 +103,8 @@ def check_readings(readings, trips, sources, events, vehicle, settings, reviews=
             row.update(
                 previous_km=points[i - 1][1],
                 next_km=points[i + 1][1],
+                previous_recorded_at=points[i - 1][0],
+                next_recorded_at=points[i + 1][0],
                 previous_gps_km=round(first["gps"], 3),
                 next_gps_km=round(second["gps"], 3),
                 first_error_km=round(first["raw"] - first["gps"], 3),

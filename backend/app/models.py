@@ -448,6 +448,8 @@ class OdometerReadingResult(Base):
     used_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     previous_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     next_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    previous_recorded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    next_recorded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     previous_gps_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     next_gps_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     first_error_km: Mapped[float | None] = mapped_column(Float, nullable=True)

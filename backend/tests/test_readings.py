@@ -224,3 +224,74 @@ def test_w_two_owners_see_only_their_own_held_readings(client, auth):
     other = make_owner(client, "B Cabs", "token-b")
     assert report(client, other)["checks"]["odometer_readings_held"] == []
     assert len(report(client, auth)["checks"]["odometer_readings_held"]) == 1
+
+
+def test_y1_the_held_row_carries_the_neighbours_times(client, auth):
+    car_id, ids = scene(client, [1000, 1020, 1200], [100, 100])
+    row = report(client, auth)["checks"]["odometer_readings_held"][0]
+    assert row["previous_recorded_at"] == at(1).isoformat()
+    assert row["next_recorded_at"] == at(3).isoformat()
+    assert row["previous_km"] == 1000 and row["next_km"] == 1200
+    stored = results_of(client, car_id)[0]
+    assert stored.previous_recorded_at == at(1) and stored.next_recorded_at == at(3)
+
+
+def test_y2_the_count_names_the_car_and_a_confirmed_review_clears_it(client, auth):
+    car_id, ids = scene(client, [1000, 1020, 1200], [100, 100], registration="KA01AA0001")
+    body = report(client, auth)
+    assert body["headline"]["readings_held"]["count"] == 1
+    assert body["headline"]["readings_held"]["cars"][0]["registration"] == "KA01AA0001"
+    assert review(client, auth, ids[1], status="confirmed").status_code == 200
+    body = report(client, auth)
+    assert body["checks"]["odometer_readings_held"] == []
+    assert body["headline"]["readings_held"] == {"count": 0, "cars": []}
+    assert days_of(client, car_id)[2].problem == "gps_exceeds_odometer"
+
+
+def test_y3_a_corrected_figure_clears_the_row_and_the_series_uses_it(client, auth):
+    car_id, ids = scene(client, [1000, 1020, 1200], [100, 100])
+    assert review(client, auth, ids[1], status="corrected", corrected_km=1100).status_code == 200
+    body = report(client, auth)
+    assert body["checks"]["odometer_readings_held"] == []
+    days = days_of(client, car_id)
+    assert days[2].odo_km == 100 and days[3].odo_km == 100
+
+
+def test_y4_text_numbers_are_fields_of_the_row_with_the_new_fields_present(client, auth):
+    scene(client, [1000, 1020, 1200], [100, 100])
+    row = report(client, auth)["checks"]["odometer_readings_held"][0]
+    assert row["previous_recorded_at"] and row["next_recorded_at"]
+    allowed = (
+        numbers_in(row["recorded_at"])
+        | numbers_in(row["previous_recorded_at"])
+        | numbers_in(row["next_recorded_at"])
+        | {row["reading_km"], row["previous_km"], row["next_km"], row["previous_gps_km"], row["next_gps_km"]}
+    )
+    assert numbers_in(row["text"]) <= allowed
+    assert "driver" not in json.dumps(row).lower()
+
+
+def test_y5_a_reviewed_last_reading_has_no_neighbour_times_and_is_not_listed(client, auth):
+    car_id, ids = scene(client, [1000, 1020, 1200], [100, 100])
+    assert review(client, auth, ids[1], status="confirmed").status_code == 200
+    with client.session_factory() as s:
+        owner = s.scalars(select(Owner)).one()
+        s.delete(s.get(OdometerReading, ids[2]))
+        s.commit()
+        rebuild(s, owner.id, {car_id}, None, NOW, "data_changed")
+        s.commit()
+    stored = results_of(client, car_id)[0]
+    assert stored.state == "confirmed"
+    assert stored.previous_recorded_at is None and stored.next_recorded_at is None
+    assert report(client, auth)["checks"]["odometer_readings_held"] == []
+
+
+def test_y6_two_owners_keep_their_held_readings_apart(client, auth):
+    scene(client, [1000, 1020, 1200], [100, 100])
+    other = make_owner(client, "B Cabs", "token-b")
+    scene(client, [2000, 2020, 2200], [100, 100], name="B Cabs")
+    mine = report(client, auth)["checks"]["odometer_readings_held"]
+    theirs = report(client, other)["checks"]["odometer_readings_held"]
+    assert len(mine) == 1 and len(theirs) == 1
+    assert mine[0]["reading_id"] != theirs[0]["reading_id"]
+    assert mine[0]["reading_km"] == 1020 and theirs[0]["reading_km"] == 2020

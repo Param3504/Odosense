@@ -348,6 +348,8 @@ def _readings_held(session: Session, owner: Owner, vehicles: list) -> list:
             "reading_km": r.reading_km,
             "previous_km": r.previous_km,
             "next_km": r.next_km,
+            "previous_recorded_at": r.previous_recorded_at.isoformat() if r.previous_recorded_at else None,
+            "next_recorded_at": r.next_recorded_at.isoformat() if r.next_recorded_at else None,
             "previous_gps_km": r.previous_gps_km,
             "next_gps_km": r.next_gps_km,
         }

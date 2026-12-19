@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { reviewReading } from "./api";
 import type {
   Car,
   CarList,
@@ -5,6 +7,7 @@ import type {
   FlagRow,
   FleetReport,
   Freshness,
+  HeldReading,
   Notice,
   ReportLag,
   WithdrawnRow,
@@ -57,6 +60,87 @@ function LagNotice({ lag }: { lag: ReportLag }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+function HeldReadingRow({ row, token, reload }: { row: HeldReading; token: string; reload: () => void }) {
+  const [entering, setEntering] = useState(false);
+  const [figure, setFigure] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const valid = figure.trim() !== "" && Number.isFinite(Number(figure)) && Number(figure) >= 0;
+
+  async function send(body: { status: "confirmed" | "corrected"; corrected_km?: number }) {
+    setBusy(true);
+    setProblem(null);
+    const outcome = await reviewReading(token, row.reading_id, {
+      ...body,
+      ...(note.trim() !== "" ? { note: note.trim() } : {}),
+    });
+    setBusy(false);
+    if (outcome.ok) {
+      reload();
+    } else {
+      setProblem(outcome.message);
+    }
+  }
+
+  return (
+    <tr>
+      <td>{row.registration}</td>
+      <td>{row.recorded_at.slice(0, 10)}</td>
+      <td>{row.reading_km} km</td>
+      <td>
+        {show(row.previous_recorded_at?.slice(0, 10))}, {show(row.previous_km)} km
+      </td>
+      <td>
+        {show(row.next_recorded_at?.slice(0, 10))}, {show(row.next_km)} km
+      </td>
+      <td>
+        {show(row.previous_gps_km)} km before, {show(row.next_gps_km)} km after
+      </td>
+      <td>
+        <p>this reading looks wrong</p>
+        <p>{row.text}</p>
+        <label>
+          Note (optional){" "}
+          <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+        </label>
+        <div className="actions">
+          <button type="button" disabled={busy} onClick={() => send({ status: "confirmed" })}>
+            Keep as typed
+          </button>
+          {!entering && (
+            <button type="button" disabled={busy} onClick={() => setEntering(true)}>
+              Enter the right figure
+            </button>
+          )}
+        </div>
+        {entering && (
+          <div className="actions">
+            <label>
+              Right figure (km){" "}
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={figure}
+                onChange={(e) => setFigure(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              disabled={busy || !valid}
+              onClick={() => send({ status: "corrected", corrected_km: Number(figure) })}
+            >
+              Save figure
+            </button>
+          </div>
+        )}
+        {problem && <p className="error">{problem}</p>}
+      </td>
+    </tr>
   );
 }
 
@@ -321,7 +405,15 @@ function NoticeView({ notice }: { notice: Notice }) {
   );
 }
 
-export default function Report({ report }: { report: FleetReport }) {
+export default function Report({
+  report,
+  token,
+  reload,
+}: {
+  report: FleetReport;
+  token: string;
+  reload: () => void;
+}) {
   const head = report.headline;
   const fresh = head.freshness;
   const lag = head.report_lag;
@@ -369,6 +461,12 @@ export default function Report({ report }: { report: FleetReport }) {
         <Count label="cars still learning" list={head.learning_cars} asOf={null} />
       </section>
 
+      {(head.readings_held.count > 0 || !quiet) && (
+        <p className="note">
+          Readings held: {head.readings_held.count} <Names list={head.readings_held} />
+        </p>
+      )}
+
       {head.estimated_value_total !== null && (
         <p className="note">
           Estimate at your recorded price for the cars flagged: {head.estimated_value_total} {show(head.value_currency)}
@@ -415,6 +513,33 @@ export default function Report({ report }: { report: FleetReport }) {
           <p className="note">
             Odometer high on the held days: <Names list={head.held_odometer_high} />
           </p>
+        )}
+      </section>
+
+      <section className="held-readings">
+        <h2>Odometer readings held</h2>
+        {report.checks.odometer_readings_held.length === 0 && !quiet && (
+          <p className="note">No odometer readings held.</p>
+        )}
+        {report.checks.odometer_readings_held.length > 0 && (
+          <table>
+            <thead>
+              <tr>
+                <th>Car</th>
+                <th>Date</th>
+                <th>Reading</th>
+                <th>Previous reading</th>
+                <th>Next reading</th>
+                <th>GPS km each side</th>
+                <th>What to do</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.checks.odometer_readings_held.map((r) => (
+                <HeldReadingRow key={r.reading_id} row={r} token={token} reload={reload} />
+              ))}
+            </tbody>
+          </table>
         )}
       </section>
 

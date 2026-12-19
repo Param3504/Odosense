@@ -15,6 +15,10 @@ export default function App() {
     fetchReport(token).then(setView);
   }
 
+  function reload() {
+    fetchReport(token).then(setView);
+  }
+
   return (
     <main className="shell">
       <header className="top">
@@ -37,7 +41,7 @@ export default function App() {
       {view.kind === "loading" && <p className="note">Loading the report.</p>}
       {view.kind === "unauthorised" && <p className="error">token not accepted</p>}
       {view.kind === "error" && <p className="error">Could not load the report: {view.message}</p>}
-      {view.kind === "ok" && <Report report={view.report} />}
+      {view.kind === "ok" && <Report report={view.report} token={token} reload={reload} />}
     </main>
   );
 }
