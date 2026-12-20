@@ -65,6 +65,10 @@ class Settings:
     stale_days: float = 3
     learning_days: float = 28
     fill_trip_margin_min: float = 10
+    standby_min_litre: float = 5
+    standby_min_kg: float = 4
+    standby_min_kwh: float = 15
+    trip_max_speed_kmh: float = 200
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -129,6 +133,10 @@ SETTING_RANGES = {
     "stale_days": (1, 60, True),
     "learning_days": (7, 180, True),
     "fill_trip_margin_min": (0, 120, True),
+    "standby_min_litre": (0.5, 50, False),
+    "standby_min_kg": (0.3, 40, False),
+    "standby_min_kwh": (1, 150, False),
+    "trip_max_speed_kmh": (60, 400, True),
 }
 
 READ_ONLY_KEYS = ("max_vehicles",)

@@ -646,3 +646,44 @@ class SteadyRatio(Base):
     proposed_ignored_km_week: Mapped[float | None] = mapped_column(Float, nullable=True)
     applying: Mapped[bool] = mapped_column(Boolean, default=False)
     lapses_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
+class StandbyNote(Base):
+    __tablename__ = "standby_notes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
+    first_day: Mapped[date] = mapped_column(Date)
+    last_day: Mapped[date] = mapped_column(Date)
+    event_count: Mapped[int] = mapped_column()
+    quantity: Mapped[float] = mapped_column(Float)
+    unit: Mapped[str] = mapped_column(String(8))
+
+
+class TripReview(Base):
+    __tablename__ = "trip_reviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    gps_trip_id: Mapped[int] = mapped_column(ForeignKey("gps_trips.id"), unique=True)
+    status: Mapped[str] = mapped_column(String(12))
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class TripResult(Base):
+    __tablename__ = "trip_results"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
+    gps_trip_id: Mapped[int] = mapped_column(ForeignKey("gps_trips.id"), unique=True)
+    state: Mapped[str] = mapped_column(String(12))
+    distance_km: Mapped[float] = mapped_column(Float)
+    speed_kmh: Mapped[float | None] = mapped_column(Float, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    ended_at: Mapped[datetime] = mapped_column(DateTime)
+    source: Mapped[str] = mapped_column(String(32))
+    day_figures: Mapped[list | None] = mapped_column(JSON, nullable=True)

@@ -19,7 +19,6 @@ REQUIRED_COLUMNS = {
 
 EVENT_KINDS = ("odometer_reset", "tracker_swap", "ownership_change", "energy_type_change")
 
-MAX_SPEED_KMH = 200.0
 EFFICIENCY_UNITS_FOR_TYPE = {
     "petrol": ("km/l",),
     "diesel": ("km/l",),
@@ -184,9 +183,6 @@ def _trip_row(row, context):
         return Rejection(error)
     if distance < 0:
         return Rejection("distance_km must be at least 0")
-    hours = (ended_at - started_at).total_seconds() / 3600
-    if distance / hours > MAX_SPEED_KMH:
-        return Rejection(f"implied speed above {int(MAX_SPEED_KMH)} km/h")
     source = _text(row, "source")
     if source is None:
         return Rejection("source is missing")

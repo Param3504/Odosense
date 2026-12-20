@@ -65,6 +65,9 @@ export type Headline = {
   long_running_watch: LongRunning[];
   held_odometer_high: CarList;
   readings_held: CarList;
+  standby_notes: CarList;
+  trips_undecided: CarList;
+  waiting_for_you: { total: number; items: { kind: string; count: number }[] };
   standing_notices: number;
   estimated_value_total: number | null;
   value_currency?: string | null;
@@ -127,12 +130,15 @@ export type FlagRow = {
   suppressed_by_notice: boolean;
   held_label: string | null;
   evidence: Evidence;
+  status: string;
+  checked_at: string | null;
+  checked_note: string | null;
+  checked_through: string | null;
   building_days?: number | null;
   paused_days?: number | null;
   running_km?: number | null;
   weeks_building?: number | null;
   long_running?: boolean;
-  status?: string;
   estimated_value?: number | null;
   value_currency?: string | null;
 };
@@ -165,6 +171,7 @@ export type Car = {
   vehicle_id: number;
   registration: string;
   energy_type: string;
+  retired_on: string | null;
   flagged: boolean;
   flags: FlagRow[];
   held: FlagRow[];
@@ -241,7 +248,89 @@ export type HeldReading = {
   text: string;
 };
 
+export type StandbyNote = {
+  vehicle_id: number;
+  registration: string;
+  first_day: string;
+  last_day: string;
+  event_count: number;
+  quantity: number;
+  unit: string;
+  minimum: number;
+  text: string;
+};
+
+export type DayFigure = {
+  day: string;
+  interval: boolean;
+  with_trip: { gps_km: number | null; unexplained_km: number | null };
+  without_trip: { gps_km: number | null; unexplained_km: number | null };
+};
+
+export type ImplausibleTrip = {
+  vehicle_id: number;
+  registration: string;
+  trip_id: number;
+  source: string;
+  started_at: string;
+  ended_at: string;
+  distance_km: number;
+  speed_kmh: number | null;
+  state: string;
+  day_figures: DayFigure[];
+  text: string;
+};
+
+export type FillHeld = {
+  vehicle_id: number;
+  registration: string;
+  event_id: number;
+  occurred_at: string;
+  quantity: number;
+  unit: string;
+  energy_type: string;
+  reason: string;
+  capacity_qty: number | null;
+  text: string;
+};
+
+export type FillInsideTrip = {
+  vehicle_id: number;
+  registration: string;
+  event_id: number;
+  occurred_at: string;
+  trip_started_at: string;
+  trip_ended_at: string;
+  trip_source: string | null;
+  state: string;
+  text: string;
+};
+
+export type RegistrationMatchHeld = {
+  match_id: number;
+  incoming_registration: string;
+  candidate_vehicle_id: number;
+  candidate_registration: string;
+  rows_held: number;
+  created_at: string;
+  text: string;
+};
+
+export type FuelTypeUnchecked = {
+  vehicle_id: number;
+  registration: string;
+  events_total: number;
+  events_unchecked: number;
+  text: string;
+};
+
 export type Checks = {
+  fills_held: FillHeld[];
+  fill_inside_trip: FillInsideTrip[];
+  registration_matches_held: RegistrationMatchHeld[];
+  fuel_type_unchecked: FuelTypeUnchecked[];
+  standby_notes: StandbyNote[];
+  implausible_trips: ImplausibleTrip[];
   odometer_readings_held: HeldReading[];
   capacity: CapacityCheck[];
   shared_meters: string;
@@ -273,4 +362,76 @@ export type FleetReport = {
 export type ReportResult =
   | { kind: "ok"; report: FleetReport }
   | { kind: "unauthorised" }
+  | { kind: "error"; message: string };
+
+export type SummaryEnergy = {
+  energy_type: string;
+  unit: string;
+  measure_point: string | null;
+  used_qty: number;
+  expected_qty: number;
+  gap_qty: number;
+  windows_judged: number;
+  windows_not_judged: number;
+  not_judged_qty: number;
+};
+
+export type SummaryCar = {
+  vehicle_id: number;
+  registration: string;
+  energy_type: string;
+  retired_on: string | null;
+  learning: boolean;
+  days_of_data: number;
+  days: {
+    with_rows: number;
+    no_row: number;
+    by_state: Record<string, number>;
+    problems: Record<string, number>;
+    settling: number;
+    baseline_changed: number;
+    reading_held: number;
+    trip_excluded: number;
+    fleet_held: number;
+    revised: number;
+    not_judged: number;
+    caveat: string | null;
+  };
+  distance: {
+    gps_km: number | null;
+    odometer_km: number | null;
+    unexplained_km: number | null;
+    gps_exceeds_odometer_km: number | null;
+    trip_sources: string[];
+    odometer_source: string | null;
+    coverage: string;
+  };
+  intervals: { start_day: string; end_day: string; odo_km: number | null; gps_km: number; unexplained_km: number | null; state: string }[];
+  intervals_outside: number;
+  energy: (SummaryEnergy & { efficiency_source: string | null; is_estimate: boolean })[];
+  windows: { id: number; opened_at: string | null; closed_at: string | null; used_qty: number; unit: string }[];
+  open_windows: { energy_type: string; unit: string; opened_at: string | null; used_qty_so_far: number }[];
+  events_held: number;
+  flags: { flag: number; watch: number; held: number };
+};
+
+export type FleetSummary = {
+  start: string | null;
+  end: string | null;
+  days_in_period: number;
+  period: string;
+  freshness: Freshness;
+  report_lag: ReportLag;
+  cars: SummaryCar[];
+  totals: {
+    cars: number;
+    gps_km: number | null;
+    odometer_km: number | null;
+    unexplained_km: number | null;
+    energy: SummaryEnergy[];
+  };
+};
+
+export type SummaryResult =
+  | { kind: "ok"; summary: FleetSummary }
   | { kind: "error"; message: string };

@@ -12,6 +12,7 @@ from app.engine.flagging import (
     build_distance_flags,
     build_energy_flags,
     build_units,
+    standby_notes,
     figure_after,
     growth_threshold,
     restrict,
@@ -28,6 +29,7 @@ from app.models import (
     Flag,
     FleetNotice,
     ReconciliationInterval,
+    StandbyNote,
     SteadyRatio,
     Vehicle,
     VehicleEvent,
@@ -498,6 +500,10 @@ def run_flag_pass(
     for vehicle in vehicles:
         inputs = _vehicle_inputs(session, vehicle)
         episodes, results = _episodes_for(vehicle, inputs, settings, latest_day, notice_open, checks)
+        session.execute(delete(StandbyNote).where(StandbyNote.vehicle_id == vehicle.id))
+        if vehicle.energy_type != "hybrid":
+            for note in standby_notes(results, settings):
+                session.add(StandbyNote(owner_id=owner_id, vehicle_id=vehicle.id, **note))
         _match(
             session,
             owner_id,

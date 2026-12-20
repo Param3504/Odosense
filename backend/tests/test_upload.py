@@ -159,14 +159,14 @@ def test_trip_row_rules(client, auth):
     text = TRIP_HEADER + (
         "KA01AA0001,2026-11-01T09:00:00,2026-11-01T08:00:00,5,platform\n"
         "KA01AA0001,2026-11-01T08:00:00,2026-11-01T09:00:00,-5,platform\n"
-        "KA01AA0001,2026-11-01T08:00:00,2026-11-01T09:00:00,500,platform\n"
+        "KA01AA0001,2026-11-01T10:00:00,2026-11-01T10:20:00,500,platform\n"
         "NOPE,2026-11-01T08:00:00,2026-11-01T09:00:00,5,platform\n"
         "KA01AA0001,2026-11-01T08:00:00,2026-11-01T09:00:00,5,unknown\n"
         "KA01AA0001,2026-11-01T08:00:00,2026-11-01T09:00:00,5,platform\n"
     )
     report = post(client, auth, "trips", text).json()
-    assert report["rejected"] == 5 and report["loaded"] == 1
-    assert [i["row"] for i in report["issues"]] == [2, 3, 4, 5, 6]
+    assert report["rejected"] == 4 and report["loaded"] == 2
+    assert [i["row"] for i in report["issues"]] == [2, 3, 5, 6]
     assert report["issues"][0]["reason"] == "ended_at before started_at"
 
 

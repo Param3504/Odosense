@@ -1,0 +1,333 @@
+import { useState } from "react";
+import { postAction } from "./api";
+import type {
+  EventOdometer,
+  FillHeld,
+  FillInsideTrip,
+  FlagRow,
+  ImplausibleTrip,
+  RegistrationMatchHeld,
+} from "./types";
+
+function show(value: number | string | null | undefined): string {
+  return value === null || value === undefined ? "none" : String(value);
+}
+
+export function ImplausibleTripRow({ row, token, reload }: { row: ImplausibleTrip; token: string; reload: () => void }) {
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function send(status: "confirmed" | "excluded") {
+    setBusy(true);
+    setProblem(null);
+    const outcome = await postAction(token, `/trips/${row.trip_id}/review`, {
+      status,
+      ...(note.trim() !== "" ? { note: note.trim() } : {}),
+    });
+    setBusy(false);
+    if (outcome.ok) {
+      reload();
+    } else {
+      setProblem(outcome.message);
+    }
+  }
+
+  return (
+    <tr>
+      <td>{row.registration}</td>
+      <td>{row.started_at}</td>
+      <td>{row.ended_at}</td>
+      <td>{row.distance_km} km</td>
+      <td>{show(row.speed_kmh)} km per hour</td>
+      <td>
+        {row.day_figures.map((f) => (
+          <p key={f.day}>
+            {f.day}: with the trip GPS {show(f.with_trip.gps_km)} km, unexplained {show(f.with_trip.unexplained_km)} km;
+            without it GPS {show(f.without_trip.gps_km)} km, unexplained {show(f.without_trip.unexplained_km)} km
+          </p>
+        ))}
+      </td>
+      <td>
+        <p>{row.text}</p>
+        <label>
+          Note (optional){" "}
+          <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+        </label>
+        <div className="actions">
+          <button type="button" disabled={busy} onClick={() => send("confirmed")}>
+            Keep the trip
+          </button>
+          <button type="button" disabled={busy} onClick={() => send("excluded")}>
+            Leave it out
+          </button>
+        </div>
+        {problem && <p className="error">{problem}</p>}
+      </td>
+    </tr>
+  );
+}
+
+function useAction(token: string, reload: () => void) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  async function run(path: string, body: unknown) {
+    setBusy(true);
+    setProblem(null);
+    const outcome = await postAction(token, path, body);
+    setBusy(false);
+    if (outcome.ok) {
+      reload();
+    } else {
+      setProblem(outcome.message);
+    }
+  }
+  return { busy, problem, run };
+}
+
+function NoteField({ note, setNote }: { note: string; setNote: (v: string) => void }) {
+  return (
+    <label>
+      Note (optional){" "}
+      <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+    </label>
+  );
+}
+
+function withNote(body: Record<string, unknown>, note: string) {
+  return note.trim() !== "" ? { ...body, note: note.trim() } : body;
+}
+
+export function FillHeldRow({ row, token, reload }: { row: FillHeld; token: string; reload: () => void }) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [entering, setEntering] = useState(false);
+  const [figure, setFigure] = useState("");
+  const [note, setNote] = useState("");
+  const valid = figure.trim() !== "" && Number.isFinite(Number(figure)) && Number(figure) > 0;
+  const path = `/energy-events/${row.event_id}/review`;
+  return (
+    <tr>
+      <td>{row.registration}</td>
+      <td>{row.occurred_at}</td>
+      <td>
+        {row.quantity} {row.unit}
+      </td>
+      <td>
+        {show(row.capacity_qty)} {row.unit}
+      </td>
+      <td>
+        <p>{row.text}</p>
+        <NoteField note={note} setNote={setNote} />
+        <div className="actions">
+          <button type="button" disabled={busy} onClick={() => run(path, withNote({ status: "confirmed" }, note))}>
+            Keep as entered
+          </button>
+          {!entering && (
+            <button type="button" disabled={busy} onClick={() => setEntering(true)}>
+              Enter the right quantity
+            </button>
+          )}
+        </div>
+        {entering && (
+          <div className="actions">
+            <label>
+              Right quantity ({row.unit}){" "}
+              <input type="number" min="0" step="any" value={figure} onChange={(e) => setFigure(e.target.value)} />
+            </label>
+            <button
+              type="button"
+              disabled={busy || !valid}
+              onClick={() => run(path, withNote({ status: "corrected", corrected_quantity: Number(figure) }, note))}
+            >
+              Save quantity
+            </button>
+          </div>
+        )}
+        {problem && <p className="error">{problem}</p>}
+      </td>
+    </tr>
+  );
+}
+
+export function FillTimeRow({ row, token, reload }: { row: FillInsideTrip; token: string; reload: () => void }) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [entering, setEntering] = useState(false);
+  const [moment, setMoment] = useState("");
+  const [note, setNote] = useState("");
+  const path = `/energy-events/${row.event_id}/time`;
+  return (
+    <tr>
+      <td>{row.registration}</td>
+      <td>{row.occurred_at}</td>
+      <td>
+        {row.trip_started_at} to {row.trip_ended_at}, {show(row.trip_source)}
+      </td>
+      <td>{row.state}</td>
+      <td>
+        <p>{row.text}</p>
+        {row.state === "noted" && (
+          <>
+            <NoteField note={note} setNote={setNote} />
+            <div className="actions">
+              <button type="button" disabled={busy} onClick={() => run(path, withNote({ status: "confirmed" }, note))}>
+                Keep this time
+              </button>
+              {!entering && (
+                <button type="button" disabled={busy} onClick={() => setEntering(true)}>
+                  Enter the right time
+                </button>
+              )}
+            </div>
+            {entering && (
+              <div className="actions">
+                <label>
+                  Right time{" "}
+                  <input type="datetime-local" value={moment} onChange={(e) => setMoment(e.target.value)} />
+                </label>
+                <button
+                  type="button"
+                  disabled={busy || moment === ""}
+                  onClick={() => run(path, withNote({ status: "corrected", corrected_at: moment }, note))}
+                >
+                  Save time
+                </button>
+              </div>
+            )}
+          </>
+        )}
+        {problem && <p className="error">{problem}</p>}
+      </td>
+    </tr>
+  );
+}
+
+export function RegistrationMatchRow({
+  row,
+  token,
+  reload,
+}: {
+  row: RegistrationMatchHeld;
+  token: string;
+  reload: () => void;
+}) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [note, setNote] = useState("");
+  const path = `/registration-matches/${row.match_id}`;
+  return (
+    <tr>
+      <td>{row.incoming_registration}</td>
+      <td>{row.candidate_registration}</td>
+      <td>{row.rows_held}</td>
+      <td>{row.created_at.slice(0, 10)}</td>
+      <td>
+        <p>{row.text}</p>
+        <NoteField note={note} setNote={setNote} />
+        <div className="actions">
+          <button type="button" disabled={busy} onClick={() => run(path, withNote({ decision: "different_car" }, note))}>
+            Different car
+          </button>
+          <button type="button" disabled={busy} onClick={() => run(path, withNote({ decision: "same_car" }, note))}>
+            Same car
+          </button>
+        </div>
+        {problem && <p className="error">{problem}</p>}
+      </td>
+    </tr>
+  );
+}
+
+export function AllDifferentCars({ token, reload }: { token: string; reload: () => void }) {
+  const { busy, problem, run } = useAction(token, reload);
+  return (
+    <div className="actions">
+      <button type="button" disabled={busy} onClick={() => run("/registration-matches/decide", { decision: "different_car" })}>
+        All different cars
+      </button>
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+export function EventOdometerRow({
+  row,
+  registration,
+  token,
+  reload,
+}: {
+  row: EventOdometer;
+  registration: string;
+  token: string;
+  reload: () => void;
+}) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [entering, setEntering] = useState(false);
+  const [figure, setFigure] = useState("");
+  const path = `/energy-events/${row.event_id}/odometer`;
+  const valid = figure.trim() !== "" && Number.isFinite(Number(figure)) && Number(figure) >= 0;
+  return (
+    <div>
+      <p>
+        {registration}: {row.label}. Entered {show(row.entered_km)} km on {row.occurred_at}, readings around it{" "}
+        {show(row.before_km)} km and {show(row.after_km)} km.
+      </p>
+      <div className="actions">
+        <button type="button" disabled={busy} onClick={() => run(path, { status: "confirmed" })}>
+          Keep as entered
+        </button>
+        {!entering && (
+          <button type="button" disabled={busy} onClick={() => setEntering(true)}>
+            Enter the right figure
+          </button>
+        )}
+      </div>
+      {entering && (
+        <div className="actions">
+          <label>
+            Right figure (km){" "}
+            <input type="number" min="0" step="any" value={figure} onChange={(e) => setFigure(e.target.value)} />
+          </label>
+          <button
+            type="button"
+            disabled={busy || !valid}
+            onClick={() => run(path, { status: "corrected", reading_km: Number(figure) })}
+          >
+            Save figure
+          </button>
+        </div>
+      )}
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+export function CheckedControl({ flag, token, reload }: { flag: FlagRow; token: string; reload: () => void }) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  return (
+    <div className="checked">
+      {flag.checked_at && (
+        <p className="note">
+          checked on {flag.checked_at.slice(0, 10)}: {flag.checked_note}
+        </p>
+      )}
+      {flag.status === "open" && !open && (
+        <button type="button" onClick={() => setOpen(true)}>
+          Mark as checked
+        </button>
+      )}
+      {open && (
+        <div className="actions">
+          <label>
+            Note{" "}
+            <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+          </label>
+          <button type="button" disabled={busy || note.trim() === ""} onClick={() => run(`/flags/${flag.id}/check`, { note: note.trim() })}>
+            Save as checked
+          </button>
+        </div>
+      )}
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}

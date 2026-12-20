@@ -354,3 +354,45 @@ def fill_inside_trip_text(row):
         f"({row['trip_started_at']} to {row['trip_ended_at']}). Check the time. "
         "The fill may have been timed by a different clock from the trips."
     )
+
+
+def standby_note_text(row):
+    return (
+        f"{row['event_count']} small fills or charges ({qty(row['quantity'])} {row['unit']} in all) with "
+        f"no distance between {row['first_day']} and {row['last_day']}. Below {qty(row['minimum'])} "
+        f"{row['unit']}, so this is a note, not a flag. Parked use such as air conditioning, "
+        "preconditioning or standby gives energy like this."
+    )
+
+
+def implausible_trip_text(row):
+    return (
+        f"A trip of {km(row['distance_km'])} km from {row['started_at']} to {row['ended_at']} is "
+        f"{km(row['speed_kmh'])} km per hour. The days it touches are not judged until you keep it "
+        "or leave it out."
+    )
+
+
+FILL_HELD_REASONS = {
+    "over_capacity": "it is more than the car can hold",
+    "cluster_over_capacity": "fills close together in time add up to more than the car can hold",
+}
+
+
+def fill_held_text(row):
+    reason = FILL_HELD_REASONS.get(row["reason"], "it cannot be right")
+    capacity = ""
+    if row["capacity_qty"] is not None:
+        capacity = f" ({qty(row['capacity_qty'])} {row['unit']})"
+    return (
+        f"A fill of {qty(row['quantity'])} {row['unit']} on {row['occurred_at']} is held out of the "
+        f"energy check because {reason}{capacity}. Keep it as entered or enter the right quantity."
+    )
+
+
+def registration_match_text(row):
+    return (
+        f"{row['rows_held']} rows for {row['incoming_registration']} were not loaded because it is "
+        f"one edit from {row['candidate_registration']}. Say whether it is the same car or a "
+        "different car, then upload the file again."
+    )

@@ -8,6 +8,7 @@ from app.engine.distance import build_days, choose_series
 from app.engine.energy import apply_overlay, baseline_check, build_energy
 from app.engine.eras import build_eras, mark_baseline_changed
 from app.engine.filltime import check_fill_times
+from app.engine.trips import attach_day_figures, check_trips, figure_views, mark_trip_days
 from app.engine.readings import check_readings, mark_joined_days
 from app.engine.ratio import ignored_km_week, lapse_reason_for, propose_ratio, review_state
 from app.freshness import counted, latest_counted
@@ -34,6 +35,8 @@ from app.models import (
     ReconciliationInterval,
     SteadyRatio,
     SteadyRatioConfirmation,
+    TripResult,
+    TripReview,
     TripSource,
     Upload,
     Vehicle,
@@ -269,12 +272,18 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
             select(OdometerReadingReview).where(OdometerReadingReview.vehicle_id == vehicle.id)
         )
     )
+    trip_reviews = list(
+        session.scalars(select(TripReview).where(TripReview.vehicle_id == vehicle.id))
+    )
+    all_trips = trips
+    trips, trip_results = check_trips(all_trips, settings, trip_reviews)
     used, reading_results = check_readings(
         readings, trips, sources, events, vehicle, settings, reading_reviews
     )
     days, intervals = build_days(
         used, trips, sources, seen, events, vehicle, settings, (None, latest), series=series
     )
+    mark_trip_days(days, intervals, trip_results)
     days = _trim(days, retired)
     current = build_eras(vehicle, events)[-1]
     proposal = propose_ratio(
@@ -300,8 +309,31 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
             steady_ratio=confirmation.ratio,
             series=series,
         )
+        mark_trip_days(days, intervals, trip_results)
         days = _trim(days, retired)
         _mark_settling(days, intervals, settings, now)
+    if any(r["state"] == "undecided" for r in trip_results):
+        undecided = {r["gps_trip_id"] for r in trip_results if r["state"] == "undecided"}
+        ratio = confirmation.ratio if applying else None
+        with_run = build_days(
+            used,
+            trips + [t for t in all_trips if t.id in undecided],
+            sources,
+            seen,
+            events,
+            vehicle,
+            settings,
+            (None, latest),
+            steady_ratio=ratio,
+            series=series,
+        )
+        without_run = build_days(
+            used, trips, sources, seen, events, vehicle, settings, (None, latest), steady_ratio=ratio, series=series
+        )
+        attach_day_figures(trip_results, *figure_views(with_run, without_run))
+    session.execute(delete(TripResult).where(TripResult.vehicle_id == vehicle.id))
+    for result in trip_results:
+        session.add(TripResult(owner_id=owner_id, vehicle_id=vehicle.id, **result))
     energy_events = list(
         session.scalars(select(EnergyEvent).where(EnergyEvent.vehicle_id == vehicle.id))
     )

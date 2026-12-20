@@ -1,4 +1,4 @@
-import type { FleetReport, ReportResult } from "./types";
+import type { FleetReport, FleetSummary, ReportResult, SummaryResult } from "./types";
 
 export async function fetchReport(token: string): Promise<ReportResult> {
   let response: Response;
@@ -46,4 +46,50 @@ export async function reviewReading(
     detail = "";
   }
   return { ok: false, message: `${response.status} ${detail}`.trim() };
+}
+
+export async function postAction(token: string, path: string, body: unknown): Promise<ReviewOutcome> {
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (e) {
+    return { ok: false, message: (e as Error).message };
+  }
+  if (response.ok) {
+    return { ok: true };
+  }
+  let detail = "";
+  try {
+    const data = await response.json();
+    detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+  } catch {
+    detail = "";
+  }
+  return { ok: false, message: `${response.status} ${detail}`.trim() };
+}
+
+export async function fetchSummary(token: string, query: string): Promise<SummaryResult> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/fleet/summary${query}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch (e) {
+    return { kind: "error", message: (e as Error).message };
+  }
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const data = await response.json();
+      detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+    } catch {
+      detail = "";
+    }
+    return { kind: "error", message: `${response.status} ${detail}`.trim() };
+  }
+  return { kind: "ok", summary: (await response.json()) as FleetSummary };
 }

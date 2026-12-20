@@ -572,18 +572,53 @@ def _energy_gap_flags(windows, settings, latest_day):
     return flags
 
 
-def _without_distance_flags(results, settings, latest_day):
+STANDBY_BY_UNIT = {"litre": "standby_min_litre", "kg": "standby_min_kg", "kWh": "standby_min_kwh"}
+
+
+def _no_distance_chains(results, settings):
     rows = sorted(
         (r for r in results if r.no_distance and not r.held), key=lambda r: (r.occurred_at, r.energy_event_id)
     )
     groups = []
     for row in rows:
-        if groups and (row.occurred_at.date() - groups[-1][-1].occurred_at.date()).days <= settings.window_days:
-            groups[-1].append(row)
+        for group in reversed(groups):
+            if group[-1].unit == row.unit:
+                if (row.occurred_at.date() - group[-1].occurred_at.date()).days <= settings.window_days:
+                    group.append(row)
+                    break
+                continue
         else:
             groups.append([row])
+    return groups
+
+
+def _chain_is_flag(group, settings):
+    minimum = getattr(settings, STANDBY_BY_UNIT[group[0].unit])
+    return sum(r.quantity_used for r in group) >= minimum
+
+
+def standby_notes(results, settings):
+    notes = []
+    for group in _no_distance_chains(results, settings):
+        if _chain_is_flag(group, settings):
+            continue
+        notes.append(
+            {
+                "first_day": group[0].occurred_at.date(),
+                "last_day": group[-1].occurred_at.date(),
+                "event_count": len(group),
+                "quantity": _r2(sum(r.quantity_used for r in group)),
+                "unit": group[0].unit,
+            }
+        )
+    return notes
+
+
+def _without_distance_flags(results, settings, latest_day):
     flags = []
-    for group in groups:
+    for group in _no_distance_chains(results, settings):
+        if not _chain_is_flag(group, settings):
+            continue
         first = group[0].occurred_at.date()
         last = group[-1].occurred_at.date()
         quantity = sum(r.quantity_used for r in group)
