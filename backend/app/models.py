@@ -44,6 +44,7 @@ class Vehicle(Base):
     baseline_efficiency: Mapped[float] = mapped_column(Float)
     efficiency_unit: Mapped[str] = mapped_column(String(16))
     odometer_max_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    odometer_resolution_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     capacity_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
     retired_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     retired_note: Mapped[str | None] = mapped_column(String(200), nullable=True)

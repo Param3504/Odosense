@@ -3,7 +3,7 @@ import statistics
 from bisect import bisect_left, bisect_right
 from datetime import date
 
-from app.engine.distance import choose_series, reset_times, step_distance
+from app.engine.distance import choose_series, reading_resolution, reset_times, step_distance
 from app.engine.eras import build_eras
 
 MIN_KEY = {"litre": "energy_min_litre", "kg": "energy_min_kg", "kWh": "energy_min_kwh"}
@@ -403,7 +403,8 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
             window.update(state="not_assessable", reason=reason)
         return
     distance = (low + high) / 2
-    uncertainty = (high - low) / 2
+    boundary = (high - low) / 2
+    uncertainty = boundary + reading_resolution(vehicle)
     efficiency, source = _efficiency(history, ctx["era"], settings)
     factor = 1 + settings.ev_wall_loss if window["measure_point"] in WALL_LIKE else 1
     expected = distance / efficiency * factor
@@ -413,7 +414,7 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
     window.update(
         distance_km=_round(distance),
         uncertainty_km=_round(uncertainty),
-        boundary_estimated=uncertainty > 0,
+        boundary_estimated=boundary > 0,
         expected_qty=_round(expected),
         expected_uncertainty_qty=_round(expected_uncertainty),
         efficiency=_round(efficiency),

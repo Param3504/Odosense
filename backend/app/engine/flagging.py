@@ -1,5 +1,7 @@
 from datetime import timedelta
 
+from app.engine.distance import WITHIN_ROUNDING
+
 DAY_KINDS = (
     "distance_persistent",
     "distance_cumulative",
@@ -45,7 +47,9 @@ def build_units(day_rows, intervals):
     for row in day_rows:
         if row.interval_id is not None:
             continue
-        counting = bool(row.counts_for_persistence)
+        counting = bool(row.counts_for_persistence) or (
+            getattr(row, "reason", None) == WITHIN_ROUNDING and row.state in ("ok", "energy_pending")
+        )
         state = row.state
         if counting:
             state = "gap" if row.state == "gap" else "ok"

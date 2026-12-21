@@ -114,6 +114,13 @@ NOTE_REGISTER = (
         "action": None,
     },
     {
+        "kind": "odometer_resolution",
+        "edge_case": "EC-062",
+        "checks_key": "odometer_resolution",
+        "section": "Checks, Odometer resolution",
+        "action": None,
+    },
+    {
         "kind": "not_fully_checked",
         "edge_case": "EC-069",
         "checks_key": None,

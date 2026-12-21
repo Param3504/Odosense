@@ -1,7 +1,14 @@
 from dataclasses import dataclass
 from datetime import datetime
 
-from app.engine.distance import _group_trips, _odometer_distance, _primary, choose_series, reset_times
+from app.engine.distance import (
+    _group_trips,
+    _odometer_distance,
+    _primary,
+    choose_series,
+    reading_resolution,
+    reset_times,
+)
 
 
 @dataclass(frozen=True)
@@ -24,7 +31,7 @@ def _span(grouped, source_map, vehicle, settings, first, second):
         "gps": primary["gps_km"],
         "full": primary["coverage"] == "all_movement",
         "wrapped": wrapped,
-        "tol": max(settings.tol_abs_km, settings.tol_pct * abs(raw)),
+        "tol": max(settings.tol_abs_km, settings.tol_pct * abs(raw)) + reading_resolution(vehicle),
     }
 
 

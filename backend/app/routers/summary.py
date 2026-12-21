@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.auth import current_owner
 from app.config import load_settings
 from app.db import get_session
-from app.engine.distance import is_compared
+from app.engine.distance import WITHIN_ROUNDING, is_compared
 from app.engine.money import price_in_force
 from app.freshness import counted, latest_counted
 from app.models import (
@@ -167,7 +167,7 @@ def _not_compared(rows, outside_ids):
 def _empty_split():
     return {
         "on_gap_days": {"days": 0, "km": None, "settling_days": 0, "fleet_held_days": 0},
-        "within_tolerance": {"days": 0, "km": None},
+        "within_tolerance": {"days": 0, "km": None, "of_which_rounding_km": None},
         "learning": {"days": 0, "km": None},
     }
 
@@ -194,6 +194,8 @@ def _distance_block(rows, counted_intervals, members, outside_ids):
         part = {"gap": "on_gap_days", "calibrating": "learning"}.get(state, "within_tolerance")
         split[part]["days"] += days
         split[part]["km"] = _add(split[part]["km"], unit.unexplained_km)
+        if part == "within_tolerance" and unit.reason == WITHIN_ROUNDING:
+            split[part]["of_which_rounding_km"] = _add(split[part]["of_which_rounding_km"], unit.unexplained_km)
         if part == "on_gap_days":
             split[part]["settling_days"] += sum(1 for r in unit_rows if r.settling)
             split[part]["fleet_held_days"] += sum(1 for r in unit_rows if r.fleet_hold is not None)
@@ -202,6 +204,8 @@ def _distance_block(rows, counted_intervals, members, outside_ids):
     if compared_days:
         for part in split.values():
             part["km"] = _round(part["km"] or 0.0)
+        within = split["within_tolerance"]
+        within["of_which_rounding_km"] = _round(within["of_which_rounding_km"] or 0.0)
     sources = sorted({r.trip_source for r in rows if r.trip_source} | {i.trip_source for i in counted_intervals if i.trip_source})
     coverages = [r.coverage for r in rows if r.coverage != "none"]
     odometer = next((r.odometer_source for r in reversed(rows) if r.odometer_source), None)
@@ -235,7 +239,8 @@ def _total_distance(blocks):
             total[key] = _add(total[key], block[key])
         for name, part in block["split"].items():
             for field, value in part.items():
-                split[name][field] = _add(split[name][field], value) if field == "km" else split[name][field] + value
+                is_km = field.endswith("km")
+                split[name][field] = _add(split[name][field], value) if is_km else split[name][field] + value
         days += block["not_compared"]["days"]
         km += block["not_compared"]["gps_km"]
         for reason in block["not_compared"]["reasons"]:
@@ -244,7 +249,9 @@ def _total_distance(blocks):
     for key in ("gps_km", "odometer_km", "unexplained_km", "gps_exceeds_odometer_km"):
         total[key] = _round(total[key])
     for part in split.values():
-        part["km"] = _round(part["km"])
+        for field in part:
+            if field.endswith("km"):
+                part[field] = _round(part[field])
     total["split"] = split
     total["not_compared"] = {"days": days, "gps_km": _round(km), "reasons": _reason_rows(reasons)}
     return total

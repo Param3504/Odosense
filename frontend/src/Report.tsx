@@ -786,7 +786,16 @@ export default function Report({
               reload={reload}
             />
           ))}
-          <h3>Fuel type not checked</h3>
+          <h3>Odometer resolution</h3>
+        {report.checks.odometer_resolution.length === 0 && <p className="note">Recorded for every car with readings.</p>}
+        {report.checks.odometer_resolution.map((o) => (
+          <p key={o.vehicle_id}>
+            {o.registration}
+            <Unchecked id={o.vehicle_id} />: {o.text}
+            {o.suggestion ? `. ${o.suggestion}` : ""}
+          </p>
+        ))}
+        <h3>Fuel type not checked</h3>
           {report.checks.fuel_type_unchecked.length === 0 && <p className="note">Checked for every fill.</p>}
           {report.checks.fuel_type_unchecked.map((f) => (
             <p key={f.vehicle_id}>

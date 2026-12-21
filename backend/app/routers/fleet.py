@@ -22,7 +22,7 @@ from app.engine.explain import (
     steady_line,
 )
 from app.config import load_settings
-from app.freshness import counted_by_source, ignored_counts
+from app.freshness import counted, counted_by_source, ignored_counts
 from app.models import (
     BaselineCheck,
     DailyReconciliation,
@@ -397,6 +397,46 @@ def _readings_held(session: Session, owner: Owner, vehicles: list) -> list:
     return held
 
 
+RESOLUTION_STEPS_KM = (100, 10, 5)
+RESOLUTION_MIN_READINGS = 8
+
+
+def _odometer_resolution(session: Session, owner: Owner, vehicles: list, as_of: date) -> list:
+    readings = {}
+    retired = {v.id: v.retired_on for v in vehicles}
+    for vehicle_id, recorded_at, km in session.execute(
+        select(OdometerReading.vehicle_id, OdometerReading.recorded_at, OdometerReading.reading_km).where(
+            OdometerReading.owner_id == owner.id
+        )
+    ):
+        if counted(recorded_at, retired.get(vehicle_id), as_of):
+            readings.setdefault(vehicle_id, []).append(km)
+    found = []
+    for vehicle in vehicles:
+        mine = readings.get(vehicle.id, [])
+        if vehicle.odometer_resolution_km is not None or not mine:
+            continue
+        step = None
+        if len(mine) >= RESOLUTION_MIN_READINGS:
+            step = next((s for s in RESOLUTION_STEPS_KM if all(km % s == 0 for km in mine)), None)
+        suggestion = None
+        if step is not None:
+            suggestion = (
+                f"readings of {vehicle.registration} are all multiples of {step} km; record the "
+                "resolution to allow for rounding"
+            )
+        found.append(
+            {
+                "vehicle_id": vehicle.id,
+                "registration": vehicle.registration,
+                "text": "odometer readings assumed exact",
+                "suggested_step_km": step,
+                "suggestion": suggestion,
+            }
+        )
+    return found
+
+
 def _standby_notes(session: Session, owner: Owner, vehicles: list, settings, start, end) -> list:
     registrations = {v.id: v.registration for v in vehicles}
     rows = session.scalars(
@@ -688,6 +728,9 @@ def fleet_report(
             "implausible_trips": _implausible_trips(session, owner, vehicles),
             "fills_held": _fills_held(session, owner, vehicles),
             "registration_matches_held": _registration_matches_held(session, owner),
+            "odometer_resolution": _odometer_resolution(
+                session, owner, vehicles, date.fromisoformat(freshness["as_of"])
+            ),
         },
         "headline": {
             "week_start": None,

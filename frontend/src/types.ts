@@ -344,6 +344,13 @@ export type FuelTypeUnchecked = {
 
 export type Checks = {
   fills_held: FillHeld[];
+  odometer_resolution: {
+    vehicle_id: number;
+    registration: string;
+    text: string;
+    suggested_step_km: number | null;
+    suggestion: string | null;
+  }[];
   fill_inside_trip: FillInsideTrip[];
   registration_matches_held: RegistrationMatchHeld[];
   fuel_type_unchecked: FuelTypeUnchecked[];
@@ -408,7 +415,7 @@ export type SummaryDistance = {
   gps_exceeds_odometer_km: number | null;
   split: {
     on_gap_days: SplitPart & { settling_days: number; fleet_held_days: number };
-    within_tolerance: SplitPart;
+    within_tolerance: SplitPart & { of_which_rounding_km: number | null };
     learning: SplitPart;
   };
   not_compared: { days: number; gps_km: number; reasons: { why: string; days: number; gps_km: number }[] };

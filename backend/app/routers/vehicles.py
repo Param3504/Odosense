@@ -40,6 +40,7 @@ SETTLING_LABEL = "data may still arrive"
 class VehiclePatch(BaseModel):
     odometer_max_km: float | None = Field(default=None, gt=0)
     capacity_qty: float | None = Field(default=None, gt=0)
+    odometer_resolution_km: float | None = Field(default=None, gt=0, le=1000)
 
 
 class RetireBody(BaseModel):
@@ -92,6 +93,7 @@ def shape(v: Vehicle) -> dict:
         "baseline_efficiency": v.baseline_efficiency,
         "efficiency_unit": v.efficiency_unit,
         "odometer_max_km": v.odometer_max_km,
+        "odometer_resolution_km": v.odometer_resolution_km,
         "capacity_qty": v.capacity_qty,
         "capacity_unit": UNIT_FOR_EFFICIENCY.get(v.efficiency_unit),
         "retired_on": v.retired_on.isoformat() if v.retired_on else None,
@@ -301,6 +303,8 @@ def patch_vehicle(
         vehicle.odometer_max_km = body.odometer_max_km
     if "capacity_qty" in body.model_fields_set:
         vehicle.capacity_qty = body.capacity_qty
+    if "odometer_resolution_km" in body.model_fields_set:
+        vehicle.odometer_resolution_km = body.odometer_resolution_km
     session.commit()
     rebuild(session, owner.id, {vehicle.id}, None, now_ist(), "data_changed")
     return shape(vehicle)

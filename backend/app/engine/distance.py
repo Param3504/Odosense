@@ -8,10 +8,15 @@ from app.timeutil import day_start
 RESET_KINDS = ("odometer_reset", "ownership_change")
 SERIES_ORDER = ("chip", "manual", "import")
 COVERAGE_RANK = {"all_movement": 0, "paid_only": 1}
+WITHIN_ROUNDING = "within_reading_rounding"
 
 
 def _round(value):
     return None if value is None else round(value, 3)
+
+
+def reading_resolution(vehicle):
+    return getattr(vehicle, "odometer_resolution_km", None) or 0.0
 
 
 def choose_series(readings):
@@ -190,6 +195,13 @@ def _baseline(ratios, end_day, settings):
     return statistics.median(eligible)
 
 
+def _allow_rounding(unit, result, over_km):
+    if over_km > unit["tol"] + unit["res"]:
+        return False
+    result.update(state="ok", problem="none", reason=WITHIN_ROUNDING)
+    return True
+
+
 def _finalize(unit, ratios, seen_days, settings, steady_ratio=None):
     result = {
         "state": "ok",
@@ -206,9 +218,15 @@ def _finalize(unit, ratios, seen_days, settings, steady_ratio=None):
         result.update(state="problem", problem="odometer_backward", odo_km=None)
         return result
     if kind == "stalled":
+        if _allow_rounding(unit, result, unit["gps_km"] - unit["odo_km"]):
+            result.update(unexplained_km=0.0, excess_km=0.0)
+            return result
         result.update(state="problem", problem="odometer_stalled")
         return result
     if kind == "exceeds":
+        if _allow_rounding(unit, result, unit["surplus"]):
+            result.update(unexplained_km=0.0, excess_km=0.0)
+            return result
         result.update(
             state="problem",
             problem="gps_exceeds_odometer",
@@ -228,11 +246,11 @@ def _finalize(unit, ratios, seen_days, settings, steady_ratio=None):
                 result.update(state="gap", problem="tracker_offline")
             elif not seen_days:
                 result["reason"] = result["reason"] or "cause_unknown"
-                if unexplained > tol:
+                if unexplained > tol and not _allow_rounding(unit, result, unexplained):
                     result.update(state="gap", problem="gps_shortfall")
             else:
                 result["reason"] = result["reason"] or "tracker_online_no_trips"
-                if unexplained > tol:
+                if unexplained > tol and not _allow_rounding(unit, result, unexplained):
                     result.update(state="gap", problem="gps_shortfall")
         return result
     if coverage == "paid_only":
@@ -242,7 +260,7 @@ def _finalize(unit, ratios, seen_days, settings, steady_ratio=None):
             return result
         excess = unexplained - ratio * odo
         result["excess_km"] = excess
-        if excess > tol:
+        if excess > tol and not _allow_rounding(unit, result, excess):
             result.update(state="gap", problem="gps_shortfall")
         return result
     excess = unexplained
@@ -250,7 +268,7 @@ def _finalize(unit, ratios, seen_days, settings, steady_ratio=None):
         excess = max(0.0, unexplained - steady_ratio * odo)
         result["steady_ratio"] = steady_ratio
     result["excess_km"] = excess
-    if excess > tol:
+    if excess > tol and not _allow_rounding(unit, result, excess):
         result.update(state="gap", problem="gps_shortfall")
     return result
 
@@ -342,6 +360,7 @@ def build_days(
             "odo_km": odo,
             "wrap": wrap,
             "backward": backward,
+            "res": reading_resolution(vehicle),
         }
         _assess(unit, grouped, source_map, settings)
         units.append(unit)
@@ -370,7 +389,7 @@ def build_days(
                 trip_source=unit["trip_source"],
                 crosscheck_km=unit["crosscheck"],
                 steady_ratio=verdict["steady_ratio"],
-                counts_for_persistence=verdict["state"] in ("ok", "gap"),
+                counts_for_persistence=verdict["state"] in ("ok", "gap") and verdict["reason"] != WITHIN_ROUNDING,
             )
             continue
         index = len(intervals)

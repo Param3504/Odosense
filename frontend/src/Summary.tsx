@@ -50,6 +50,9 @@ function DistanceCell({ distance }: { distance: SummaryDistance }) {
         <ul>
           <li>on gap days {km(split.on_gap_days.km)}</li>
           <li>within the daily tolerance {km(split.within_tolerance.km)}</li>
+          {split.within_tolerance.of_which_rounding_km !== null && split.within_tolerance.of_which_rounding_km > 0 && (
+            <li>of which allowed for reading rounding {km(split.within_tolerance.of_which_rounding_km)}</li>
+          )}
           {split.learning.days > 0 && <li>learning {km(split.learning.km)}</li>}
         </ul>
       )}
