@@ -127,7 +127,7 @@ export function FillHeldRow({ row, token, reload }: { row: FillHeld; token: stri
         )}
       </td>
       <td>
-        {show(row.capacity_qty)} {row.unit}
+        {row.capacity_qty === null ? "not recorded" : `${row.capacity_qty} ${row.unit}`}
       </td>
       <td>
         <p>{row.text}</p>

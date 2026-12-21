@@ -38,12 +38,12 @@ function whyWindow(why: string): string {
   return WINDOW_WHY[why] ?? why.replace(/_/g, " ");
 }
 
-function DistanceCell({ distance }: { distance: SummaryDistance }) {
+function DistanceCell({ distance, days }: { distance: SummaryDistance; days: string }) {
   const { split, not_compared } = distance;
   return (
     <div>
       <p>
-        Compared over {distance.compared_days} days: GPS {km(distance.gps_km)}, odometer {km(distance.odometer_km)},
+        Compared over {distance.compared_days} {days}: GPS {km(distance.gps_km)}, odometer {km(distance.odometer_km)},
         unexplained {km(distance.unexplained_km)}
       </p>
       {distance.unexplained_km !== null && (
@@ -62,12 +62,12 @@ function DistanceCell({ distance }: { distance: SummaryDistance }) {
       {not_compared.days > 0 && (
         <>
           <p>
-            not compared: {not_compared.gps_km} km GPS on {not_compared.days} days
+            not compared: {not_compared.gps_km} km GPS on {not_compared.days} {days}
           </p>
           <ul>
             {not_compared.reasons.map((r) => (
               <li key={r.why}>
-                {r.gps_km} km GPS on {r.days} days: {NOT_COMPARED_WHY[r.why] ?? r.why}
+                {r.gps_km} km GPS on {r.days} {days}: {NOT_COMPARED_WHY[r.why] ?? r.why}
               </li>
             ))}
           </ul>
@@ -152,7 +152,7 @@ function CarRow({ car }: { car: SummaryCar }) {
         {car.retired_on && <span className="badge"> retired on {car.retired_on}</span>}
       </td>
       <td>
-        <DistanceCell distance={distance} />
+        <DistanceCell distance={distance} days="days" />
         {distance.includes_empty_running && <p>includes empty running to pickups</p>}
         {distance.ratio_covered_km !== null && <p>the confirmed ratio covers {distance.ratio_covered_km} km</p>}
         {car.watch.map((w) => (
@@ -285,7 +285,7 @@ export default function Summary({ token, version }: { token: string; version: Fl
                 <tr>
                   <td>All cars ({data.totals.cars})</td>
                   <td>
-                    <DistanceCell distance={data.totals} />
+                    <DistanceCell distance={data.totals} days="car-days" />
                   </td>
                   <td>
                     <EnergyLines entries={data.totals.energy} />
