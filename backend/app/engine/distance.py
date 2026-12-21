@@ -255,6 +255,38 @@ def _finalize(unit, ratios, seen_days, settings, steady_ratio=None):
     return result
 
 
+def is_compared(unexplained_km, gps_surplus_km, problem):
+    return problem != "implausible_trip" and (unexplained_km is not None or gps_surplus_km is not None)
+
+
+def set_apart_km(days, intervals, trips, sources):
+    source_map = {s.name: s for s in sources}
+    grouped = _group_trips(trips)
+    windows = [
+        (i["start_at"], i["end_at"])
+        for i in intervals
+        if is_compared(i["unexplained_km"], i["gps_surplus_km"], i["problem"])
+    ]
+    windows += [
+        (r["window_start"], r["window_end"])
+        for r in days
+        if r["interval_index"] is None
+        and is_compared(r["unexplained_km"], r["gps_surplus_km"], r["problem"])
+    ]
+    for row in days:
+        start = day_start(row["day"])
+        end = day_start(row["day"] + timedelta(days=1))
+        primary = _primary(grouped, source_map, start, end)
+        inside = 0.0
+        if primary["source"] is not None:
+            group = grouped[primary["source"]]
+            for first, last in windows:
+                low, high = max(first, start), min(last, end)
+                if low < high:
+                    inside += sum(_clip(t, low, high) for t in _inside(group, low, high))
+        row["gps_apart_km"] = _round(max(0.0, primary["gps_km"] - inside))
+
+
 def build_days(
     readings, trips, sources, device_seen, events, vehicle, settings, span, steady_ratio=None, series=None
 ):

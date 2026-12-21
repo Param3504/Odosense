@@ -2,12 +2,13 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth import current_owner
 from app.config import load_settings
 from app.db import get_session
+from app.engine.distance import is_compared
 from app.models import (
     DailyReconciliation,
     EnergyEvent,
@@ -19,6 +20,7 @@ from app.models import (
     Vehicle,
 )
 from app.routers.fleet import STATES, _freshness, _report_lag
+from app.services.rebuild import _distance_view
 from app.timeutil import now_ist
 
 router = APIRouter()
@@ -26,6 +28,7 @@ router = APIRouter()
 PERIODS = {"week": 7, "month": 30}
 MAX_RANGE_DAYS = 366
 JUDGED_STATES = ("ok", "gap", "uncertain")
+APART_FLOOR_KM = 0.005
 
 
 def _round(value):
@@ -47,27 +50,23 @@ def _resolve(session: Session, owner: Owner, period, start, end):
         return "range", start, end
     name = period or "week"
     if end is None:
-        end = session.scalar(
-            select(func.max(DailyReconciliation.day)).where(
-                DailyReconciliation.owner_id == owner.id, DailyReconciliation.state != "no_data"
-            )
-        ) or session.scalar(
-            select(func.max(DailyReconciliation.day)).where(DailyReconciliation.owner_id == owner.id)
-        )
+        end = _default_end(session, owner)
     if end is None:
         return name, None, None
     return name, end - timedelta(days=PERIODS[name] - 1), end
 
 
-def _days_block(rows, days_in_period):
+def _days_block(rows, days_in_period, counted_intervals):
     by_state = {state: 0 for state in STATES}
     problems = defaultdict(int)
     for r in rows:
         by_state[r.state] = by_state.get(r.state, 0) + 1
         if r.problem and r.problem != "none":
             problems[r.problem] += 1
-    judged = by_state["ok"] + by_state["gap"]
-    not_judged = len(rows) - judged
+    judged = sum(1 for r in rows if _distance_view(r.state, r.problem)[0] in ("ok", "gap"))
+    judged_intervals = {i.id for i in counted_intervals if i.state in ("ok", "gap")}
+    judged_in_interval = sum(1 for r in rows if r.state == "interval" and r.interval_id in judged_intervals)
+    not_judged = len(rows) - judged - judged_in_interval
     return {
         "with_rows": len(rows),
         "no_row": days_in_period - len(rows),
@@ -79,10 +78,11 @@ def _days_block(rows, days_in_period):
         "trip_excluded": sum(1 for r in rows if r.reason == "trip_excluded"),
         "fleet_held": sum(1 for r in rows if r.fleet_hold is not None),
         "revised": sum(1 for r in rows if r.revision_count > 0),
+        "judged": judged,
+        "judged_in_interval": judged_in_interval,
         "not_judged": not_judged,
         "caveat": (
-            f"{not_judged} of {len(rows)} days were not judged (no data, interval, calibrating or "
-            "problem); they are not counted as ok."
+            f"{not_judged} of {len(rows)} days were not judged for distance; they are not counted as ok."
             if not_judged
             else None
         ),
@@ -95,51 +95,191 @@ def _add(total, value):
     return (total or 0.0) + value
 
 
-def _distance_block(rows, counted_intervals):
-    figures = {"gps_km": None, "odometer_km": None, "unexplained_km": None, "gps_exceeds_odometer_km": None}
+def _why_apart(row):
+    if row.problem == "implausible_trip":
+        return "trip_waiting"
+    if row.problem == "odometer_backward":
+        return "odometer_went_back"
+    if row.problem == "odometer_stalled":
+        return "odometer_did_not_move"
+    if row.reason == "reset_boundary":
+        return "odometer_reset"
+    return "no_reading"
+
+
+def _reason_rows(reasons):
+    return [
+        {"why": why, "days": found["days"], "gps_km": _round(found["gps_km"])}
+        for why, found in sorted(reasons.items())
+    ]
+
+
+def _not_compared(rows, outside_ids):
+    reasons = defaultdict(lambda: {"days": 0, "gps_km": 0.0})
+    days = 0
+    total = 0.0
     for r in rows:
-        if r.interval_id is not None:
-            continue
-        figures["gps_km"] = _add(figures["gps_km"], r.gps_km)
-        figures["odometer_km"] = _add(figures["odometer_km"], r.odo_km)
-        figures["unexplained_km"] = _add(figures["unexplained_km"], r.unexplained_km)
-        figures["gps_exceeds_odometer_km"] = _add(figures["gps_exceeds_odometer_km"], r.gps_surplus_km)
+        apart = r.gps_apart_km or 0.0
+        parts = [(_why_apart(r), apart)]
+        if r.interval_id in outside_ids:
+            parts.append(("reading_after_period", (r.gps_km or 0.0) - apart))
+        counted = [(why, km) for why, km in parts if km > APART_FLOOR_KM]
+        for why, km in counted:
+            reasons[why]["days"] += 1
+            reasons[why]["gps_km"] += km
+            total += km
+        days += 1 if counted else 0
+    return {"days": days, "gps_km": _round(total), "reasons": _reason_rows(reasons)}
+
+
+def _empty_split():
+    return {
+        "on_gap_days": {"days": 0, "km": None, "settling_days": 0, "fleet_held_days": 0},
+        "within_tolerance": {"days": 0, "km": None},
+        "learning": {"days": 0, "km": None},
+    }
+
+
+def _distance_block(rows, counted_intervals, members, outside_ids):
+    units = []
+    for r in rows:
+        if r.interval_id is None and is_compared(r.unexplained_km, r.gps_surplus_km, r.problem):
+            units.append((r, 1, [r]))
     for i in counted_intervals:
-        figures["gps_km"] = _add(figures["gps_km"], i.gps_km)
-        figures["odometer_km"] = _add(figures["odometer_km"], i.odo_km)
-        figures["unexplained_km"] = _add(figures["unexplained_km"], i.unexplained_km)
-        figures["gps_exceeds_odometer_km"] = _add(figures["gps_exceeds_odometer_km"], i.gps_surplus_km)
+        if is_compared(i.unexplained_km, i.gps_surplus_km, i.problem):
+            units.append((i, i.days, members.get(i.id, [])))
+    figures = {"gps_km": None, "odometer_km": None, "unexplained_km": None, "gps_exceeds_odometer_km": None}
+    split = _empty_split()
+    compared_days = 0
+    ratio_km = None
+    for unit, days, unit_rows in units:
+        compared_days += days
+        figures["gps_km"] = _add(figures["gps_km"], unit.gps_km)
+        figures["odometer_km"] = _add(figures["odometer_km"], unit.odo_km)
+        figures["unexplained_km"] = _add(figures["unexplained_km"], unit.unexplained_km)
+        figures["gps_exceeds_odometer_km"] = _add(figures["gps_exceeds_odometer_km"], unit.gps_surplus_km)
+        state = _distance_view(unit.state, unit.problem)[0]
+        part = {"gap": "on_gap_days", "calibrating": "learning"}.get(state, "within_tolerance")
+        split[part]["days"] += days
+        split[part]["km"] = _add(split[part]["km"], unit.unexplained_km)
+        if part == "on_gap_days":
+            split[part]["settling_days"] += sum(1 for r in unit_rows if r.settling)
+            split[part]["fleet_held_days"] += sum(1 for r in unit_rows if r.fleet_hold is not None)
+        if unit.steady_ratio is not None and unit.unexplained_km is not None and unit.excess_km is not None:
+            ratio_km = _add(ratio_km, unit.unexplained_km - unit.excess_km)
+    if compared_days:
+        for part in split.values():
+            part["km"] = _round(part["km"] or 0.0)
     sources = sorted({r.trip_source for r in rows if r.trip_source} | {i.trip_source for i in counted_intervals if i.trip_source})
     coverages = [r.coverage for r in rows if r.coverage != "none"]
     odometer = next((r.odometer_source for r in reversed(rows) if r.odometer_source), None)
     return {
+        "compared_days": compared_days,
         **{k: _round(v) for k, v in figures.items()},
+        "split": split,
+        "not_compared": _not_compared(rows, outside_ids),
+        "includes_empty_running": any(unit.coverage == "paid_only" for unit, _, _ in units),
+        "ratio_covered_km": _round(ratio_km),
         "trip_sources": sources,
         "odometer_source": odometer,
         "coverage": coverages[-1] if coverages else "none",
     }
 
 
-def _energy_entries(windows):
+def _total_distance(blocks):
+    total = {
+        "compared_days": sum(b["compared_days"] for b in blocks),
+        "gps_km": None,
+        "odometer_km": None,
+        "unexplained_km": None,
+        "gps_exceeds_odometer_km": None,
+    }
+    split = _empty_split()
+    reasons = defaultdict(lambda: {"days": 0, "gps_km": 0.0})
+    days = 0
+    km = 0.0
+    for block in blocks:
+        for key in ("gps_km", "odometer_km", "unexplained_km", "gps_exceeds_odometer_km"):
+            total[key] = _add(total[key], block[key])
+        for name, part in block["split"].items():
+            for field, value in part.items():
+                split[name][field] = _add(split[name][field], value) if field == "km" else split[name][field] + value
+        days += block["not_compared"]["days"]
+        km += block["not_compared"]["gps_km"]
+        for reason in block["not_compared"]["reasons"]:
+            reasons[reason["why"]]["days"] += reason["days"]
+            reasons[reason["why"]]["gps_km"] += reason["gps_km"]
+    for key in ("gps_km", "odometer_km", "unexplained_km", "gps_exceeds_odometer_km"):
+        total[key] = _round(total[key])
+    for part in split.values():
+        part["km"] = _round(part["km"])
+    total["split"] = split
+    total["not_compared"] = {"days": days, "gps_km": _round(km), "reasons": _reason_rows(reasons)}
+    return total
+
+
+def _is_judged(window, closed_ids):
+    if window.expected_qty is None:
+        return False
+    if window.state == "netted":
+        return window.netted_with_id in closed_ids
+    return window.state in JUDGED_STATES
+
+
+def _why_not_judged(window):
+    if window.state == "netted":
+        return "netted_partner_outside"
+    return window.reason or window.state
+
+
+def _energy_figures(windows, closed_ids):
+    judged = [w for w in windows if _is_judged(w, closed_ids)]
+    left = [w for w in windows if not _is_judged(w, closed_ids)]
+    reasons = defaultdict(lambda: {"windows": 0, "qty": 0.0})
+    for w in left:
+        reasons[_why_not_judged(w)]["windows"] += 1
+        reasons[_why_not_judged(w)]["qty"] += w.used_qty or 0
+    unconfirmed = sum(w.gap_qty for w in judged if w.state == "uncertain" and (w.gap_qty or 0) > 0)
+    return {
+        "used_qty": _round(sum(w.used_qty or 0 for w in judged)) if judged else None,
+        "expected_qty": _round(sum(w.expected_qty for w in judged)) if judged else None,
+        "gap_qty": _round(sum(w.gap_qty or 0 for w in judged)) if judged else None,
+        "gap_unconfirmed_qty": _round(unconfirmed) if judged else None,
+        "windows_judged": len(judged),
+        "windows_not_judged": len(left),
+        "not_judged_qty": _round(sum(w.used_qty or 0 for w in left)),
+        "not_judged": [
+            {"why": why, "windows": found["windows"], "qty": _round(found["qty"])}
+            for why, found in sorted(reasons.items())
+        ],
+    }
+
+
+def _key(item):
+    return (item.energy_type, item.unit, item.measure_point)
+
+
+def _key_order(key):
+    return tuple(str(p) for p in key)
+
+
+def _energy_entries(closed, opened):
+    closed_ids = {w.id for w in closed}
     groups = defaultdict(list)
-    for w in windows:
-        groups[(w.energy_type, w.unit, w.measure_point)].append(w)
+    for w in closed:
+        groups[_key(w)].append(w)
+    for w in opened:
+        groups.setdefault(_key(w), [])
     entries = []
-    for (energy_type, unit, point), members in sorted(groups.items(), key=lambda kv: tuple(str(p) for p in kv[0])):
-        judged = [w for w in members if w.state in JUDGED_STATES and w.expected_qty is not None]
-        left = [w for w in members if w not in judged]
+    for key in sorted(groups, key=_key_order):
+        members = groups[key]
         sources = {w.efficiency_source for w in members if w.efficiency_source}
         entries.append(
             {
-                "energy_type": energy_type,
-                "unit": unit,
-                "measure_point": point,
-                "used_qty": _round(sum(w.used_qty or 0 for w in members)),
-                "expected_qty": _round(sum(w.expected_qty for w in judged)),
-                "gap_qty": _round(sum(w.gap_qty or 0 for w in judged)),
-                "windows_judged": len(judged),
-                "windows_not_judged": len(left),
-                "not_judged_qty": _round(sum(w.used_qty or 0 for w in left)),
+                "energy_type": key[0],
+                "unit": key[1],
+                "measure_point": key[2],
+                **_energy_figures(members, closed_ids),
                 "efficiency_source": (next(iter(sources)) if len(sources) == 1 else ("mixed" if sources else None)),
                 "is_estimate": any(w.is_estimate for w in members),
             }
@@ -166,6 +306,7 @@ def _window_row(w):
 
 def _merge_energy(entries):
     merged = {}
+    reasons = defaultdict(lambda: defaultdict(lambda: {"windows": 0, "qty": 0.0}))
     for e in entries:
         key = (e["energy_type"], e["unit"], e["measure_point"])
         if key not in merged:
@@ -173,24 +314,43 @@ def _merge_energy(entries):
                 "energy_type": e["energy_type"],
                 "unit": e["unit"],
                 "measure_point": e["measure_point"],
-                "used_qty": 0.0,
-                "expected_qty": 0.0,
-                "gap_qty": 0.0,
+                "used_qty": None,
+                "expected_qty": None,
+                "gap_qty": None,
+                "gap_unconfirmed_qty": None,
                 "windows_judged": 0,
                 "windows_not_judged": 0,
                 "not_judged_qty": 0.0,
             }
-        for field in ("used_qty", "expected_qty", "gap_qty", "not_judged_qty"):
-            merged[key][field] += e[field]
+        for field in ("used_qty", "expected_qty", "gap_qty", "gap_unconfirmed_qty", "not_judged_qty"):
+            merged[key][field] = _add(merged[key][field], e[field])
         merged[key]["windows_judged"] += e["windows_judged"]
         merged[key]["windows_not_judged"] += e["windows_not_judged"]
+        for reason in e["not_judged"]:
+            reasons[key][reason["why"]]["windows"] += reason["windows"]
+            reasons[key][reason["why"]]["qty"] += reason["qty"]
     result = []
-    for key in sorted(merged, key=lambda k: tuple(str(p) for p in k)):
+    for key in sorted(merged, key=_key_order):
         entry = merged[key]
-        for field in ("used_qty", "expected_qty", "gap_qty", "not_judged_qty"):
+        for field in ("used_qty", "expected_qty", "gap_qty", "gap_unconfirmed_qty", "not_judged_qty"):
             entry[field] = _round(entry[field])
+        entry["not_judged"] = [
+            {"why": why, "windows": found["windows"], "qty": _round(found["qty"])}
+            for why, found in sorted(reasons[key].items())
+        ]
         result.append(entry)
     return result
+
+
+def _default_end(session: Session, owner: Owner):
+    return session.scalar(
+        select(func.max(DailyReconciliation.day)).where(
+            DailyReconciliation.owner_id == owner.id,
+            or_(DailyReconciliation.state != "no_data", DailyReconciliation.gps_apart_km > APART_FLOOR_KM),
+        )
+    ) or session.scalar(
+        select(func.max(DailyReconciliation.day)).where(DailyReconciliation.owner_id == owner.id)
+    )
 
 
 @router.get("/fleet/summary")
@@ -213,7 +373,7 @@ def fleet_summary(
         "freshness": freshness,
         "report_lag": lag,
         "cars": [],
-        "totals": {"cars": 0, "gps_km": None, "odometer_km": None, "unexplained_km": None, "energy": []},
+        "totals": {"cars": 0, **_total_distance([]), "energy": []},
     }
     if first is None:
         return base
@@ -261,6 +421,7 @@ def fleet_summary(
         if first <= occurred.date() <= last:
             held[vehicle_id] += 1
     flags = defaultdict(lambda: {"flag": 0, "watch": 0, "held": 0})
+    watch = defaultdict(list)
     for f in session.scalars(
         select(Flag).where(
             Flag.owner_id == owner.id,
@@ -268,9 +429,18 @@ def fleet_summary(
             Flag.first_as_of <= last,
             Flag.last_as_of >= first,
         )
+        .order_by(Flag.first_as_of, Flag.id)
     ):
         if f.tier == "watch":
             flags[f.vehicle_id]["watch"] += 1
+            watch[f.vehicle_id].append(
+                {
+                    "flag_id": f.id,
+                    "kind": f.kind,
+                    "first_as_of": f.first_as_of.isoformat(),
+                    "running_km": (f.facts or {}).get("running_km"),
+                }
+            )
         elif f.suppressed_by_notice:
             flags[f.vehicle_id]["held"] += 1
         else:
@@ -284,7 +454,6 @@ def fleet_summary(
     )
     learning_days = int(settings.learning_days)
     cars = []
-    totals = {"gps_km": None, "odometer_km": None, "unexplained_km": None}
     all_entries = []
     for vehicle in session.scalars(
         select(Vehicle).where(Vehicle.owner_id == owner.id).order_by(Vehicle.registration, Vehicle.id)
@@ -294,11 +463,18 @@ def fleet_summary(
             continue
         counted = [i for i in intervals.get(vehicle.id, []) if first <= i.end_day <= last]
         outside = [i for i in intervals.get(vehicle.id, []) if i.end_day > last]
-        distance = _distance_block(mine, counted)
-        entries = _energy_entries(windows.get(vehicle.id, []))
+        members = defaultdict(list)
+        if counted:
+            for r in session.scalars(
+                select(DailyReconciliation).where(
+                    DailyReconciliation.owner_id == owner.id,
+                    DailyReconciliation.interval_id.in_([i.id for i in counted]),
+                )
+            ):
+                members[r.interval_id].append(r)
+        distance = _distance_block(mine, counted, members, {i.id for i in outside})
+        entries = _energy_entries(windows.get(vehicle.id, []), open_windows.get(vehicle.id, []))
         all_entries.extend(entries)
-        for key, field in (("gps_km", "gps_km"), ("odometer_km", "odometer_km"), ("unexplained_km", "unexplained_km")):
-            totals[key] = _add(totals[key], distance[field])
         cars.append(
             {
                 "vehicle_id": vehicle.id,
@@ -307,7 +483,7 @@ def fleet_summary(
                 "retired_on": vehicle.retired_on.isoformat() if vehicle.retired_on else None,
                 "learning": days_of_data.get(vehicle.id, 0) < learning_days,
                 "days_of_data": days_of_data.get(vehicle.id, 0),
-                "days": _days_block(mine, days_in_period),
+                "days": _days_block(mine, days_in_period, counted),
                 "distance": distance,
                 "intervals": [
                     {
@@ -334,14 +510,13 @@ def fleet_summary(
                 ],
                 "events_held": held.get(vehicle.id, 0),
                 "flags": dict(flags[vehicle.id]),
+                "watch": watch.get(vehicle.id, []),
             }
         )
     base["cars"] = cars
     base["totals"] = {
         "cars": len(cars),
-        "gps_km": _round(totals["gps_km"]),
-        "odometer_km": _round(totals["odometer_km"]),
-        "unexplained_km": _round(totals["unexplained_km"]),
+        **_total_distance([c["distance"] for c in cars]),
         "energy": _merge_energy(all_entries),
     }
     return base

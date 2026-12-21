@@ -282,6 +282,7 @@ class DailyReconciliation(Base):
     odo_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     gps_km: Mapped[float] = mapped_column(Float, default=0.0)
     gps_surplus_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    gps_apart_km: Mapped[float] = mapped_column(Float, default=0.0)
     unexplained_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     excess_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     state: Mapped[str] = mapped_column(String(16))

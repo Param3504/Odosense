@@ -1,30 +1,108 @@
 import { useEffect, useState } from "react";
 import { fetchSummary } from "./api";
-import type { FleetSummary, SummaryCar } from "./types";
+import type { FleetSummary, SummaryCar, SummaryDistance, SummaryEnergy } from "./types";
 
 function show(value: number | string | null | undefined): string {
-  return value === null || value === undefined ? "none" : String(value);
+  return value === null || value === undefined ? "not judged" : String(value);
 }
 
-function EnergyCell({ car }: { car: SummaryCar }) {
-  if (car.energy.length === 0) {
-    return <span>no energy window closed in this period</span>;
-  }
+function km(value: number | null): string {
+  return value === null ? "not judged" : `${value} km`;
+}
+
+function when(value: string | null): string {
+  return value ?? "no time recorded";
+}
+
+const NOT_COMPARED_WHY: Record<string, string> = {
+  reading_after_period: "the odometer reading covering them falls after this period",
+  trip_waiting: "a trip is waiting for your decision",
+  odometer_went_back: "the odometer went back",
+  odometer_did_not_move: "the odometer did not move",
+  odometer_reset: "the odometer was reset",
+  no_reading: "no odometer reading to compare yet",
+};
+
+const WINDOW_WHY: Record<string, string> = {
+  netted_partner_outside: "the window it is netted with is outside this period",
+};
+
+function whyWindow(why: string): string {
+  return WINDOW_WHY[why] ?? why.replace(/_/g, " ");
+}
+
+function DistanceCell({ distance }: { distance: SummaryDistance }) {
+  const { split, not_compared } = distance;
   return (
     <div>
-      {car.energy.map((e) => (
-        <p key={`${e.energy_type}-${e.unit}-${e.measure_point}`}>
-          {e.energy_type} {e.unit}
-          {e.measure_point ? ` (${e.measure_point})` : ""}: used {e.used_qty} {e.unit}, expected {e.expected_qty} {e.unit}
-          , gap {e.gap_qty} {e.unit} in {e.windows_judged} windows judged; {e.windows_not_judged} windows not judged,{" "}
-          {e.not_judged_qty} {e.unit}
-        </p>
-      ))}
+      <p>
+        Compared over {distance.compared_days} days: GPS {km(distance.gps_km)}, odometer {km(distance.odometer_km)},
+        unexplained {km(distance.unexplained_km)}
+      </p>
+      {distance.unexplained_km !== null && (
+        <ul>
+          <li>on gap days {km(split.on_gap_days.km)}</li>
+          <li>within the daily tolerance {km(split.within_tolerance.km)}</li>
+          {split.learning.days > 0 && <li>learning {km(split.learning.km)}</li>}
+        </ul>
+      )}
+      {distance.gps_exceeds_odometer_km !== null && (
+        <p>GPS above the odometer by {distance.gps_exceeds_odometer_km} km</p>
+      )}
+      {not_compared.days > 0 && (
+        <>
+          <p>
+            not compared: {not_compared.gps_km} km GPS on {not_compared.days} days
+          </p>
+          <ul>
+            {not_compared.reasons.map((r) => (
+              <li key={r.why}>
+                {r.gps_km} km GPS on {r.days} days: {NOT_COMPARED_WHY[r.why] ?? r.why}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 }
 
+function EnergyLines({ entries }: { entries: SummaryEnergy[] }) {
+  return (
+    <>
+      {entries.map((e) => {
+        const name = `${e.energy_type} ${e.unit}${e.measure_point ? ` (${e.measure_point})` : ""}`;
+        return (
+          <div key={name}>
+            {e.windows_judged > 0 ? (
+              <p>
+                {name}: used {show(e.used_qty)} {e.unit}, expected {show(e.expected_qty)} {e.unit}, gap{" "}
+                {show(e.gap_qty)} {e.unit} in {e.windows_judged} windows judged
+              </p>
+            ) : (
+              <p>
+                {name}: used: not judged, expected: not judged, gap: not judged
+              </p>
+            )}
+            {e.gap_unconfirmed_qty !== null && e.gap_unconfirmed_qty > 0 && (
+              <p>
+                {e.gap_unconfirmed_qty} {e.unit} of the gap is within the stated uncertainty
+              </p>
+            )}
+            {e.not_judged.map((n) => (
+              <p key={n.why}>
+                not judged: {n.qty} {e.unit} in {n.windows} windows, {whyWindow(n.why)}
+              </p>
+            ))}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 function CarRow({ car }: { car: SummaryCar }) {
+  const { distance } = car;
   return (
     <tr>
       <td>
@@ -32,25 +110,29 @@ function CarRow({ car }: { car: SummaryCar }) {
         {car.retired_on && <span className="badge"> retired on {car.retired_on}</span>}
       </td>
       <td>
-        GPS {show(car.distance.gps_km)} km, odometer {show(car.distance.odometer_km)} km, unexplained{" "}
-        {show(car.distance.unexplained_km)} km
+        <DistanceCell distance={distance} />
+        {distance.includes_empty_running && <p>includes empty running to pickups</p>}
+        {distance.ratio_covered_km !== null && <p>the confirmed ratio covers {distance.ratio_covered_km} km</p>}
+        {car.watch.map((w) => (
+          <p key={w.flag_id}>on watch: {km(w.running_km)} so far</p>
+        ))}
         {car.intervals.map((i) => (
           <p key={`${i.start_day}-${i.end_day}`}>
-            interval {i.start_day} to {i.end_day}: GPS {show(i.gps_km)} km, odometer {show(i.odo_km)} km
+            interval {i.start_day} to {i.end_day}: GPS {km(i.gps_km)}, odometer {km(i.odo_km)}
           </p>
         ))}
         {car.intervals_outside > 0 && <p>{car.intervals_outside} interval(s) end after this period and are not counted here</p>}
       </td>
       <td>
-        <EnergyCell car={car} />
+        {car.energy.length === 0 ? <span>no energy window closed in this period</span> : <EnergyLines entries={car.energy} />}
         {car.windows.map((w) => (
           <p key={w.id}>
-            window {show(w.opened_at)} to {show(w.closed_at)}: {w.used_qty} {w.unit}
+            window {when(w.opened_at)} to {when(w.closed_at)}: {w.used_qty} {w.unit}
           </p>
         ))}
         {car.open_windows.map((w) => (
           <p key={`${w.energy_type}-${w.opened_at}`}>
-            open since {show(w.opened_at)}: {w.used_qty_so_far} {w.unit} so far
+            open since {when(w.opened_at)}: {w.used_qty_so_far} {w.unit} so far
           </p>
         ))}
         {car.events_held > 0 && <p>{car.events_held} fills held</p>}
@@ -62,6 +144,9 @@ function CarRow({ car }: { car: SummaryCar }) {
           .join(", ")}
         {car.days.no_row > 0 ? `, no row ${car.days.no_row}` : ""}
         {car.days.caveat && <p>{car.days.caveat}</p>}
+        {car.days.judged_in_interval > 0 && (
+          <p>{car.days.judged_in_interval} days were judged as part of a longer odometer reading.</p>
+        )}
       </td>
       <td>
         flags {car.flags.flag}, watch {car.flags.watch}, held {car.flags.held}
@@ -151,17 +236,10 @@ export default function Summary({ token }: { token: string }) {
                 <tr>
                   <td>All cars ({data.totals.cars})</td>
                   <td>
-                    GPS {show(data.totals.gps_km)} km, odometer {show(data.totals.odometer_km)} km, unexplained{" "}
-                    {show(data.totals.unexplained_km)} km
+                    <DistanceCell distance={data.totals} />
                   </td>
                   <td>
-                    {data.totals.energy.map((e) => (
-                      <p key={`${e.energy_type}-${e.unit}-${e.measure_point}`}>
-                        {e.energy_type} {e.unit}
-                        {e.measure_point ? ` (${e.measure_point})` : ""}: used {e.used_qty} {e.unit}, expected{" "}
-                        {e.expected_qty} {e.unit}, gap {e.gap_qty} {e.unit}
-                      </p>
-                    ))}
+                    <EnergyLines entries={data.totals.energy} />
                   </td>
                   <td></td>
                   <td></td>

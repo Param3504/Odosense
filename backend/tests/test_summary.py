@@ -1,20 +1,27 @@
 import json
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select
 
+from app.config import Settings
 from app.models import (
     DailyReconciliation,
     EnergyWindow,
     Flag,
     GpsTrip,
     OdometerReading,
+    Owner,
     ReconciliationInterval,
     Vehicle,
+    VehicleEvent,
 )
 from test_energy import add_event
+from test_flagging import add_pattern
+from test_ratio import api_car, noisy
 from test_report import NOW, build, report
+from test_tier import drip, seed
 from test_upload import auth, make_owner
 
 
@@ -131,8 +138,8 @@ def test_ad3_day_states_add_up_and_the_caveat_uses_its_own_numbers(client, auth)
     assert days["by_state"]["no_data"] >= 1
     assert days["not_judged"] == days["with_rows"] - days["by_state"]["ok"] - days["by_state"]["gap"]
     assert days["caveat"] == (
-        f"{days['not_judged']} of {days['with_rows']} days were not judged (no data, interval, "
-        "calibrating or problem); they are not counted as ok."
+        f"{days['not_judged']} of {days['with_rows']} days were not judged for distance; "
+        "they are not counted as ok."
     )
 
 
@@ -198,7 +205,7 @@ def test_ad5_a_window_with_no_expected_figure_is_counted_as_not_judged(client, a
         s.commit()
     entry = summary(client, auth)["cars"][0]["energy"][0]
     assert entry["windows_not_judged"] == 1 and entry["windows_judged"] == 0
-    assert entry["not_judged_qty"] == entry["used_qty"] and entry["expected_qty"] == 0.0
+    assert entry["not_judged_qty"] == 22.0 and entry["used_qty"] is None and entry["expected_qty"] is None
 
 
 def test_ad6_freshness_and_lag_are_present_and_a_dead_feed_says_so(client, auth):
@@ -270,3 +277,273 @@ def test_ad_flag_counts_and_day_counts_for_notes(client, auth):
     assert gap["flags"]["flag"] >= 1
     assert gap["distance"]["unexplained_km"] > 0
     assert gap["days"]["by_state"]["gap"] >= 3
+
+
+def readings_then_trips_only(session, owner, car):
+    for day in range(4, 8):
+        start = datetime(2026, 11, day, 8)
+        session.add(
+            GpsTrip(
+                owner_id=owner.id, vehicle_id=car.id, started_at=start,
+                ended_at=start + timedelta(hours=1), distance_km=100, source="platform",
+            )
+        )
+    later = datetime(2026, 11, 3, 14)
+    session.add(
+        GpsTrip(
+            owner_id=owner.id, vehicle_id=car.id, started_at=later,
+            ended_at=later + timedelta(hours=1), distance_km=50, source="platform",
+        )
+    )
+
+
+def test_af1_gps_without_a_reading_is_apart_and_not_beside_the_odometer(client, auth):
+    build(client, [("OOO", readings_then_trips_only)])
+    body = summary(client, auth)
+    assert body["end"] == "2026-11-07"
+    distance = body["cars"][0]["distance"]
+    assert distance["compared_days"] == 3
+    assert distance["gps_km"] == 300.0 and distance["odometer_km"] == 300.0
+    assert distance["not_compared"]["gps_km"] == 450.0
+    assert distance["not_compared"]["days"] == 5
+    assert distance["not_compared"]["reasons"] == [{"why": "no_reading", "days": 5, "gps_km": 450.0}]
+    assert body["totals"]["not_compared"]["gps_km"] == 450.0 and body["totals"]["gps_km"] == 300.0
+
+
+def test_af4_energy_figures_come_from_judged_windows_only(client, auth):
+    def fills(session, owner, car):
+        add_event(session, owner, car, datetime(2026, 11, 1, 20), 30, odo=1100)
+        add_event(session, owner, car, datetime(2026, 11, 3, 20), 22, odo=1300)
+        add_event(session, owner, car, datetime(2026, 11, 5, 20), 40, odo=1500)
+
+    build(client, [("OOOOOO", fills)])
+    with client.session_factory() as s:
+        windows = list(s.scalars(select(EnergyWindow).where(EnergyWindow.closed_at.is_not(None)).order_by(EnergyWindow.id)))
+        assert len(windows) == 2
+        judged, other = windows
+        judged.state, judged.netted_with_id = "ok", None
+        other.state, other.reason, other.netted_with_id = "not_assessable", "no_reading_near", None
+        other.expected_qty = other.gap_qty = None
+        s.commit()
+        figures = (judged.used_qty, judged.expected_qty, judged.gap_qty, other.used_qty)
+    body = summary(client, auth)
+    for entry in (body["cars"][0]["energy"][0], body["totals"]["energy"][0]):
+        assert entry["used_qty"] == pytest.approx(figures[0], abs=0.01) and entry["expected_qty"] == pytest.approx(figures[1], abs=0.01)
+        assert entry["gap_qty"] == pytest.approx(figures[2], abs=0.01)
+        assert entry["windows_judged"] == 1 and entry["windows_not_judged"] == 1
+        assert entry["not_judged_qty"] == pytest.approx(figures[3], abs=0.01)
+        assert entry["not_judged"] == [{"why": "no_reading_near", "windows": 1, "qty": figures[3]}]
+    with client.session_factory() as s:
+        for w in s.scalars(select(EnergyWindow).where(EnergyWindow.closed_at.is_not(None))):
+            w.state, w.reason, w.expected_qty, w.gap_qty = "not_assessable", "no_reading_near", None, None
+        s.commit()
+    body = summary(client, auth)
+    for entry in (body["cars"][0]["energy"][0], body["totals"]["energy"][0]):
+        assert entry["used_qty"] is None and entry["expected_qty"] is None and entry["gap_qty"] is None
+
+
+def test_af4_an_open_window_only_gives_an_entry_with_null_figures(client, auth):
+    def fills(session, owner, car):
+        add_event(session, owner, car, datetime(2026, 11, 2, 20), 30, odo=1200)
+
+    build(client, [("OOOO", fills)])
+    body = summary(client, auth)
+    for entry in (body["cars"][0]["energy"][0], body["totals"]["energy"][0]):
+        assert entry["used_qty"] is None and entry["expected_qty"] is None and entry["gap_qty"] is None
+        assert entry["windows_judged"] == 0
+
+
+def thirty_days(gap_gps, letters="G" * 30):
+    def extra(session, owner, car):
+        add_pattern(session, owner, car, letters, gap_gps=gap_gps, baseline=False)
+
+    return extra
+
+
+def test_af6_an_honest_car_has_no_km_on_gap_days(client, auth):
+    build(client, [("", thirty_days(96.0))])
+    distance = summary(client, auth, period="month")["cars"][0]["distance"]
+    days = summary(client, auth, period="month")["cars"][0]["days"]
+    assert distance["split"]["on_gap_days"]["km"] == 0
+    assert distance["split"]["within_tolerance"]["km"] == 120.0
+    assert distance["unexplained_km"] == 120.0
+    assert days["by_state"]["ok"] == 30
+
+
+def split_total(distance):
+    return sum(part["km"] for part in distance["split"].values())
+
+
+def test_af6_the_parts_add_to_the_unexplained_km_for_days_and_intervals(client, auth):
+    build(client, ["OOGGGOO", "OONOOGG"])
+    body = summary(client, auth)
+    for car in body["cars"]:
+        distance = car["distance"]
+        assert split_total(distance) == pytest.approx(distance["unexplained_km"], abs=0.01)
+    assert body["cars"][0]["distance"]["split"]["on_gap_days"] == {
+        "days": 3, "km": 36.0, "settling_days": 0, "fleet_held_days": 0,
+    }
+    assert split_total(body["totals"]) == pytest.approx(body["totals"]["unexplained_km"], abs=0.01)
+
+
+def add_readings(session, owner, car, readings):
+    for day, km in readings:
+        session.add(
+            OdometerReading(
+                owner_id=owner.id, vehicle_id=car.id, recorded_at=datetime(2026, 11, day, 12), reading_km=km
+            )
+        )
+
+
+def add_trip(session, owner, car, start, km, minutes=60):
+    session.add(
+        GpsTrip(
+            owner_id=owner.id, vehicle_id=car.id, started_at=start,
+            ended_at=start + timedelta(minutes=minutes), distance_km=km, source="platform",
+        )
+    )
+
+
+def mixed_days(session, owner, car):
+    add_readings(
+        session, owner, car,
+        [(2, 1100), (3, 1200), (4, 900), (5, 1000), (6, 1000), (7, 1100), (8, 50), (9, 150), (10, 250)],
+    )
+    for day in range(2, 11):
+        add_trip(session, owner, car, datetime(2026, 11, day, 8), 100)
+    add_trip(session, owner, car, datetime(2026, 11, 10, 9, 30), 500, minutes=10)
+    session.add(
+        VehicleEvent(
+            owner_id=owner.id, vehicle_id=car.id, kind="odometer_reset", effective_at=datetime(2026, 11, 7, 18)
+        )
+    )
+
+
+def test_af2_each_uncomparable_day_is_apart_under_its_own_reason(client, auth):
+    build(client, [("", mixed_days)], start=date(2026, 11, 2))
+    body = summary(client, auth, start="2026-11-01", end="2026-11-10")
+    distance = body["cars"][0]["distance"]
+    found = {r["why"]: (r["days"], r["gps_km"]) for r in distance["not_compared"]["reasons"]}
+    assert found == {
+        "odometer_went_back": (1, 100.0),
+        "odometer_did_not_move": (1, 100.0),
+        "odometer_reset": (1, 100.0),
+        "trip_waiting": (1, 100.0),
+    }
+    assert distance["compared_days"] == 5
+    assert distance["gps_km"] == 500.0 and distance["odometer_km"] == 500.0
+    assert distance["gps_km"] + distance["not_compared"]["gps_km"] == pytest.approx(900.0, abs=0.01)
+
+
+def test_af3_an_interval_ending_after_the_period_keeps_its_days_apart(client, auth):
+    def middle(session, owner, car):
+        add_trip(session, owner, car, datetime(2026, 11, 3, 8), 100)
+
+    build(client, [("OONOO", middle)])
+    distance = summary(client, auth, start="2026-11-01", end="2026-11-03")["cars"][0]["distance"]
+    assert distance["not_compared"]["reasons"] == [{"why": "reading_after_period", "days": 1, "gps_km": 100.0}]
+    assert distance["gps_km"] == 200.0 and distance["compared_days"] == 2
+    whole = summary(client, auth, start="2026-11-01", end="2026-11-04")["cars"][0]["distance"]
+    assert whole["not_compared"]["gps_km"] == 0 and whole["compared_days"] == 4
+    assert whole["gps_km"] == 400.0 and whole["odometer_km"] == 400.0
+
+
+def netted_pair(client):
+    def fills(session, owner, car):
+        add_event(session, owner, car, datetime(2026, 11, 1, 20), 30, odo=1100)
+        add_event(session, owner, car, datetime(2026, 11, 3, 20), 22, odo=1300)
+        add_event(session, owner, car, datetime(2026, 11, 5, 20), 40, odo=1500)
+
+    build(client, [("OOOOOO", fills)])
+    with client.session_factory() as s:
+        first, second = s.scalars(
+            select(EnergyWindow).where(EnergyWindow.closed_at.is_not(None)).order_by(EnergyWindow.id)
+        )
+        for w, other, gap in ((first, second, 5.0), (second, first, -4.0)):
+            w.state, w.netted_with_id, w.gap_qty, w.expected_qty, w.reason = "netted", other.id, gap, 11.0, None
+        s.commit()
+
+
+def test_af5_a_netted_pair_is_judged_only_with_its_partner_in_the_period(client, auth):
+    netted_pair(client)
+    both = summary(client, auth, start="2026-11-01", end="2026-11-06")["cars"][0]["energy"][0]
+    assert both["windows_judged"] == 2 and both["gap_qty"] == 1.0 and both["gap_unconfirmed_qty"] == 0
+    one = summary(client, auth, start="2026-11-04", end="2026-11-06")["cars"][0]["energy"][0]
+    assert one["windows_judged"] == 0 and one["gap_qty"] is None
+    assert [r["why"] for r in one["not_judged"]] == ["netted_partner_outside"]
+
+
+def test_af5_an_uncertain_positive_gap_is_shown_as_unconfirmed(client, auth):
+    netted_pair(client)
+    with client.session_factory() as s:
+        first, second = s.scalars(
+            select(EnergyWindow).where(EnergyWindow.closed_at.is_not(None)).order_by(EnergyWindow.id)
+        )
+        first.state, first.netted_with_id, first.gap_qty = "uncertain", None, 3.0
+        second.state, second.netted_with_id, second.gap_qty = "uncertain", None, -2.0
+        s.commit()
+    entry = summary(client, auth)["cars"][0]["energy"][0]
+    assert entry["gap_qty"] == 1.0 and entry["gap_unconfirmed_qty"] == 3.0
+
+
+def test_af7_a_paid_only_car_says_empty_running_and_learning_days(client, auth):
+    settings = replace(Settings(), calibration_days=7, baseline_lag_days=0)
+    build(client, ["O" * 10], coverage="paid_only", settings=settings)
+    distance = summary(client, auth, period="month")["cars"][0]["distance"]
+    assert distance["includes_empty_running"] is True
+    assert distance["split"]["learning"]["days"] > 0
+    assert split_total(distance) == pytest.approx(distance["unexplained_km"], abs=0.01)
+
+
+def test_af7_a_confirmed_ratio_says_how_many_km_it_covers(client, auth):
+    car_id = api_car(client, noisy(27))
+    before = summary(client, auth, period="month")["cars"][0]["distance"]
+    assert before["ratio_covered_km"] is None and before["includes_empty_running"] is False
+    assert client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth).status_code == 200
+    body = summary(client, auth, period="month")
+    with client.session_factory() as s:
+        covered = [
+            r.unexplained_km - r.excess_km
+            for r in s.scalars(select(DailyReconciliation))
+            if r.steady_ratio is not None and body["start"] <= r.day.isoformat() <= body["end"]
+        ]
+    assert covered
+    assert body["cars"][0]["distance"]["ratio_covered_km"] == pytest.approx(sum(covered), abs=0.01)
+
+
+def test_af7_a_watch_row_is_listed_with_its_running_km(client, auth):
+    assert client.put("/settings", json={"steady_ratio_days": 60}, headers=auth).status_code == 200
+    seed(client, drip(10))
+    car = summary(client, auth, period="month")["cars"][0]
+    assert len(car["watch"]) == 1
+    assert car["watch"][0]["kind"] == "distance_cumulative" and car["watch"][0]["running_km"] > 0
+
+
+def test_af8_interval_days_are_judged_as_part_of_a_reading(client, auth):
+    build(client, ["OONOOO"])
+    days = summary(client, auth, start="2026-11-01", end="2026-11-06")["cars"][0]["days"]
+    assert days["judged_in_interval"] == 2 and days["judged"] == 4 and days["not_judged"] == 0
+    assert days["caveat"] is None
+
+
+def test_af8_energy_pending_days_count_as_judged(client, auth):
+    def fills(session, owner, car):
+        add_event(session, owner, car, datetime(2026, 11, 2, 20), 30, odo=1200)
+
+    build(client, [("OOOO", fills)])
+    days = summary(client, auth, start="2026-11-01", end="2026-11-04")["cars"][0]["days"]
+    assert days["by_state"]["energy_pending"] > 0 and days["judged"] == 4 and days["not_judged"] == 0
+
+
+def test_af9_the_new_figures_write_nothing_name_no_driver_and_stay_with_the_owner(client, auth):
+    build(client, [("OOO", readings_then_trips_only)])
+    other = make_owner(client, "B Cabs", "token-b")
+    with client.session_factory() as s:
+        before = [(r.id, r.gps_apart_km, r.state) for r in s.scalars(select(DailyReconciliation).order_by(DailyReconciliation.id))]
+    body = summary(client, auth)
+    with client.session_factory() as s:
+        after = [(r.id, r.gps_apart_km, r.state) for r in s.scalars(select(DailyReconciliation).order_by(DailyReconciliation.id))]
+    assert before == after and "driver" not in json.dumps(body).lower()
+    mine = summary(client, other, period="week")
+    assert mine["cars"] == [] and mine["totals"]["not_compared"]["gps_km"] == 0
+    assert mine["totals"]["gps_km"] is None

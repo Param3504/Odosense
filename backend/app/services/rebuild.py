@@ -4,7 +4,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.config import load_settings
-from app.engine.distance import build_days, choose_series
+from app.engine.distance import build_days, choose_series, set_apart_km
 from app.engine.energy import apply_overlay, baseline_check, build_energy
 from app.engine.eras import build_eras, mark_baseline_changed
 from app.engine.filltime import check_fill_times
@@ -334,6 +334,7 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
     session.execute(delete(TripResult).where(TripResult.vehicle_id == vehicle.id))
     for result in trip_results:
         session.add(TripResult(owner_id=owner_id, vehicle_id=vehicle.id, **result))
+    set_apart_km(days, intervals, trips, sources)
     energy_events = list(
         session.scalars(select(EnergyEvent).where(EnergyEvent.vehicle_id == vehicle.id))
     )

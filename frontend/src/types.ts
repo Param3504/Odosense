@@ -364,16 +364,36 @@ export type ReportResult =
   | { kind: "unauthorised" }
   | { kind: "error"; message: string };
 
+export type NotJudged = { why: string; windows: number; qty: number };
+
 export type SummaryEnergy = {
   energy_type: string;
   unit: string;
   measure_point: string | null;
-  used_qty: number;
-  expected_qty: number;
-  gap_qty: number;
+  used_qty: number | null;
+  expected_qty: number | null;
+  gap_qty: number | null;
+  gap_unconfirmed_qty: number | null;
   windows_judged: number;
   windows_not_judged: number;
   not_judged_qty: number;
+  not_judged: NotJudged[];
+};
+
+export type SplitPart = { days: number; km: number | null };
+
+export type SummaryDistance = {
+  compared_days: number;
+  gps_km: number | null;
+  odometer_km: number | null;
+  unexplained_km: number | null;
+  gps_exceeds_odometer_km: number | null;
+  split: {
+    on_gap_days: SplitPart & { settling_days: number; fleet_held_days: number };
+    within_tolerance: SplitPart;
+    learning: SplitPart;
+  };
+  not_compared: { days: number; gps_km: number; reasons: { why: string; days: number; gps_km: number }[] };
 };
 
 export type SummaryCar = {
@@ -394,14 +414,14 @@ export type SummaryCar = {
     trip_excluded: number;
     fleet_held: number;
     revised: number;
+    judged: number;
+    judged_in_interval: number;
     not_judged: number;
     caveat: string | null;
   };
-  distance: {
-    gps_km: number | null;
-    odometer_km: number | null;
-    unexplained_km: number | null;
-    gps_exceeds_odometer_km: number | null;
+  distance: SummaryDistance & {
+    includes_empty_running: boolean;
+    ratio_covered_km: number | null;
     trip_sources: string[];
     odometer_source: string | null;
     coverage: string;
@@ -413,6 +433,7 @@ export type SummaryCar = {
   open_windows: { energy_type: string; unit: string; opened_at: string | null; used_qty_so_far: number }[];
   events_held: number;
   flags: { flag: number; watch: number; held: number };
+  watch: { flag_id: number; kind: string; first_as_of: string; running_km: number | null }[];
 };
 
 export type FleetSummary = {
@@ -423,11 +444,8 @@ export type FleetSummary = {
   freshness: Freshness;
   report_lag: ReportLag;
   cars: SummaryCar[];
-  totals: {
+  totals: SummaryDistance & {
     cars: number;
-    gps_km: number | null;
-    odometer_km: number | null;
-    unexplained_km: number | null;
     energy: SummaryEnergy[];
   };
 };
