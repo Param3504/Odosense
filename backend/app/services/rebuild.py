@@ -13,6 +13,7 @@ from app.engine.readings import check_readings, mark_joined_days
 from app.engine.ratio import ignored_km_week, lapse_reason_for, propose_ratio, review_state
 from app.freshness import counted, latest_counted
 from app.services.flags import run_flag_pass, run_fleet_pass
+from app.services.holds import sync_hold_marks
 from app.models import (
     BaselineCheck,
     BaselineConfirmation,
@@ -582,6 +583,7 @@ def rebuild_with_summary(
     diff = run_flag_pass(
         session, owner_id, settings, latest, now, reason, change_note, notice_open, fleet["notices"]
     )
+    sync_hold_marks(session, owner_id, now.date())
     owner = session.get(Owner, owner_id)
     if owner is not None:
         owner.last_rebuilt_at = now

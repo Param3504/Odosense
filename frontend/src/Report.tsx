@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { reviewReading } from "./api";
 import Summary from "./Summary";
+import { NotFullyChecked, Unchecked, Waiting } from "./Waiting";
 import {
   AllDifferentCars,
   CheckedControl,
@@ -33,6 +34,7 @@ function Names({ list }: { list: CarList }) {
       {list.cars.map((c) => (
         <span key={c.vehicle_id} className="reg">
           {c.registration}
+          <Unchecked id={c.vehicle_id} />
         </span>
       ))}
     </span>
@@ -102,7 +104,10 @@ function HeldReadingRow({ row, token, reload }: { row: HeldReading; token: strin
 
   return (
     <tr>
-      <td>{row.registration}</td>
+      <td>
+        {row.registration}
+        <Unchecked id={row.vehicle_id} />
+      </td>
       <td>{row.recorded_at.slice(0, 10)}</td>
       <td>{row.reading_km} km</td>
       <td>
@@ -117,6 +122,7 @@ function HeldReadingRow({ row, token, reload }: { row: HeldReading; token: strin
       <td>
         <p>this reading looks wrong</p>
         <p>{row.text}</p>
+        <Waiting days={row.waiting_days} keeps={row.keeps} />
         <label>
           Note (optional){" "}
           <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
@@ -292,6 +298,7 @@ function Reg({ car }: { car: Car }) {
   return (
     <>
       {car.registration}
+      <Unchecked id={car.vehicle_id} />
       {car.retired_on && <span className="badge"> retired on {car.retired_on}</span>}
     </>
   );
@@ -436,7 +443,8 @@ function NoticeView({ notice }: { notice: Notice }) {
         <ul>
           {notice.car_checks.map((c) => (
             <li key={c.vehicle_id} className={c.high ? "high" : ""}>
-              {c.registration}: {c.text}
+              {c.registration}
+              <Unchecked id={c.vehicle_id} />: {c.text}
             </li>
           ))}
         </ul>
@@ -482,381 +490,408 @@ export default function Report({
   const ratioCars = report.cars.filter((c) => report.checks.ratio_reviews_due.includes(c.vehicle_id));
   const baselineCars = report.cars.filter((c) => c.baseline_note !== null);
   const noCapacity = report.checks.capacity.filter((c) => c.status === "unchecked");
+  const unchecked = new Set(head.not_fully_checked.cars.map((c) => c.vehicle_id));
 
   return (
-    <div className="report">
-      {lag.lagging && <LagNotice lag={lag} />}
-      {fresh.stale && <StaleNotice freshness={fresh} />}
-      <IgnoredLine freshness={fresh} />
-      <section>
-        <h2>
-          Week {report.week_start} to {report.week_end}
-        </h2>
-        <p className="note">Rebuilt at {show(report.rebuilt_at)}</p>
-      </section>
-
-      <section className="headline">
-        <Count label="cars flagged" list={head.cars_flagged} asOf={asOf} />
-        <Count label="cars watched" list={head.cars_watched} asOf={asOf} />
-        <Count label="cars held" list={head.cars_held} asOf={asOf} />
-        <Count label="held, odometer high" list={head.held_odometer_high} asOf={asOf} />
-        <Count label="cars still learning" list={head.learning_cars} asOf={null} />
-      </section>
-
-      {(head.waiting_for_you.total > 0 || !quiet) && (
-        <p className="note waiting">
-          Waiting for your decision: {head.waiting_for_you.total}
-          {head.waiting_for_you.items.length > 0 &&
-            ` (${head.waiting_for_you.items
-              .map((i) => `${i.count} ${WAITING_LABELS[i.kind] ?? i.kind}`)
-              .join(", ")})`}
-        </p>
-      )}
-
-      {(head.readings_held.count > 0 || !quiet) && (
-        <p className="note">
-          Readings held: {head.readings_held.count} <Names list={head.readings_held} />
-        </p>
-      )}
-
-      {(head.standby_notes.count > 0 || !quiet) && (
-        <p className="note">
-          Small energy notes this week: {head.standby_notes.count} <Names list={head.standby_notes} />
-        </p>
-      )}
-
-      {(head.trips_undecided.count > 0 || !quiet) && (
-        <p className="note">
-          Trips waiting for your decision: {head.trips_undecided.count} <Names list={head.trips_undecided} />
-        </p>
-      )}
-
-      {head.estimated_value_total !== null && (
-        <p className="note">
-          Estimate at your recorded price for the cars flagged: {head.estimated_value_total} {show(head.value_currency)}
-        </p>
-      )}
-
-      {head.earlier_flags.count > 0 && (
-        <p className="note">
-          Earlier flags before this week: {head.earlier_flags.count}, the latest last seen on{" "}
-          {show(head.earlier_flags.latest_last_as_of)}. They are not counted above.
-        </p>
-      )}
-
-      {head.long_running_watch.length > 0 && (
-        <section className="long-running">
-          <h2>Long-running watch</h2>
-          {head.long_running_watch.map((r) => (
-            <p key={r.flag_id}>
-              {r.registration}: small gap building for {show(r.weeks_building)} weeks, {show(r.running_km)} km so far.
-              Days building: {show(r.building_days)}.
-            </p>
-          ))}
+    <NotFullyChecked.Provider value={unchecked}>
+      <div className="report">
+        {lag.lagging && <LagNotice lag={lag} />}
+        {fresh.stale && <StaleNotice freshness={fresh} />}
+        <IgnoredLine freshness={fresh} />
+        <section>
+          <h2>
+            Week {report.week_start} to {report.week_end}
+          </h2>
+          <p className="note">Rebuilt at {show(report.rebuilt_at)}</p>
         </section>
-      )}
 
-      <section>
-        <h2>Fleet notices</h2>
-        {report.notices.length === 0 && !quiet && <p className="note">No fleet notices this week.</p>}
-        {standing.map((n) => (
-          <NoticeView key={`${n.day}-${n.kind}-${n.problem}`} notice={n} />
-        ))}
-        {others.map((n) => (
-          <NoticeView key={`${n.day}-${n.kind}-${n.problem}`} notice={n} />
-        ))}
-      </section>
-
-      <section className="held-cars">
-        <h2>Held: GPS missing or very low</h2>
-        {withHeld.length === 0 && !quiet && <p className="note">No cars held.</p>}
-        {withHeld.map((c) => (
-          <HeldCar key={c.vehicle_id} car={c} token={token} reload={reload} />
-        ))}
-        {head.held_odometer_high.count > 0 && (
-          <p className="note">
-            Odometer high on the held days: <Names list={head.held_odometer_high} />
+        {(head.not_fully_checked.count > 0 || !quiet) && (
+          <p className="note unchecked">
+            Not fully checked: {head.not_fully_checked.count}{" "}
+            <span className="names">
+              {head.not_fully_checked.cars.map((c) => (
+                <span key={c.vehicle_id} className="reg">
+                  {c.registration}
+                </span>
+              ))}
+            </span>
           </p>
         )}
-      </section>
 
-      <section className="held-readings">
-        <h2>Odometer readings held</h2>
-        {report.checks.odometer_readings_held.length === 0 && !quiet && (
-          <p className="note">No odometer readings held.</p>
-        )}
-        {report.checks.odometer_readings_held.length > 0 && (
-          <table>
-            <thead>
-              <tr>
-                <th>Car</th>
-                <th>Date</th>
-                <th>Reading</th>
-                <th>Previous reading</th>
-                <th>Next reading</th>
-                <th>GPS km each side</th>
-                <th>What to do</th>
-              </tr>
-            </thead>
-            <tbody>
-              {report.checks.odometer_readings_held.map((r) => (
-                <HeldReadingRow key={r.reading_id} row={r} token={token} reload={reload} />
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
+        <section className="headline">
+          <Count label="cars flagged" list={head.cars_flagged} asOf={asOf} />
+          <Count label="cars watched" list={head.cars_watched} asOf={asOf} />
+          <Count label="cars held" list={head.cars_held} asOf={asOf} />
+          <Count label="held, odometer high" list={head.held_odometer_high} asOf={asOf} />
+          <Count label="cars still learning" list={head.learning_cars} asOf={null} />
+        </section>
 
-      <section className="implausible-trips">
-        <h2>Implausible trips</h2>
-        {report.checks.implausible_trips.length === 0 && !quiet && <p className="note">No trips waiting.</p>}
-        {report.checks.implausible_trips.length > 0 && (
-          <table>
-            <thead>
-              <tr>
-                <th>Car</th>
-                <th>Start</th>
-                <th>End</th>
-                <th>Distance</th>
-                <th>Speed</th>
-                <th>Day figures</th>
-                <th>What to do</th>
-              </tr>
-            </thead>
-            <tbody>
-              {report.checks.implausible_trips.map((t) => (
-                <ImplausibleTripRow key={t.trip_id} row={t} token={token} reload={reload} />
-              ))}
-            </tbody>
-          </table>
+        {(head.waiting_for_you.total > 0 || !quiet) && (
+          <p className="note waiting">
+            Waiting for your decision: {head.waiting_for_you.total}
+            {head.waiting_for_you.items.length > 0 &&
+              ` (${head.waiting_for_you.items
+                .map((i) => `${i.count} ${WAITING_LABELS[i.kind] ?? i.kind}`)
+                .join(", ")})`}
+          </p>
         )}
-      </section>
 
-      <section className="fills-held">
-        <h2>Fills held</h2>
-        {report.checks.fills_held.length === 0 && !quiet && <p className="note">No fills held.</p>}
-        {report.checks.fills_held.length > 0 && (
-          <table>
-            <thead>
-              <tr>
-                <th>Car</th>
-                <th>When</th>
-                <th>Quantity</th>
-                <th>Capacity</th>
-                <th>What to do</th>
-              </tr>
-            </thead>
-            <tbody>
-              {report.checks.fills_held.map((f) => (
-                <FillHeldRow key={f.event_id} row={f} token={token} reload={reload} />
-              ))}
-            </tbody>
-          </table>
+        {(head.readings_held.count > 0 || !quiet) && (
+          <p className="note">
+            Readings held: {head.readings_held.count} <Names list={head.readings_held} />
+          </p>
         )}
-      </section>
 
-      <section className="fill-time">
-        <h2>Fill time inside a trip</h2>
-        {report.checks.fill_inside_trip.length === 0 && !quiet && <p className="note">No fill times to check.</p>}
-        {report.checks.fill_inside_trip.length > 0 && (
-          <table>
-            <thead>
-              <tr>
-                <th>Car</th>
-                <th>Fill time</th>
-                <th>Trip</th>
-                <th>State</th>
-                <th>What to do</th>
-              </tr>
-            </thead>
-            <tbody>
-              {report.checks.fill_inside_trip.map((f) => (
-                <FillTimeRow key={f.event_id} row={f} token={token} reload={reload} />
-              ))}
-            </tbody>
-          </table>
+        {(head.standby_notes.count > 0 || !quiet) && (
+          <p className="note">
+            Small energy notes this week: {head.standby_notes.count} <Names list={head.standby_notes} />
+          </p>
         )}
-      </section>
 
-      <section className="registration-matches">
-        <h2>Registration matches held</h2>
-        {report.checks.registration_matches_held.length === 0 && !quiet && (
-          <p className="note">No registration matches held.</p>
+        {(head.trips_undecided.count > 0 || !quiet) && (
+          <p className="note">
+            Trips waiting for your decision: {head.trips_undecided.count} <Names list={head.trips_undecided} />
+          </p>
         )}
-        {report.checks.registration_matches_held.length > 0 && (
-          <>
+
+        {head.estimated_value_total !== null && (
+          <p className="note">
+            Estimate at your recorded price for the cars flagged: {head.estimated_value_total} {show(head.value_currency)}
+          </p>
+        )}
+
+        {head.earlier_flags.count > 0 && (
+          <p className="note">
+            Earlier flags before this week: {head.earlier_flags.count}, the latest last seen on{" "}
+            {show(head.earlier_flags.latest_last_as_of)}. They are not counted above.
+          </p>
+        )}
+
+        {head.long_running_watch.length > 0 && (
+          <section className="long-running">
+            <h2>Long-running watch</h2>
+            {head.long_running_watch.map((r) => (
+              <p key={r.flag_id}>
+                {r.registration}
+                <Unchecked id={r.vehicle_id} />: small gap building for {show(r.weeks_building)} weeks, {show(r.running_km)} km so far.
+                Days building: {show(r.building_days)}.
+              </p>
+            ))}
+          </section>
+        )}
+
+        <section>
+          <h2>Fleet notices</h2>
+          {report.notices.length === 0 && !quiet && <p className="note">No fleet notices this week.</p>}
+          {standing.map((n) => (
+            <NoticeView key={`${n.day}-${n.kind}-${n.problem}`} notice={n} />
+          ))}
+          {others.map((n) => (
+            <NoticeView key={`${n.day}-${n.kind}-${n.problem}`} notice={n} />
+          ))}
+        </section>
+
+        <section className="held-cars">
+          <h2>Held: GPS missing or very low</h2>
+          {withHeld.length === 0 && !quiet && <p className="note">No cars held.</p>}
+          {withHeld.map((c) => (
+            <HeldCar key={c.vehicle_id} car={c} token={token} reload={reload} />
+          ))}
+          {head.held_odometer_high.count > 0 && (
+            <p className="note">
+              Odometer high on the held days: <Names list={head.held_odometer_high} />
+            </p>
+          )}
+        </section>
+
+        <section className="held-readings">
+          <h2>Odometer readings held</h2>
+          {report.checks.odometer_readings_held.length === 0 && !quiet && (
+            <p className="note">No odometer readings held.</p>
+          )}
+          {report.checks.odometer_readings_held.length > 0 && (
             <table>
               <thead>
                 <tr>
-                  <th>Registration in the file</th>
-                  <th>Close to</th>
-                  <th>Rows not loaded</th>
-                  <th>Held on</th>
+                  <th>Car</th>
+                  <th>Date</th>
+                  <th>Reading</th>
+                  <th>Previous reading</th>
+                  <th>Next reading</th>
+                  <th>GPS km each side</th>
                   <th>What to do</th>
                 </tr>
               </thead>
               <tbody>
-                {report.checks.registration_matches_held.map((m) => (
-                  <RegistrationMatchRow key={m.match_id} row={m} token={token} reload={reload} />
+                {report.checks.odometer_readings_held.map((r) => (
+                  <HeldReadingRow key={r.reading_id} row={r} token={token} reload={reload} />
                 ))}
               </tbody>
             </table>
-            <AllDifferentCars token={token} reload={reload} />
-          </>
-        )}
-      </section>
+          )}
+        </section>
 
-      <section>
-        <h2>Cars flagged</h2>
-        {withFlags.length === 0 && !quiet && <p className="note">No cars flagged this week.</p>}
-        {withFlags.map((c) => (
-          <FlaggedCar key={c.vehicle_id} car={c} token={token} reload={reload} />
-        ))}
-      </section>
+        <section className="implausible-trips">
+          <h2>Implausible trips</h2>
+          {report.checks.implausible_trips.length === 0 && !quiet && <p className="note">No trips waiting.</p>}
+          {report.checks.implausible_trips.length > 0 && (
+            <table>
+              <thead>
+                <tr>
+                  <th>Car</th>
+                  <th>Start</th>
+                  <th>End</th>
+                  <th>Distance</th>
+                  <th>Speed</th>
+                  <th>Day figures</th>
+                  <th>What to do</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.checks.implausible_trips.map((t) => (
+                  <ImplausibleTripRow key={t.trip_id} row={t} token={token} reload={reload} />
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
 
-      {onlyWithdrawn.length > 0 && (
+        <section className="fills-held">
+          <h2>Fills held</h2>
+          {report.checks.fills_held.length === 0 && !quiet && <p className="note">No fills held.</p>}
+          {report.checks.fills_held.length > 0 && (
+            <table>
+              <thead>
+                <tr>
+                  <th>Car</th>
+                  <th>When</th>
+                  <th>Quantity</th>
+                  <th>Capacity</th>
+                  <th>What to do</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.checks.fills_held.map((f) => (
+                  <FillHeldRow key={f.event_id} row={f} token={token} reload={reload} />
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+
+        <section className="fill-time">
+          <h2>Fill time inside a trip</h2>
+          {report.checks.fill_inside_trip.length === 0 && !quiet && <p className="note">No fill times to check.</p>}
+          {report.checks.fill_inside_trip.length > 0 && (
+            <table>
+              <thead>
+                <tr>
+                  <th>Car</th>
+                  <th>Fill time</th>
+                  <th>Trip</th>
+                  <th>State</th>
+                  <th>What to do</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.checks.fill_inside_trip.map((f) => (
+                  <FillTimeRow key={f.event_id} row={f} token={token} reload={reload} />
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+
+        <section className="registration-matches">
+          <h2>Registration matches held</h2>
+          {report.checks.registration_matches_held.length === 0 && !quiet && (
+            <p className="note">No registration matches held.</p>
+          )}
+          {report.checks.registration_matches_held.length > 0 && (
+            <>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Registration in the file</th>
+                    <th>Close to</th>
+                    <th>Rows not loaded</th>
+                    <th>Held on</th>
+                    <th>What to do</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.checks.registration_matches_held.map((m) => (
+                    <RegistrationMatchRow key={m.match_id} row={m} token={token} reload={reload} />
+                  ))}
+                </tbody>
+              </table>
+              <AllDifferentCars token={token} reload={reload} />
+            </>
+          )}
+        </section>
+
         <section>
-          <h2>Withdrawn this week</h2>
-          {onlyWithdrawn.map((c) => (
-            <WithdrawnCar key={c.vehicle_id} car={c} />
+          <h2>Cars flagged</h2>
+          {withFlags.length === 0 && !quiet && <p className="note">No cars flagged this week.</p>}
+          {withFlags.map((c) => (
+            <FlaggedCar key={c.vehicle_id} car={c} token={token} reload={reload} />
           ))}
         </section>
-      )}
 
-      <section>
-        <h2>Watch list: small gap building up, not yet a flag</h2>
-        {withWatch.length === 0 && !quiet && <p className="note">Nothing on the watch list.</p>}
-        {withWatch.map((c) => (
-          <WatchCar key={c.vehicle_id} car={c} token={token} reload={reload} />
-        ))}
-      </section>
+        {onlyWithdrawn.length > 0 && (
+          <section>
+            <h2>Withdrawn this week</h2>
+            {onlyWithdrawn.map((c) => (
+              <WithdrawnCar key={c.vehicle_id} car={c} />
+            ))}
+          </section>
+        )}
 
-      <section>
-        <h2>Checks</h2>
-        <h3>Steady ratio reviews</h3>
-        {ratioCars.length === 0 && <p className="note">None due.</p>}
-        {ratioCars.map((c) => (
-          <p key={c.vehicle_id}>
-            {c.registration}: review {c.steady_ratio.review_state}, ratio {c.steady_ratio.applying ? "applying" : "not applying"}
-            {c.steady_ratio.lapses_on ? `, stops applying on ${c.steady_ratio.lapses_on}` : ""}. Takes off about{" "}
-            {show(c.steady_ratio.ignored_km_week)} km a week. {c.steady_ratio.applied_text}
-          </p>
-        ))}
-        <h3>Own baseline against the model figure</h3>
-        {baselineCars.length === 0 && <p className="note">No notes.</p>}
-        {baselineCars.map((c) => (
-          <p key={c.vehicle_id}>
-            {c.registration}: {c.baseline_note?.text}
-          </p>
-        ))}
-        <h3>Odometer on a fill</h3>
-        {report.checks.event_odometer.length === 0 && <p className="note">No fills look wrong.</p>}
-        {report.checks.event_odometer.map((e) => (
-          <EventOdometerRow
-            key={e.event_id}
-            row={e}
-            registration={registration(e.vehicle_id)}
-            token={token}
-            reload={reload}
-          />
-        ))}
-        <h3>Fuel type not checked</h3>
-        {report.checks.fuel_type_unchecked.length === 0 && <p className="note">Checked for every fill.</p>}
-        {report.checks.fuel_type_unchecked.map((f) => (
-          <p key={f.vehicle_id}>
-            {f.registration}: {f.text}
-          </p>
-        ))}
-        <h3>Tank or battery capacity not recorded</h3>
-        {noCapacity.length === 0 && <p className="note">Recorded for every car.</p>}
-        {noCapacity.map((c) => (
-          <p key={c.vehicle_id}>{c.registration}: unchecked, so an impossible fill cannot be caught.</p>
-        ))}
-        <h3>EV charge levels</h3>
-        {report.checks.ev_levels_missing.length === 0 && <p className="note">Nothing missing.</p>}
-        {report.checks.ev_levels_missing.map((e) => (
-          <p key={e.vehicle_id}>
-            {e.registration}: {e.text}.
-          </p>
-        ))}
-        <h3>Small energy while parked</h3>
-        {report.checks.standby_notes.length === 0 && <p className="note">No small energy notes this week.</p>}
-        {report.checks.standby_notes.length > 0 && (
+        <section>
+          <h2>Watch list: small gap building up, not yet a flag</h2>
+          {withWatch.length === 0 && !quiet && <p className="note">Nothing on the watch list.</p>}
+          {withWatch.map((c) => (
+            <WatchCar key={c.vehicle_id} car={c} token={token} reload={reload} />
+          ))}
+        </section>
+
+        <section>
+          <h2>Checks</h2>
+          <h3>Steady ratio reviews</h3>
+          {ratioCars.length === 0 && <p className="note">None due.</p>}
+          {ratioCars.map((c) => (
+            <p key={c.vehicle_id}>
+              {c.registration}
+              <Unchecked id={c.vehicle_id} />: review {c.steady_ratio.review_state}, ratio {c.steady_ratio.applying ? "applying" : "not applying"}
+              {c.steady_ratio.lapses_on ? `, stops applying on ${c.steady_ratio.lapses_on}` : ""}. Takes off about{" "}
+              {show(c.steady_ratio.ignored_km_week)} km a week. {c.steady_ratio.applied_text}
+            </p>
+          ))}
+          <h3>Own baseline against the model figure</h3>
+          {baselineCars.length === 0 && <p className="note">No notes.</p>}
+          {baselineCars.map((c) => (
+            <p key={c.vehicle_id}>
+              {c.registration}
+              <Unchecked id={c.vehicle_id} />: {c.baseline_note?.text}
+            </p>
+          ))}
+          <h3>Odometer on a fill</h3>
+          {report.checks.event_odometer.length === 0 && <p className="note">No fills look wrong.</p>}
+          {report.checks.event_odometer.map((e) => (
+            <EventOdometerRow
+              key={e.event_id}
+              row={e}
+              registration={registration(e.vehicle_id)}
+              token={token}
+              reload={reload}
+            />
+          ))}
+          <h3>Fuel type not checked</h3>
+          {report.checks.fuel_type_unchecked.length === 0 && <p className="note">Checked for every fill.</p>}
+          {report.checks.fuel_type_unchecked.map((f) => (
+            <p key={f.vehicle_id}>
+              {f.registration}
+              <Unchecked id={f.vehicle_id} />: {f.text}
+            </p>
+          ))}
+          <h3>Tank or battery capacity not recorded</h3>
+          {noCapacity.length === 0 && <p className="note">Recorded for every car.</p>}
+          {noCapacity.map((c) => (
+            <p key={c.vehicle_id}>
+              {c.registration}
+              <Unchecked id={c.vehicle_id} />: unchecked, so an impossible fill cannot be caught.
+            </p>
+          ))}
+          <h3>EV charge levels</h3>
+          {report.checks.ev_levels_missing.length === 0 && <p className="note">Nothing missing.</p>}
+          {report.checks.ev_levels_missing.map((e) => (
+            <p key={e.vehicle_id}>
+              {e.registration}
+              <Unchecked id={e.vehicle_id} />: {e.text}.
+            </p>
+          ))}
+          <h3>Small energy while parked</h3>
+          {report.checks.standby_notes.length === 0 && <p className="note">No small energy notes this week.</p>}
+          {report.checks.standby_notes.length > 0 && (
+            <table>
+              <thead>
+                <tr>
+                  <th>Car</th>
+                  <th>First day</th>
+                  <th>Last day</th>
+                  <th>Fills or charges</th>
+                  <th>Quantity</th>
+                  <th>Minimum for a flag</th>
+                  <th>Note</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.checks.standby_notes.map((n) => (
+                  <tr key={`${n.vehicle_id}-${n.first_day}-${n.unit}`}>
+                    <td>
+                      {n.registration}
+                      <Unchecked id={n.vehicle_id} />
+                    </td>
+                    <td>{n.first_day}</td>
+                    <td>{n.last_day}</td>
+                    <td>{n.event_count}</td>
+                    <td>
+                      {n.quantity} {n.unit}
+                    </td>
+                    <td>
+                      {n.minimum} {n.unit}
+                    </td>
+                    <td>{n.text}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <h3>Shared meters</h3>
+          <p>{report.checks.shared_meters}</p>
+        </section>
+
+        <section>
+          <h2>Other cars</h2>
+          {quietCars.length === 0 && <p className="note">None.</p>}
+          {quietCars.map((c) => (
+            <p key={c.vehicle_id}>
+              <Reg car={c} />:{" "}
+              {Object.entries(c.state_counts)
+                .filter(([, n]) => n > 0)
+                .map(([state, n]) => `${state} ${n}`)
+                .join(", ")}
+              {c.learning_text ? `. ${c.learning_text}` : ""}
+            </p>
+          ))}
+        </section>
+
+        <Summary token={token} version={report} />
+
+        <details className="settings">
+          <summary>Settings in force</summary>
           <table>
             <thead>
               <tr>
-                <th>Car</th>
-                <th>First day</th>
-                <th>Last day</th>
-                <th>Fills or charges</th>
-                <th>Quantity</th>
-                <th>Minimum for a flag</th>
-                <th>Note</th>
+                <th>Setting</th>
+                <th>Value</th>
+                <th>Default</th>
+                <th>Changed</th>
               </tr>
             </thead>
             <tbody>
-              {report.checks.standby_notes.map((n) => (
-                <tr key={`${n.vehicle_id}-${n.first_day}-${n.unit}`}>
-                  <td>{n.registration}</td>
-                  <td>{n.first_day}</td>
-                  <td>{n.last_day}</td>
-                  <td>{n.event_count}</td>
-                  <td>
-                    {n.quantity} {n.unit}
-                  </td>
-                  <td>
-                    {n.minimum} {n.unit}
-                  </td>
-                  <td>{n.text}</td>
+              {report.settings_in_force.map((s) => (
+                <tr key={s.key}>
+                  <td>{s.key}</td>
+                  <td>{s.value}</td>
+                  <td>{s.default}</td>
+                  <td>{s.overridden ? "yes" : "no"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        )}
-        <h3>Shared meters</h3>
-        <p>{report.checks.shared_meters}</p>
-      </section>
-
-      <section>
-        <h2>Other cars</h2>
-        {quietCars.length === 0 && <p className="note">None.</p>}
-        {quietCars.map((c) => (
-          <p key={c.vehicle_id}>
-            <Reg car={c} />:{" "}
-            {Object.entries(c.state_counts)
-              .filter(([, n]) => n > 0)
-              .map(([state, n]) => `${state} ${n}`)
-              .join(", ")}
-            {c.learning_text ? `. ${c.learning_text}` : ""}
-          </p>
-        ))}
-      </section>
-
-      <Summary token={token} version={report} />
-
-      <details className="settings">
-        <summary>Settings in force</summary>
-        <table>
-          <thead>
-            <tr>
-              <th>Setting</th>
-              <th>Value</th>
-              <th>Default</th>
-              <th>Changed</th>
-            </tr>
-          </thead>
-          <tbody>
-            {report.settings_in_force.map((s) => (
-              <tr key={s.key}>
-                <td>{s.key}</td>
-                <td>{s.value}</td>
-                <td>{s.default}</td>
-                <td>{s.overridden ? "yes" : "no"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </details>
-    </div>
+        </details>
+      </div>
+    </NotFullyChecked.Provider>
   );
 }

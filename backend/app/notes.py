@@ -114,6 +114,13 @@ NOTE_REGISTER = (
         "action": None,
     },
     {
+        "kind": "not_fully_checked",
+        "edge_case": "EC-069",
+        "checks_key": None,
+        "section": "Not fully checked, above the headline counts",
+        "action": None,
+    },
+    {
         "kind": "flag_checked",
         "edge_case": "EC-028",
         "checks_key": None,

@@ -51,6 +51,7 @@ DATA_TABLES = (
     "registration_matches",
     "odometer_reading_reviews",
     "odometer_reading_results",
+    "hold_marks",
 )
 
 

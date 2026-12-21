@@ -45,6 +45,7 @@ from app.models import (
 )
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
+from app.services.holds import add_waiting, not_fully_checked
 from app.timeutil import ist_day, now_ist
 
 router = APIRouter()
@@ -705,6 +706,7 @@ def fleet_report(
             "standby_notes": _named([]),
             "trips_undecided": _named([]),
             "waiting_for_you": {"total": 0, "items": []},
+            "not_fully_checked": {"count": 0, "cars": []},
             "standing_notices": 0,
             "estimated_value_total": None,
         },
@@ -712,8 +714,12 @@ def fleet_report(
         "cars_flagged": 0,
         "cars_watched": 0,
     }
+    today = date.fromisoformat(freshness["as_of"])
+    age_days = int(settings.hold_age_days)
     if end is None:
         base["headline"]["waiting_for_you"] = _waiting_for_you(base["checks"])
+        add_waiting(session, owner.id, base["checks"], today)
+        base["headline"]["not_fully_checked"] = not_fully_checked(base["checks"], vehicles, age_days)
         return base
     start = end - timedelta(days=6)
     base["week_start"] = start.isoformat()
@@ -931,6 +937,8 @@ def fleet_report(
         ],
     }
     base["headline"]["waiting_for_you"] = _waiting_for_you(base["checks"])
+    add_waiting(session, owner.id, base["checks"], today)
+    base["headline"]["not_fully_checked"] = not_fully_checked(base["checks"], vehicles, age_days)
     base["headline"]["standing_notices"] = sum(1 for n in base["notices"] if n["standing"])
     base["cars_flagged"] = sum(1 for c in cars if c["flagged"])
     base["cars_watched"] = sum(1 for c in cars if c["watch"] and not c["flagged"])

@@ -19,7 +19,16 @@ from app.models import (
     ReconciliationInterval,
     Vehicle,
 )
-from app.routers.fleet import STATES, _freshness, _report_lag
+from app.routers.fleet import (
+    STATES,
+    _fills_held,
+    _freshness,
+    _implausible_trips,
+    _readings_held,
+    _registration_matches_held,
+    _report_lag,
+)
+from app.services.holds import add_waiting, not_fully_checked
 from app.services.rebuild import _distance_view
 from app.timeutil import now_ist
 
@@ -93,6 +102,20 @@ def _add(total, value):
     if value is None:
         return total
     return (total or 0.0) + value
+
+
+def _unchecked_ids(session: Session, owner: Owner, age_days: int):
+    vehicles = list(session.scalars(select(Vehicle).where(Vehicle.owner_id == owner.id)))
+    checks = {
+        "implausible_trips": _implausible_trips(session, owner, vehicles),
+        "odometer_readings_held": _readings_held(session, owner, vehicles),
+        "fills_held": _fills_held(session, owner, vehicles),
+        "fill_inside_trip": [],
+        "event_odometer": [],
+        "registration_matches_held": _registration_matches_held(session, owner),
+    }
+    add_waiting(session, owner.id, checks, now_ist().date())
+    return {c["vehicle_id"] for c in not_fully_checked(checks, vehicles, age_days)["cars"]}
 
 
 def _why_apart(row):
@@ -453,6 +476,7 @@ def fleet_summary(
         ).all()
     )
     learning_days = int(settings.learning_days)
+    unchecked = _unchecked_ids(session, owner, int(settings.hold_age_days))
     cars = []
     all_entries = []
     for vehicle in session.scalars(
@@ -509,6 +533,7 @@ def fleet_summary(
                     for w in open_windows.get(vehicle.id, [])
                 ],
                 "events_held": held.get(vehicle.id, 0),
+                "not_fully_checked": vehicle.id in unchecked,
                 "flags": dict(flags[vehicle.id]),
                 "watch": watch.get(vehicle.id, []),
             }

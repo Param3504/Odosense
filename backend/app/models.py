@@ -674,6 +674,17 @@ class TripReview(Base):
     decided_at: Mapped[datetime] = mapped_column(DateTime)
 
 
+class HoldMark(Base):
+    __tablename__ = "hold_marks"
+    __table_args__ = (UniqueConstraint("owner_id", "kind", "subject_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    subject_id: Mapped[int] = mapped_column()
+    first_seen_on: Mapped[date] = mapped_column(Date)
+
+
 class TripResult(Base):
     __tablename__ = "trip_results"
 

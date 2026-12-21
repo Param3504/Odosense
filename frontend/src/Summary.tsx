@@ -107,6 +107,7 @@ function CarRow({ car }: { car: SummaryCar }) {
     <tr>
       <td>
         {car.registration}
+        {car.not_fully_checked && <span className="badge"> not fully checked</span>}
         {car.retired_on && <span className="badge"> retired on {car.retired_on}</span>}
       </td>
       <td>

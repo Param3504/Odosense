@@ -1,3 +1,17 @@
+export type Keeps =
+  | { days: number; odometer_km: number | null }
+  | { days: number; judged_as_one: boolean }
+  | { quantity: number; unit: string }
+  | { rows: number }
+  | null;
+
+export type Aged = { waiting_days: number | null; keeps: Keeps };
+
+export type NotFullyCheckedList = {
+  count: number;
+  cars: { vehicle_id: number; registration: string; oldest_waiting_days: number }[];
+};
+
 export type NamedCar = { vehicle_id: number; registration: string };
 
 export type CarList = { count: number; cars: NamedCar[] };
@@ -67,6 +81,7 @@ export type Headline = {
   readings_held: CarList;
   standby_notes: CarList;
   trips_undecided: CarList;
+  not_fully_checked: NotFullyCheckedList;
   waiting_for_you: { total: number; items: { kind: string; count: number }[] };
   standing_notices: number;
   estimated_value_total: number | null;
@@ -216,7 +231,7 @@ export type Notice = {
   car_checks: CarCheck[];
 };
 
-export type EventOdometer = {
+export type EventOdometer = Aged & {
   vehicle_id: number;
   event_id: number;
   occurred_at: string;
@@ -233,7 +248,7 @@ export type CapacityCheck = {
   status: string;
 };
 
-export type HeldReading = {
+export type HeldReading = Aged & {
   vehicle_id: number;
   registration: string;
   reading_id: number;
@@ -267,7 +282,7 @@ export type DayFigure = {
   without_trip: { gps_km: number | null; unexplained_km: number | null };
 };
 
-export type ImplausibleTrip = {
+export type ImplausibleTrip = Aged & {
   vehicle_id: number;
   registration: string;
   trip_id: number;
@@ -284,7 +299,7 @@ export type ImplausibleTrip = {
   text: string;
 };
 
-export type FillHeld = {
+export type FillHeld = Aged & {
   vehicle_id: number;
   registration: string;
   event_id: number;
@@ -297,7 +312,7 @@ export type FillHeld = {
   text: string;
 };
 
-export type FillInsideTrip = {
+export type FillInsideTrip = Aged & {
   vehicle_id: number;
   registration: string;
   event_id: number;
@@ -309,7 +324,7 @@ export type FillInsideTrip = {
   text: string;
 };
 
-export type RegistrationMatchHeld = {
+export type RegistrationMatchHeld = Aged & {
   match_id: number;
   incoming_registration: string;
   candidate_vehicle_id: number;
@@ -435,6 +450,7 @@ export type SummaryCar = {
   windows: { id: number; opened_at: string | null; closed_at: string | null; used_qty: number; unit: string }[];
   open_windows: { energy_type: string; unit: string; opened_at: string | null; used_qty_so_far: number }[];
   events_held: number;
+  not_fully_checked: boolean;
   flags: { flag: number; watch: number; held: number };
   watch: { flag_id: number; kind: string; first_as_of: string; running_km: number | null }[];
 };

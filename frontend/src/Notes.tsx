@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { postAction } from "./api";
+import { Unchecked, Waiting } from "./Waiting";
 import type {
   EventOdometer,
   FillHeld,
@@ -35,7 +36,10 @@ export function ImplausibleTripRow({ row, token, reload }: { row: ImplausibleTri
 
   return (
     <tr>
-      <td>{row.registration}</td>
+      <td>
+        {row.registration}
+        <Unchecked id={row.vehicle_id} />
+      </td>
       <td>{row.started_at}</td>
       <td>{row.ended_at}</td>
       <td>{row.distance_km} km</td>
@@ -50,6 +54,7 @@ export function ImplausibleTripRow({ row, token, reload }: { row: ImplausibleTri
       </td>
       <td>
         <p>{row.text}</p>
+        <Waiting days={row.waiting_days} keeps={row.keeps} />
         <label>
           Note (optional){" "}
           <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
@@ -107,7 +112,10 @@ export function FillHeldRow({ row, token, reload }: { row: FillHeld; token: stri
   const path = `/energy-events/${row.event_id}/review`;
   return (
     <tr>
-      <td>{row.registration}</td>
+      <td>
+        {row.registration}
+        <Unchecked id={row.vehicle_id} />
+      </td>
       <td>{row.occurred_at}</td>
       <td>
         {row.quantity} {row.unit}
@@ -117,6 +125,7 @@ export function FillHeldRow({ row, token, reload }: { row: FillHeld; token: stri
       </td>
       <td>
         <p>{row.text}</p>
+        <Waiting days={row.waiting_days} keeps={row.keeps} />
         <NoteField note={note} setNote={setNote} />
         <div className="actions">
           <button type="button" disabled={busy} onClick={() => run(path, withNote({ status: "confirmed" }, note))}>
@@ -157,7 +166,10 @@ export function FillTimeRow({ row, token, reload }: { row: FillInsideTrip; token
   const path = `/energy-events/${row.event_id}/time`;
   return (
     <tr>
-      <td>{row.registration}</td>
+      <td>
+        {row.registration}
+        <Unchecked id={row.vehicle_id} />
+      </td>
       <td>{row.occurred_at}</td>
       <td>
         {row.trip_started_at} to {row.trip_ended_at}, {show(row.trip_source)}
@@ -165,6 +177,7 @@ export function FillTimeRow({ row, token, reload }: { row: FillInsideTrip; token
       <td>{row.state}</td>
       <td>
         <p>{row.text}</p>
+        <Waiting days={row.waiting_days} keeps={row.keeps} />
         {row.state === "noted" && (
           <>
             <NoteField note={note} setNote={setNote} />
@@ -216,11 +229,15 @@ export function RegistrationMatchRow({
   return (
     <tr>
       <td>{row.incoming_registration}</td>
-      <td>{row.candidate_registration}</td>
+      <td>
+        {row.candidate_registration}
+        <Unchecked id={row.candidate_vehicle_id} />
+      </td>
       <td>{row.rows_held}</td>
       <td>{row.created_at.slice(0, 10)}</td>
       <td>
         <p>{row.text}</p>
+        <Waiting days={row.waiting_days} keeps={row.keeps} />
         <NoteField note={note} setNote={setNote} />
         <div className="actions">
           <button type="button" disabled={busy} onClick={() => run(path, withNote({ decision: "different_car" }, note))}>
@@ -267,9 +284,11 @@ export function EventOdometerRow({
   return (
     <div>
       <p>
-        {registration}: {row.label}. Entered {show(row.entered_km)} km on {row.occurred_at}, readings around it{" "}
+        {registration}
+        <Unchecked id={row.vehicle_id} />: {row.label}. Entered {show(row.entered_km)} km on {row.occurred_at}, readings around it{" "}
         {show(row.before_km)} km and {show(row.after_km)} km.
       </p>
+      <Waiting days={row.waiting_days} keeps={row.keeps} />
       <div className="actions">
         <button type="button" disabled={busy} onClick={() => run(path, { status: "confirmed" })}>
           Keep as entered
