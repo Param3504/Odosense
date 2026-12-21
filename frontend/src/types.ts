@@ -414,6 +414,19 @@ export type SummaryDistance = {
   not_compared: { days: number; gps_km: number; reasons: { why: string; days: number; gps_km: number }[] };
 };
 
+export type Recorded = {
+  energy_type: string;
+  unit: string;
+  measure_point: string | null;
+  events: number;
+  quantity: number;
+  held_events: number;
+  held_quantity: number;
+  value: number | null;
+  currency: string | null;
+  unpriced_events: number;
+};
+
 export type SummaryCar = {
   vehicle_id: number;
   registration: string;
@@ -447,6 +460,7 @@ export type SummaryCar = {
   intervals: { start_day: string; end_day: string; odo_km: number | null; gps_km: number; unexplained_km: number | null; state: string }[];
   intervals_outside: number;
   energy: (SummaryEnergy & { efficiency_source: string | null; is_estimate: boolean })[];
+  recorded: Recorded[];
   windows: { id: number; opened_at: string | null; closed_at: string | null; used_qty: number; unit: string }[];
   open_windows: { energy_type: string; unit: string; opened_at: string | null; used_qty_so_far: number }[];
   events_held: number;
@@ -466,6 +480,7 @@ export type FleetSummary = {
   totals: SummaryDistance & {
     cars: number;
     energy: SummaryEnergy[];
+    recorded: Recorded[];
   };
 };
 

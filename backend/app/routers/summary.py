@@ -9,10 +9,13 @@ from app.auth import current_owner
 from app.config import load_settings
 from app.db import get_session
 from app.engine.distance import is_compared
+from app.engine.money import price_in_force
+from app.freshness import counted, latest_counted
 from app.models import (
     DailyReconciliation,
     EnergyEvent,
     EnergyEventResult,
+    EnergyPrice,
     EnergyWindow,
     Flag,
     Owner,
@@ -30,11 +33,12 @@ from app.routers.fleet import (
 )
 from app.services.holds import add_waiting, not_fully_checked
 from app.services.rebuild import _distance_view
-from app.timeutil import now_ist
+from app.timeutil import ist_day, now_ist
 
 router = APIRouter()
 
 PERIODS = {"week": 7, "month": 30}
+LAST_MONTH = "last_month"
 MAX_RANGE_DAYS = 366
 JUDGED_STATES = ("ok", "gap", "uncertain")
 APART_FLOOR_KM = 0.005
@@ -45,8 +49,13 @@ def _round(value):
 
 
 def _resolve(session: Session, owner: Owner, period, start, end):
-    if period is not None and period not in PERIODS:
-        raise HTTPException(status_code=422, detail="period must be week or month")
+    if period is not None and period not in PERIODS and period != LAST_MONTH:
+        raise HTTPException(status_code=422, detail="period must be week, month or last_month")
+    if period == LAST_MONTH:
+        if start is not None or end is not None:
+            raise HTTPException(status_code=422, detail="last_month cannot be given with start or end")
+        last = now_ist().date().replace(day=1) - timedelta(days=1)
+        return LAST_MONTH, last.replace(day=1), last
     if period is not None and start is not None:
         raise HTTPException(status_code=422, detail="period cannot be given with start")
     if (start is None) != (end is None) and start is not None:
@@ -366,14 +375,113 @@ def _merge_energy(entries):
 
 
 def _default_end(session: Session, owner: Owner):
-    return session.scalar(
+    row_day = session.scalar(
         select(func.max(DailyReconciliation.day)).where(
             DailyReconciliation.owner_id == owner.id,
             or_(DailyReconciliation.state != "no_data", DailyReconciliation.gps_apart_km > APART_FLOOR_KM),
         )
-    ) or session.scalar(
+    )
+    fill = latest_counted(session, owner.id, EnergyEvent, EnergyEvent.occurred_at, now_ist().date())
+    found = [d for d in (row_day, ist_day(fill) if fill else None) if d is not None]
+    if found:
+        return max(found)
+    return session.scalar(
         select(func.max(DailyReconciliation.day)).where(DailyReconciliation.owner_id == owner.id)
     )
+
+
+def _event_key(event):
+    return (event.energy_type, event.unit, event.measure_point)
+
+
+def _recorded_entry(key, members, held_ids, prices):
+    held = [e for e in members if e.id in held_ids]
+    free = [e for e in members if e.id not in held_ids]
+    value = 0.0
+    currency = None
+    unpriced = 0
+    if key[2] != "battery":
+        for event in free:
+            price = price_in_force(prices, event.energy_type, ist_day(event.occurred_at))
+            if price is None or price["unit"] != event.unit:
+                unpriced += 1
+                continue
+            value += event.quantity * price["price_per_unit"]
+            currency = price["currency"]
+    priced = bool(free) and key[2] != "battery" and not unpriced
+    return {
+        "energy_type": key[0],
+        "unit": key[1],
+        "measure_point": key[2],
+        "events": len(members),
+        "quantity": _round(sum(e.quantity for e in members)),
+        "held_events": len(held),
+        "held_quantity": _round(sum(e.quantity for e in held)),
+        "value": _round(value) if priced else None,
+        "currency": currency if priced else None,
+        "unpriced_events": unpriced,
+    }
+
+
+def _recorded(session: Session, owner: Owner, vehicles: list, first, last):
+    retired = {v.id: v.retired_on for v in vehicles}
+    today = now_ist().date()
+    prices = [
+        {
+            "energy_type": p.energy_type,
+            "unit": p.unit,
+            "price_per_unit": p.price_per_unit,
+            "currency": p.currency,
+            "effective_from": p.effective_from,
+        }
+        for p in session.scalars(select(EnergyPrice).where(EnergyPrice.owner_id == owner.id))
+    ]
+    held_ids = set(
+        session.scalars(
+            select(EnergyEventResult.energy_event_id).where(
+                EnergyEventResult.owner_id == owner.id, EnergyEventResult.held.is_(True)
+            )
+        )
+    )
+    groups = defaultdict(lambda: defaultdict(list))
+    for event in session.scalars(select(EnergyEvent).where(EnergyEvent.owner_id == owner.id)):
+        if not counted(event.occurred_at, retired.get(event.vehicle_id), today):
+            continue
+        if first <= ist_day(event.occurred_at) <= last:
+            groups[event.vehicle_id][_event_key(event)].append(event)
+    return {
+        vehicle_id: [
+            _recorded_entry(key, keys[key], held_ids, prices) for key in sorted(keys, key=_key_order)
+        ]
+        for vehicle_id, keys in groups.items()
+    }
+
+
+def _merge_recorded(entries):
+    groups = defaultdict(list)
+    for e in entries:
+        groups[(e["energy_type"], e["unit"], e["measure_point"])].append(e)
+    result = []
+    for key in sorted(groups, key=_key_order):
+        members = groups[key]
+        values = [e["value"] for e in members if e["value"] is not None]
+        unvalued = any(e["value"] is None and e["events"] > e["held_events"] for e in members)
+        shown = bool(values) and not unvalued
+        result.append(
+            {
+                "energy_type": key[0],
+                "unit": key[1],
+                "measure_point": key[2],
+                "events": sum(e["events"] for e in members),
+                "quantity": _round(sum(e["quantity"] for e in members)),
+                "held_events": sum(e["held_events"] for e in members),
+                "held_quantity": _round(sum(e["held_quantity"] for e in members)),
+                "value": _round(sum(values)) if shown else None,
+                "currency": next((e["currency"] for e in members if e["currency"]), None) if shown else None,
+                "unpriced_events": sum(e["unpriced_events"] for e in members),
+            }
+        )
+    return result
 
 
 @router.get("/fleet/summary")
@@ -396,7 +504,7 @@ def fleet_summary(
         "freshness": freshness,
         "report_lag": lag,
         "cars": [],
-        "totals": {"cars": 0, **_total_distance([]), "energy": []},
+        "totals": {"cars": 0, **_total_distance([]), "energy": [], "recorded": []},
     }
     if first is None:
         return base
@@ -479,11 +587,15 @@ def fleet_summary(
     unchecked = _unchecked_ids(session, owner, int(settings.hold_age_days))
     cars = []
     all_entries = []
-    for vehicle in session.scalars(
-        select(Vehicle).where(Vehicle.owner_id == owner.id).order_by(Vehicle.registration, Vehicle.id)
-    ):
+    vehicles = list(
+        session.scalars(
+            select(Vehicle).where(Vehicle.owner_id == owner.id).order_by(Vehicle.registration, Vehicle.id)
+        )
+    )
+    recorded = _recorded(session, owner, vehicles, first, last)
+    for vehicle in vehicles:
         mine = rows.get(vehicle.id, [])
-        if not mine or (vehicle.retired_on is not None and vehicle.retired_on < first):
+        if not (mine or vehicle.id in recorded) or (vehicle.retired_on is not None and vehicle.retired_on < first):
             continue
         counted = [i for i in intervals.get(vehicle.id, []) if first <= i.end_day <= last]
         outside = [i for i in intervals.get(vehicle.id, []) if i.end_day > last]
@@ -522,6 +634,7 @@ def fleet_summary(
                 ],
                 "intervals_outside": len(outside),
                 "energy": entries,
+                "recorded": recorded.get(vehicle.id, []),
                 "windows": [_window_row(w) for w in windows.get(vehicle.id, [])],
                 "open_windows": [
                     {
@@ -543,5 +656,6 @@ def fleet_summary(
         "cars": len(cars),
         **_total_distance([c["distance"] for c in cars]),
         "energy": _merge_energy(all_entries),
+        "recorded": _merge_recorded([e for c in cars for e in c["recorded"]]),
     }
     return base

@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchSummary } from "./api";
-import type { FleetReport, FleetSummary, SummaryCar, SummaryDistance, SummaryEnergy } from "./types";
+import type { FleetReport, FleetSummary, Recorded, SummaryCar, SummaryDistance, SummaryEnergy } from "./types";
+
+const PERIOD_NAMES = {
+  week: "Week",
+  month: "Last 30 days",
+  last_month: "Last calendar month",
+  range: "Range",
+};
 
 function show(value: number | string | null | undefined): string {
   return value === null || value === undefined ? "not judged" : String(value);
@@ -101,6 +108,37 @@ function EnergyLines({ entries }: { entries: SummaryEnergy[] }) {
   );
 }
 
+function noValue(entry: Recorded): string {
+  if (entry.measure_point === "battery") {
+    return "no value: battery figures are not priced";
+  }
+  if (entry.unpriced_events > 0) {
+    return `no value: ${entry.unpriced_events} fills or charges have no recorded price`;
+  }
+  return "no value";
+}
+
+function RecordedLines({ entries }: { entries: Recorded[] }) {
+  if (entries.length === 0) {
+    return null;
+  }
+  return (
+    <div>
+      <p>recorded fills and charges (as uploaded, not the energy used)</p>
+      {entries.map((e) => {
+        const name = `${e.energy_type} ${e.unit}${e.measure_point ? ` (${e.measure_point})` : ""}`;
+        return (
+          <p key={name}>
+            {name}: {e.quantity} {e.unit} in {e.events} fills or charges
+            {e.held_events > 0 ? `, of which ${e.held_quantity} ${e.unit} in ${e.held_events} held or left out` : ""}
+            ; {e.value === null ? noValue(e) : `${e.value} ${e.currency} at your recorded price`}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 function CarRow({ car }: { car: SummaryCar }) {
   const { distance } = car;
   return (
@@ -137,6 +175,7 @@ function CarRow({ car }: { car: SummaryCar }) {
           </p>
         ))}
         {car.events_held > 0 && <p>{car.events_held} fills held</p>}
+        <RecordedLines entries={car.recorded} />
       </td>
       <td>
         {Object.entries(car.days.by_state)
@@ -157,7 +196,7 @@ function CarRow({ car }: { car: SummaryCar }) {
 }
 
 export default function Summary({ token, version }: { token: string; version: FleetReport }) {
-  const [period, setPeriod] = useState<"week" | "month" | "range">("week");
+  const [period, setPeriod] = useState<"week" | "month" | "last_month" | "range">("week");
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [data, setData] = useState<FleetSummary | null>(null);
@@ -183,7 +222,7 @@ export default function Summary({ token, version }: { token: string; version: Fl
     void load(lastQuery.current);
   }, [token, version]);
 
-  function choose(next: "week" | "month") {
+  function choose(next: "week" | "month" | "last_month") {
     setPeriod(next);
     void load(`?period=${next}`);
   }
@@ -201,7 +240,10 @@ export default function Summary({ token, version }: { token: string; version: Fl
           Week
         </button>
         <button type="button" disabled={loading} onClick={() => choose("month")}>
-          Month
+          Last 30 days
+        </button>
+        <button type="button" disabled={loading} onClick={() => choose("last_month")}>
+          Last calendar month
         </button>
         <label>
           From <input type="date" value={start} onChange={(e) => setStart(e.target.value)} />
@@ -219,7 +261,7 @@ export default function Summary({ token, version }: { token: string; version: Fl
           {data.report_lag.lagging && <p className="note">{data.report_lag.message}</p>}
           {data.freshness.stale && <p className="note">{data.freshness.message}</p>}
           <p className="note">
-            {data.period}: {show(data.start)} to {show(data.end)}, {data.days_in_period} days. Showing {period}.
+            {PERIOD_NAMES[period]}: {show(data.start)} to {show(data.end)}, {data.days_in_period} days.
           </p>
           {data.cars.length === 0 && <p className="note">No cars have rows in this period.</p>}
           {data.cars.length > 0 && (
@@ -244,6 +286,7 @@ export default function Summary({ token, version }: { token: string; version: Fl
                   </td>
                   <td>
                     <EnergyLines entries={data.totals.energy} />
+                    <RecordedLines entries={data.totals.recorded} />
                   </td>
                   <td></td>
                   <td></td>
