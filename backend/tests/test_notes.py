@@ -189,3 +189,45 @@ def test_ac6_a_read_writes_nothing_has_no_driver_and_owners_are_separate(client,
     mine = report(client, other)
     assert mine["checks"]["fills_held"] == []
     assert mine["headline"]["waiting_for_you"] == {"total": 0, "items": []}
+
+
+def capacity_car(client, auth, corrected=None, status="corrected"):
+    build(client, [("OOOO", big_fill_sixty)])
+    event = report(client, auth)["checks"]["fills_held"][0]["event_id"]
+    body = {"status": status}
+    if corrected is not None:
+        body["corrected_quantity"] = corrected
+    assert client.post(f"/energy-events/{event}/review", json=body, headers=auth).status_code == 200
+    return event
+
+
+def big_fill_sixty(session, owner, car):
+    car.capacity_qty = 40
+    add_event(session, owner, car, datetime(2026, 11, 1, 20), 30, odo=1100)
+    add_event(session, owner, car, datetime(2026, 11, 2, 20), 60, odo=1200)
+
+
+def held_flags(client, auth):
+    return client.get("/flags", params={"kind": "energy_event_held"}, headers=auth).json()
+
+
+def test_ag2_a_correction_still_over_capacity_stays_listed_and_counted_once(client, auth):
+    capacity_car(client, auth, corrected=50)
+    body = report(client, auth)
+    rows = body["checks"]["fills_held"]
+    assert len(rows) == 1 and rows[0]["quantity"] == 50 and "50.00 litre" in rows[0]["text"]
+    waiting = body["headline"]["waiting_for_you"]
+    assert waiting["items"] == [{"kind": "fills_held", "count": 1}] and waiting["total"] == 1
+    assert [f["status"] for f in held_flags(client, auth)] == ["open"]
+
+
+def test_ag3_a_correction_under_capacity_leaves_the_list_and_withdraws_the_flag(client, auth):
+    capacity_car(client, auth, corrected=35)
+    assert report(client, auth)["checks"]["fills_held"] == []
+    assert [(f["status"], f["withdrawn_reason"]) for f in held_flags(client, auth)] == [("withdrawn", "reviewed")]
+
+
+def test_ag3_a_confirmed_fill_leaves_the_list_and_withdraws_the_flag(client, auth):
+    capacity_car(client, auth, status="confirmed")
+    assert report(client, auth)["checks"]["fills_held"] == []
+    assert [(f["status"], f["withdrawn_reason"]) for f in held_flags(client, auth)] == [("withdrawn", "reviewed")]

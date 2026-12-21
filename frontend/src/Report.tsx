@@ -832,7 +832,7 @@ export default function Report({
         ))}
       </section>
 
-      <Summary token={token} />
+      <Summary token={token} version={report} />
 
       <details className="settings">
         <summary>Settings in force</summary>

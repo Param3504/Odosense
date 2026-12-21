@@ -688,3 +688,6 @@ class TripResult(Base):
     ended_at: Mapped[datetime] = mapped_column(DateTime)
     source: Mapped[str] = mapped_column(String(32))
     day_figures: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    held_from: Mapped[date | None] = mapped_column(Date, nullable=True)
+    held_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+    held_days: Mapped[int | None] = mapped_column(nullable=True)

@@ -444,6 +444,9 @@ def _implausible_trips(session: Session, owner: Owner, vehicles: list) -> list:
             "speed_kmh": r.speed_kmh,
             "state": r.state,
             "day_figures": r.day_figures or [],
+            "held_from": r.held_from.isoformat() if r.held_from else None,
+            "held_to": r.held_to.isoformat() if r.held_to else None,
+            "held_days": r.held_days,
         }
         row["text"] = implausible_trip_text(row)
         found.append(row)
@@ -457,8 +460,7 @@ def _fills_held(session: Session, owner: Owner, vehicles: list) -> list:
         .join(EnergyEvent, EnergyEvent.id == EnergyEventResult.energy_event_id)
         .where(
             EnergyEventResult.owner_id == owner.id,
-            EnergyEventResult.held_reason.is_not(None),
-            EnergyEventResult.reviewed.is_(None),
+            EnergyEventResult.held.is_(True),
         )
         .order_by(EnergyEvent.occurred_at, EnergyEvent.id)
     )

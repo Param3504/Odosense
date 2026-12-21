@@ -365,12 +365,23 @@ def standby_note_text(row):
     )
 
 
+def _holds_text(row):
+    if not row["held_days"]:
+        return ""
+    if row["held_days"] == 1:
+        return f" It holds {row['held_from']}."
+    return (
+        f" It holds {row['held_from']} to {row['held_to']}, {row['held_days']} days, because the odometer "
+        "figure that contains the trip covers them."
+    )
+
+
 def implausible_trip_text(row):
     return (
         f"A trip of {km(row['distance_km'])} km from {row['started_at']} to {row['ended_at']} is "
         f"{km(row['speed_kmh'])} km per hour. The days it touches are not judged until you keep it "
         "or leave it out."
-    )
+    ) + _holds_text(row)
 
 
 FILL_HELD_REASONS = {

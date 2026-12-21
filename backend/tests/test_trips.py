@@ -169,3 +169,19 @@ def test_aa11_the_headline_count_equals_the_list(client, auth):
     assert head["count"] == len(body["checks"]["implausible_trips"]) == 2
     assert {c["vehicle_id"] for c in head["cars"]} == {ids[0], ids[1]}
     assert report(client, make_owner(client, "B Cabs", "token-b"))["headline"]["trips_undecided"] == {"count": 0, "cars": []}
+
+
+def test_ag1_a_trip_inside_a_seven_day_reading_names_every_day_it_holds(client, auth):
+    build(client, [("NNNNNNO", fast(day=3))])
+    row = report(client, auth)["checks"]["implausible_trips"][0]
+    assert (row["held_from"], row["held_to"], row["held_days"]) == ("2026-11-01", "2026-11-07", 7)
+    assert "It holds 2026-11-01 to 2026-11-07, 7 days" in row["text"]
+    allowed = {float(row["distance_km"]), row["speed_kmh"], 7.0, 2026.0, 11.0, 1.0, 3.0, 10.0, 20.0, 0.0}
+    assert numbers(row["text"]) <= allowed
+
+
+def test_ag1_a_daily_car_names_one_day(client, auth):
+    build(client, [("OOOOO", fast())])
+    row = report(client, auth)["checks"]["implausible_trips"][0]
+    assert (row["held_from"], row["held_to"], row["held_days"]) == ("2026-11-02", "2026-11-02", 1)
+    assert row["text"].endswith("It holds 2026-11-02.")

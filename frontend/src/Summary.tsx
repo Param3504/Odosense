@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fetchSummary } from "./api";
-import type { FleetSummary, SummaryCar, SummaryDistance, SummaryEnergy } from "./types";
+import type { FleetReport, FleetSummary, SummaryCar, SummaryDistance, SummaryEnergy } from "./types";
 
 function show(value: number | string | null | undefined): string {
   return value === null || value === undefined ? "not judged" : String(value);
@@ -155,7 +155,7 @@ function CarRow({ car }: { car: SummaryCar }) {
   );
 }
 
-export default function Summary({ token }: { token: string }) {
+export default function Summary({ token, version }: { token: string; version: FleetReport }) {
   const [period, setPeriod] = useState<"week" | "month" | "range">("week");
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
@@ -163,7 +163,10 @@ export default function Summary({ token }: { token: string }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const lastQuery = useRef("");
+
   async function load(query: string) {
+    lastQuery.current = query;
     setLoading(true);
     setProblem(null);
     const result = await fetchSummary(token, query);
@@ -176,8 +179,8 @@ export default function Summary({ token }: { token: string }) {
   }
 
   useEffect(() => {
-    void load("");
-  }, [token]);
+    void load(lastQuery.current);
+  }, [token, version]);
 
   function choose(next: "week" | "month") {
     setPeriod(next);

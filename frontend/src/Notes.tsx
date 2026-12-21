@@ -311,7 +311,8 @@ export function CheckedControl({ flag, token, reload }: { flag: FlagRow; token: 
           checked on {flag.checked_at.slice(0, 10)}: {flag.checked_note}
         </p>
       )}
-      {flag.status === "open" && !open && (
+      {flag.kind === "energy_event_held" && flag.status === "open" && <p>Decide this under Fills held</p>}
+      {flag.kind !== "energy_event_held" && flag.status === "open" && !open && (
         <button type="button" onClick={() => setOpen(true)}>
           Mark as checked
         </button>
@@ -320,7 +321,7 @@ export function CheckedControl({ flag, token, reload }: { flag: FlagRow; token: 
         <div className="actions">
           <label>
             Note{" "}
-            <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+            <input type="text" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
           </label>
           <button type="button" disabled={busy || note.trim() === ""} onClick={() => run(`/flags/${flag.id}/check`, { note: note.trim() })}>
             Save as checked

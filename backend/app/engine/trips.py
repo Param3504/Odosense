@@ -35,6 +35,9 @@ def check_trips(trips, settings, reviews=()):
                 "ended_at": trip.ended_at,
                 "source": trip.source,
                 "day_figures": None,
+                "held_from": None,
+                "held_to": None,
+                "held_days": None,
             }
         )
     return used, results
@@ -59,7 +62,26 @@ def _group(days, results, state):
     return [row for row in days if any(touches(r, row) for r in chosen)]
 
 
+def _with_interval(days, rows):
+    indexes = {r["interval_index"] for r in rows if r["interval_index"] is not None}
+    chosen = {id(r) for r in rows}
+    return [r for r in days if id(r) in chosen or r["interval_index"] in indexes]
+
+
+def _record_held_days(days, results):
+    for result in results:
+        if result["state"] != UNDECIDED:
+            continue
+        held = _with_interval(days, [r for r in days if touches(result, r)])
+        result.update(
+            held_from=min((r["day"] for r in held), default=None),
+            held_to=max((r["day"] for r in held), default=None),
+            held_days=len(held) or None,
+        )
+
+
 def mark_trip_days(days, intervals, results):
+    _record_held_days(days, results)
     held = _group(days, results, UNDECIDED)
     left_out = _group(days, results, "excluded")
     marked = set()

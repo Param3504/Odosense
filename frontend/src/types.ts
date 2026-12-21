@@ -278,6 +278,9 @@ export type ImplausibleTrip = {
   speed_kmh: number | null;
   state: string;
   day_figures: DayFigure[];
+  held_from: string | null;
+  held_to: string | null;
+  held_days: number | null;
   text: string;
 };
 
