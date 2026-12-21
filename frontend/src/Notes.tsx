@@ -110,6 +110,7 @@ export function FillHeldRow({ row, token, reload }: { row: FillHeld; token: stri
   const [note, setNote] = useState("");
   const valid = figure.trim() !== "" && Number.isFinite(Number(figure)) && Number(figure) > 0;
   const path = `/energy-events/${row.event_id}/review`;
+  const duplicate = row.duplicate_of;
   return (
     <tr>
       <td>
@@ -118,7 +119,12 @@ export function FillHeldRow({ row, token, reload }: { row: FillHeld; token: stri
       </td>
       <td>{row.occurred_at}</td>
       <td>
-        {row.quantity} {row.unit}
+        {row.quantity} {row.unit} from {row.source}
+        {duplicate && (
+          <p>
+            other fill: {duplicate.quantity} {duplicate.unit} on {duplicate.occurred_at} from {duplicate.source}
+          </p>
+        )}
       </td>
       <td>
         {show(row.capacity_qty)} {row.unit}
@@ -129,9 +135,14 @@ export function FillHeldRow({ row, token, reload }: { row: FillHeld; token: stri
         <NoteField note={note} setNote={setNote} />
         <div className="actions">
           <button type="button" disabled={busy} onClick={() => run(path, withNote({ status: "confirmed" }, note))}>
-            Keep as entered
+            {duplicate ? "Keep both" : "Keep as entered"}
           </button>
-          {!entering && (
+          {duplicate && (
+            <button type="button" disabled={busy} onClick={() => run(path, withNote({ status: "excluded" }, note))}>
+              Leave this one out
+            </button>
+          )}
+          {!duplicate && !entering && (
             <button type="button" disabled={busy} onClick={() => setEntering(true)}>
               Enter the right quantity
             </button>

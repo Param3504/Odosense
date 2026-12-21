@@ -157,6 +157,7 @@ def _vehicle_inputs(session, vehicle):
                 energy_event_id=result.energy_event_id,
                 occurred_at=result.time_used_at or occurred_at,
                 held=result.held,
+                held_reason=result.held_reason,
                 no_distance=result.no_distance,
                 quantity_used=result.quantity_used,
                 unit=result.unit,

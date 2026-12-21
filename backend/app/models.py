@@ -390,6 +390,7 @@ class EnergyEventResult(Base):
     unit: Mapped[str] = mapped_column(String(8))
     held: Mapped[bool] = mapped_column(Boolean, default=False)
     held_reason: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    duplicate_of_id: Mapped[int | None] = mapped_column(ForeignKey("energy_events.id"), nullable=True)
     capacity_checked: Mapped[bool] = mapped_column(Boolean, default=False)
     capacity_effective_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
     reviewed: Mapped[str | None] = mapped_column(String(12), nullable=True)

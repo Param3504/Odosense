@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_owner
 from app.db import get_session
+from app.engine.duplicates import LEFT_OUT, POSSIBLE_DUPLICATE
 from app.engine.flagging import STANDBY_BY_UNIT
 from app.engine.explain import (
     EV_LEVELS_MISSING,
@@ -494,6 +495,23 @@ def _implausible_trips(session: Session, owner: Owner, vehicles: list) -> list:
     return found
 
 
+def _duplicate_of(session: Session, owner: Owner, result: EnergyEventResult):
+    if result.held_reason != POSSIBLE_DUPLICATE:
+        return None
+    other, used = session.execute(
+        select(EnergyEvent, EnergyEventResult.quantity_used)
+        .join(EnergyEventResult, EnergyEventResult.energy_event_id == EnergyEvent.id)
+        .where(EnergyEvent.owner_id == owner.id, EnergyEvent.id == result.duplicate_of_id)
+    ).one()
+    return {
+        "event_id": other.id,
+        "occurred_at": other.occurred_at.isoformat(),
+        "quantity": used,
+        "unit": other.unit,
+        "source": other.source,
+    }
+
+
 def _fills_held(session: Session, owner: Owner, vehicles: list) -> list:
     registrations = {v.id: v.registration for v in vehicles}
     rows = session.execute(
@@ -502,6 +520,7 @@ def _fills_held(session: Session, owner: Owner, vehicles: list) -> list:
         .where(
             EnergyEventResult.owner_id == owner.id,
             EnergyEventResult.held.is_(True),
+            EnergyEventResult.held_reason != LEFT_OUT,
         )
         .order_by(EnergyEvent.occurred_at, EnergyEvent.id)
     )
@@ -517,6 +536,8 @@ def _fills_held(session: Session, owner: Owner, vehicles: list) -> list:
             "energy_type": event.energy_type,
             "reason": result.held_reason,
             "capacity_qty": result.capacity_effective_qty,
+            "source": event.source,
+            "duplicate_of": _duplicate_of(session, owner, result),
         }
         row["text"] = fill_held_text(row)
         found.append(row)

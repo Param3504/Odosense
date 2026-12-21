@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_owner
 from app.db import get_session
+from app.engine.duplicates import DUPLICATE_REASONS
 from app.models import (
     EnergyEvent,
     EnergyEventOdometerReview,
@@ -23,7 +24,7 @@ router = APIRouter()
 
 
 class ReviewBody(BaseModel):
-    status: Literal["confirmed", "corrected"]
+    status: Literal["confirmed", "corrected", "excluded"]
     corrected_quantity: float | None = Field(default=None, gt=0)
     note: str | None = None
 
@@ -42,6 +43,14 @@ def review_event(
         raise HTTPException(status_code=404, detail="energy event not found")
     if body.status == "corrected" and body.corrected_quantity is None:
         raise HTTPException(status_code=422, detail="corrected_quantity is required")
+    if body.status == "excluded":
+        held_reason = session.scalar(
+            select(EnergyEventResult.held_reason).where(
+                EnergyEventResult.owner_id == owner.id, EnergyEventResult.energy_event_id == event.id
+            )
+        )
+        if held_reason not in DUPLICATE_REASONS:
+            raise HTTPException(status_code=422, detail="only a possible duplicate can be left out")
     quantity = body.corrected_quantity if body.status == "corrected" else None
     now = now_ist()
     review = session.scalars(

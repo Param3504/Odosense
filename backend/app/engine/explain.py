@@ -391,6 +391,13 @@ FILL_HELD_REASONS = {
 
 
 def fill_held_text(row):
+    other = row.get("duplicate_of")
+    if row["reason"] == "possible_duplicate" and other:
+        return (
+            f"A fill of {qty(row['quantity'])} {row['unit']} on {row['occurred_at']} from {row['source']} "
+            f"may be the same fill as {qty(other['quantity'])} {other['unit']} on {other['occurred_at']} "
+            f"from {other['source']}, so it is held out of the energy check. Keep both or leave this one out."
+        )
     reason = FILL_HELD_REASONS.get(row["reason"], "it cannot be right")
     capacity = ""
     if row["capacity_qty"] is not None:

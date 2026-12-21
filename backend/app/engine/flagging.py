@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from app.engine.distance import WITHIN_ROUNDING
+from app.engine.duplicates import DUPLICATE_REASONS
 
 DAY_KINDS = (
     "distance_persistent",
@@ -698,6 +699,8 @@ def _held_flags(results, latest_day):
     flags = []
     for result in results:
         if not result.held or latest_day is None:
+            continue
+        if getattr(result, "held_reason", None) in DUPLICATE_REASONS:
             continue
         day = result.occurred_at.date()
         flags.append(

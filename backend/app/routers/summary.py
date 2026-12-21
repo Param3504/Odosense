@@ -9,6 +9,7 @@ from app.auth import current_owner
 from app.config import load_settings
 from app.db import get_session
 from app.engine.distance import WITHIN_ROUNDING, is_compared
+from app.engine.duplicates import LEFT_OUT
 from app.engine.money import price_in_force
 from app.freshness import counted, latest_counted
 from app.models import (
@@ -554,7 +555,11 @@ def fleet_summary(
     for vehicle_id, occurred in session.execute(
         select(EnergyEventResult.vehicle_id, EnergyEvent.occurred_at)
         .join(EnergyEvent, EnergyEvent.id == EnergyEventResult.energy_event_id)
-        .where(EnergyEventResult.owner_id == owner.id, EnergyEventResult.held.is_(True))
+        .where(
+            EnergyEventResult.owner_id == owner.id,
+            EnergyEventResult.held.is_(True),
+            EnergyEventResult.held_reason != LEFT_OUT,
+        )
     ):
         if first <= occurred.date() <= last:
             held[vehicle_id] += 1

@@ -309,6 +309,8 @@ export type FillHeld = Aged & {
   energy_type: string;
   reason: string;
   capacity_qty: number | null;
+  source: string;
+  duplicate_of: { event_id: number; occurred_at: string; quantity: number; unit: string; source: string } | null;
   text: string;
 };
 

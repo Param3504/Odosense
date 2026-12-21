@@ -4,6 +4,7 @@ from bisect import bisect_left, bisect_right
 from datetime import date
 
 from app.engine.distance import choose_series, reading_resolution, reset_times, step_distance
+from app.engine.duplicates import LEFT_OUT, POSSIBLE_DUPLICATE, check_duplicate_fills
 from app.engine.eras import build_eras
 
 MIN_KEY = {"litre": "energy_min_litre", "kg": "energy_min_kg", "kWh": "energy_min_kwh"}
@@ -168,6 +169,8 @@ def _classify_events(events, reviews, vehicle, settings, eras):
         review = by_event.get(event.id)
         corrected = review is not None and review.status == "corrected"
         quantity[event.id] = review.corrected_quantity if corrected else event.quantity
+    duplicates = check_duplicate_fills(events, settings, reviews)
+    left_out = {r.energy_event_id for r in reviews if r.status == "excluded"}
     info = {}
     streams = {}
     for event in sorted(events, key=lambda e: (e.occurred_at, e.id)):
@@ -175,18 +178,23 @@ def _classify_events(events, reviews, vehicle, settings, eras):
     for stream in streams.values():
         for cluster in _clusters(stream, settings):
             effective = _effective_capacity(vehicle, cluster, settings, eras)
-            over = effective is not None and sum(quantity[e.id] for e in cluster) > effective
+            real = [e for e in cluster if e.id not in duplicates and e.id not in left_out]
+            over = effective is not None and sum(quantity[e.id] for e in real) > effective
             for event in cluster:
                 review = by_event.get(event.id)
                 confirmed = review is not None and review.status == "confirmed"
-                held = over and not confirmed
+                if event.id in left_out:
+                    reason = LEFT_OUT
+                elif event.id in duplicates:
+                    reason = POSSIBLE_DUPLICATE
+                elif over and not confirmed:
+                    reason = "over_capacity" if len(real) == 1 else "cluster_over_capacity"
+                else:
+                    reason = None
                 info[event.id] = {
-                    "held": held,
-                    "held_reason": (
-                        ("over_capacity" if len(cluster) == 1 else "cluster_over_capacity")
-                        if held
-                        else None
-                    ),
+                    "held": reason is not None,
+                    "held_reason": reason,
+                    "duplicate_of_id": duplicates.get(event.id),
                     "capacity_checked": effective is not None,
                     "capacity_effective_qty": _round(effective),
                     "reviewed": review.status if review is not None else None,
@@ -535,7 +543,7 @@ def build_energy(
         }
     for energy_type, stream in sorted(streams.items()):
         active = [e for e in stream if not info[e.id]["held"]]
-        held = [e for e in stream if info[e.id]["held"]]
+        held = [e for e in stream if info[e.id]["held"] and info[e.id]["held_reason"] != LEFT_OUT]
         for previous, event in zip(active, active[1:]):
             reason, low, high = walk.between(walk.bounds(previous), walk.bounds(event))
             if reason is not None:

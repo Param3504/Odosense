@@ -70,6 +70,8 @@ class Settings:
     standby_min_kwh: float = 15
     trip_max_speed_kmh: float = 200
     hold_age_days: float = 14
+    dup_fill_hours: float = 6
+    dup_fill_share: float = 0.05
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -139,6 +141,8 @@ SETTING_RANGES = {
     "standby_min_kwh": (1, 150, False),
     "trip_max_speed_kmh": (60, 400, True),
     "hold_age_days": (1, 90, True),
+    "dup_fill_hours": (1, 48, False),
+    "dup_fill_share": (0, 0.5, False),
 }
 
 READ_ONLY_KEYS = ("max_vehicles",)

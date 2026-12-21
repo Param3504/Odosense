@@ -3,6 +3,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.engine.duplicates import LEFT_OUT
 from app.models import (
     DailyReconciliation,
     EnergyEventResult,
@@ -23,7 +24,12 @@ STANDING = (
         OdometerReadingResult.odometer_reading_id,
         (OdometerReadingResult.state == "held",),
     ),
-    ("fill", EnergyEventResult, EnergyEventResult.energy_event_id, (EnergyEventResult.held.is_(True),)),
+    (
+        "fill",
+        EnergyEventResult,
+        EnergyEventResult.energy_event_id,
+        (EnergyEventResult.held.is_(True), EnergyEventResult.held_reason != LEFT_OUT),
+    ),
     (
         "fill_time",
         EnergyEventResult,
