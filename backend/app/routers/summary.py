@@ -1,7 +1,7 @@
 from collections import defaultdict
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -32,7 +32,7 @@ from app.routers.fleet import (
     _registration_matches_held,
     _report_lag,
 )
-from app.services import decisions
+from app.services import decisions, export
 from app.services.holds import add_waiting, not_fully_checked
 from app.services.rebuild import _distance_view
 from app.timeutil import ist_day, now_ist
@@ -493,19 +493,84 @@ def _merge_recorded(entries):
     return result
 
 
-@router.get("/fleet/summary")
-def fleet_summary(
-    period: str | None = None,
-    start: date | None = None,
-    end: date | None = None,
-    owner: Owner = Depends(current_owner),
-    session: Session = Depends(get_session),
-):
+def _energy_name(e):
+    return f"{e['energy_type']} {e['unit']}{' (' + e['measure_point'] + ')' if e['measure_point'] else ''}"
+
+
+WINDOW_WHY = {"netted_partner_outside": "the window it is netted with is outside this period"}
+
+NOT_COMPARED_WHY = {
+    "reading_after_period": "the odometer reading covering them falls after this period",
+    "trip_waiting": "a trip is waiting for your decision",
+    "odometer_went_back": "the odometer went back",
+    "odometer_did_not_move": "the odometer did not move",
+    "odometer_reset": "the odometer was reset",
+    "no_reading": "no odometer reading to compare yet",
+}
+
+
+def _caveat_lines(car, learning_days, hold_age_days):
+    lines = []
+    days = car["days"]
+    if days["caveat"]:
+        lines.append(days["caveat"])
+    if days["judged_in_interval"] > 0:
+        lines.append(f"{days['judged_in_interval']} days were judged as part of a longer odometer reading.")
+    distance = car["distance"]
+    if distance["split"]["within_tolerance"]["km"]:
+        lines.append(
+            "km within the daily tolerance are not called fine: a small slow leak sits there and is "
+            "seen only through the watch row"
+        )
+    not_compared = distance["not_compared"]
+    if not_compared["days"] > 0:
+        lines.append(f"not compared: {not_compared['gps_km']} km GPS on {not_compared['days']} days")
+        for r in not_compared["reasons"]:
+            lines.append(
+                f"{r['gps_km']} km GPS on {r['days']} days: {NOT_COMPARED_WHY.get(r['why'], r['why'])}"
+            )
+    if distance["includes_empty_running"]:
+        lines.append("includes empty running to pickups")
+    if distance["ratio_covered_km"] is not None:
+        lines.append(f"the confirmed ratio covers {distance['ratio_covered_km']} km")
+    for w in car["watch"]:
+        figure = "not judged" if w["running_km"] is None else f"{w['running_km']} km"
+        lines.append(f"on watch: {figure} so far")
+    if car["intervals_outside"] > 0:
+        lines.append(
+            f"{car['intervals_outside']} interval(s) end after this period and are not counted here"
+        )
+    if car["learning"]:
+        lines.append(
+            f"{car['days_of_data']} days of data; fewer than {learning_days} means the car's own "
+            "figures are still being learned."
+        )
+    if car["not_fully_checked"]:
+        lines.append(f"not fully checked: something has waited more than {hold_age_days} days for your decision")
+    if car["events_held"] > 0:
+        lines.append(f"{car['events_held']} fills held")
+    if car["decisions"]["without_note"] > 0:
+        lines.append(f"{car['decisions']['without_note']} decisions with no note given")
+    if not car["energy"]:
+        lines.append("no energy window closed in this period")
+    for e in car["energy"]:
+        name = _energy_name(e)
+        if e["gap_unconfirmed_qty"] is not None and e["gap_unconfirmed_qty"] > 0:
+            lines.append(f"{name}: {e['gap_unconfirmed_qty']} {e['unit']} of the gap is within the stated uncertainty")
+        for n in e["not_judged"]:
+            why = WINDOW_WHY.get(n["why"], n["why"].replace("_", " "))
+            lines.append(f"{name}: not judged: {n['qty']} {e['unit']} in {n['windows']} windows, {why}")
+    return lines
+
+
+def build_summary(session: Session, owner: Owner, period, start, end):
     name, first, last = _resolve(session, owner, period, start, end)
     settings = load_settings(session, owner.id)
     freshness = _freshness(session, owner, now_ist().date(), int(settings.stale_days))
     lag = _report_lag(session, owner)
     base = {
+        "as_of": freshness["as_of"],
+        "data_through": freshness["latest_data_day"],
         "start": first.isoformat() if first else None,
         "end": last.isoformat() if last else None,
         "days_in_period": ((last - first).days + 1) if first else 0,
@@ -666,6 +731,9 @@ def fleet_summary(
                 "watch": watch.get(vehicle.id, []),
             }
         )
+    hold_age_days = int(settings.hold_age_days)
+    for car in cars:
+        car["caveat_lines"] = _caveat_lines(car, learning_days, hold_age_days)
     base["cars"] = cars
     base["totals"] = {
         "cars": len(cars),
@@ -674,3 +742,31 @@ def fleet_summary(
         "recorded": _merge_recorded([e for c in cars for e in c["recorded"]]),
     }
     return base
+
+
+@router.get("/fleet/summary")
+def fleet_summary(
+    period: str | None = None,
+    start: date | None = None,
+    end: date | None = None,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    return build_summary(session, owner, period, start, end)
+
+
+@router.get("/fleet/summary.csv")
+def fleet_summary_csv(
+    period: str | None = None,
+    start: date | None = None,
+    end: date | None = None,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    summary = build_summary(session, owner, period, start, end)
+    name = f"odosense-summary-{summary['start'] or 'none'}-{summary['end'] or 'none'}.csv"
+    return Response(
+        content=export.to_csv(summary),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )

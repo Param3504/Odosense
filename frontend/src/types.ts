@@ -502,10 +502,13 @@ export type SummaryCar = {
   not_fully_checked: boolean;
   flags: { flag: number; watch: number; held: number };
   decisions: { count: number; leaving_evidence_out: number; without_note: number };
+  caveat_lines: string[];
   watch: { flag_id: number; kind: string; first_as_of: string; running_km: number | null }[];
 };
 
 export type FleetSummary = {
+  as_of: string;
+  data_through: string | null;
   start: string | null;
   end: string | null;
   days_in_period: number;

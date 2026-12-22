@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchDecisions, fetchSummary } from "./api";
+import { downloadSummary, fetchDecisions, fetchSummary } from "./api";
 import type {
   DecisionsResult,
   FleetReport,
@@ -46,7 +46,15 @@ function whyWindow(why: string): string {
   return WINDOW_WHY[why] ?? why.replace(/_/g, " ");
 }
 
-function DistanceCell({ distance, days }: { distance: SummaryDistance; days: string }) {
+function DistanceCell({
+  distance,
+  days,
+  notCompared,
+}: {
+  distance: SummaryDistance;
+  days: string;
+  notCompared: boolean;
+}) {
   const { split, not_compared } = distance;
   return (
     <div>
@@ -67,7 +75,7 @@ function DistanceCell({ distance, days }: { distance: SummaryDistance; days: str
       {distance.gps_exceeds_odometer_km !== null && (
         <p>GPS above the odometer by {distance.gps_exceeds_odometer_km} km</p>
       )}
-      {not_compared.days > 0 && (
+      {notCompared && not_compared.days > 0 && (
         <>
           <p>
             not compared: {not_compared.gps_km} km GPS on {not_compared.days} {days}
@@ -85,7 +93,7 @@ function DistanceCell({ distance, days }: { distance: SummaryDistance; days: str
   );
 }
 
-function EnergyLines({ entries }: { entries: SummaryEnergy[] }) {
+function EnergyLines({ entries, notes }: { entries: SummaryEnergy[]; notes: boolean }) {
   return (
     <>
       {entries.map((e) => {
@@ -102,12 +110,12 @@ function EnergyLines({ entries }: { entries: SummaryEnergy[] }) {
                 {name}: used: not judged, expected: not judged, gap: not judged
               </p>
             )}
-            {e.gap_unconfirmed_qty !== null && e.gap_unconfirmed_qty > 0 && (
+            {notes && e.gap_unconfirmed_qty !== null && e.gap_unconfirmed_qty > 0 && (
               <p>
                 {e.gap_unconfirmed_qty} {e.unit} of the gap is within the stated uncertainty
               </p>
             )}
-            {e.not_judged.map((n) => (
+            {notes && e.not_judged.map((n) => (
               <p key={n.why}>
                 not judged: {n.qty} {e.unit} in {n.windows} windows, {whyWindow(n.why)}
               </p>
@@ -226,21 +234,15 @@ function CarRow({
         {car.retired_on && <span className="badge"> retired on {car.retired_on}</span>}
       </td>
       <td>
-        <DistanceCell distance={distance} days="days" />
-        {distance.includes_empty_running && <p>includes empty running to pickups</p>}
-        {distance.ratio_covered_km !== null && <p>the confirmed ratio covers {distance.ratio_covered_km} km</p>}
-        {car.watch.map((w) => (
-          <p key={w.flag_id}>on watch: {km(w.running_km)} so far</p>
-        ))}
+        <DistanceCell distance={distance} days="days" notCompared={false} />
         {car.intervals.map((i) => (
           <p key={`${i.start_day}-${i.end_day}`}>
             interval {i.start_day} to {i.end_day}: GPS {km(i.gps_km)}, odometer {km(i.odo_km)}
           </p>
         ))}
-        {car.intervals_outside > 0 && <p>{car.intervals_outside} interval(s) end after this period and are not counted here</p>}
       </td>
       <td>
-        {car.energy.length === 0 ? <span>no energy window closed in this period</span> : <EnergyLines entries={car.energy} />}
+        <EnergyLines entries={car.energy} notes={false} />
         {car.windows.map((w) => (
           <p key={w.id}>
             window {when(w.opened_at)} to {when(w.closed_at)}: {w.used_qty} {w.unit}
@@ -251,7 +253,6 @@ function CarRow({
             open since {when(w.opened_at)}: {w.used_qty_so_far} {w.unit} so far
           </p>
         ))}
-        {car.events_held > 0 && <p>{car.events_held} fills held</p>}
         <RecordedLines entries={car.recorded} />
       </td>
       <td>
@@ -260,10 +261,13 @@ function CarRow({
           .map(([state, n]) => `${state} ${n}`)
           .join(", ")}
         {car.days.no_row > 0 ? `, no row ${car.days.no_row}` : ""}
-        {car.days.caveat && <p>{car.days.caveat}</p>}
-        {car.days.judged_in_interval > 0 && (
-          <p>{car.days.judged_in_interval} days were judged as part of a longer odometer reading.</p>
-        )}
+      </td>
+      <td>
+        <ul>
+          {car.caveat_lines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
       </td>
       <td>
         flags {car.flags.flag}, watch {car.flags.watch}, held {car.flags.held}
@@ -300,6 +304,21 @@ export default function Summary({ token, version }: { token: string; version: Fl
     void load(lastQuery.current);
   }, [token, version]);
 
+  async function download() {
+    setProblem(null);
+    const result = await downloadSummary(token, lastQuery.current);
+    if (!result.ok) {
+      setProblem(result.message);
+      return;
+    }
+    const address = URL.createObjectURL(result.blob);
+    const link = document.createElement("a");
+    link.href = address;
+    link.download = result.filename;
+    link.click();
+    URL.revokeObjectURL(address);
+  }
+
   function choose(next: "week" | "month" | "last_month") {
     setPeriod(next);
     void load(`?period=${next}`);
@@ -332,6 +351,9 @@ export default function Summary({ token, version }: { token: string; version: Fl
         <button type="button" disabled={loading || start === "" || end === ""} onClick={applyRange}>
           Show range
         </button>
+        <button type="button" disabled={loading || data === null} onClick={() => void download()}>
+          Download (CSV)
+        </button>
       </div>
       {problem && <p className="error">{problem}</p>}
       {data && (
@@ -350,6 +372,7 @@ export default function Summary({ token, version }: { token: string; version: Fl
                   <th>Distance</th>
                   <th>Energy</th>
                   <th>Days</th>
+                  <th>Caveats</th>
                   <th>Flags</th>
                 </tr>
               </thead>
@@ -367,12 +390,13 @@ export default function Summary({ token, version }: { token: string; version: Fl
                 <tr>
                   <td>All cars ({data.totals.cars})</td>
                   <td>
-                    <DistanceCell distance={data.totals} days="car-days" />
+                    <DistanceCell distance={data.totals} days="car-days" notCompared />
                   </td>
                   <td>
-                    <EnergyLines entries={data.totals.energy} />
+                    <EnergyLines entries={data.totals.energy} notes />
                     <RecordedLines entries={data.totals.recorded} />
                   </td>
+                  <td></td>
                   <td></td>
                   <td></td>
                 </tr>

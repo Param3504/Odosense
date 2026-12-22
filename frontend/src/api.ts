@@ -109,3 +109,22 @@ export async function fetchDecisions(token: string, query: string): Promise<Deci
   const data = (await response.json()) as { note: string; cars: { decisions: DecisionEntry[] }[] };
   return { kind: "ok", note: data.note, decisions: data.cars.flatMap((c) => c.decisions) };
 }
+
+export type DownloadOutcome = { ok: true; blob: Blob; filename: string } | { ok: false; message: string };
+
+export async function downloadSummary(token: string, query: string): Promise<DownloadOutcome> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/fleet/summary.csv${query}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch (e) {
+    return { ok: false, message: (e as Error).message };
+  }
+  if (!response.ok) {
+    return { ok: false, message: `HTTP ${response.status}` };
+  }
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const match = /filename="([^"]+)"/.exec(disposition);
+  return { ok: true, blob: await response.blob(), filename: match ? match[1] : "odosense-summary.csv" };
+}
