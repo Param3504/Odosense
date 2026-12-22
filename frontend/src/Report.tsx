@@ -795,6 +795,13 @@ export default function Report({
             {o.suggestion ? `. ${o.suggestion}` : ""}
           </p>
         ))}
+        <h3>Recent uploads: dates read</h3>
+        {report.checks.recent_uploads.length === 0 && <p className="note">No uploads yet.</p>}
+        {report.checks.recent_uploads.map((u) => (
+          <p key={u.upload_id}>
+            {u.text}, {u.rows_loaded} loaded, {u.rows_rejected} rejected
+          </p>
+        ))}
         <h3>Fuel type not checked</h3>
           {report.checks.fuel_type_unchecked.length === 0 && <p className="note">Checked for every fill.</p>}
           {report.checks.fuel_type_unchecked.map((f) => (
