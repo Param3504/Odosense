@@ -402,6 +402,13 @@ def fill_held_text(row):
     capacity = ""
     if row["capacity_qty"] is not None:
         capacity = f" ({qty(row['capacity_qty'])} {row['unit']})"
+    corrected = row.get("corrected_quantity")
+    if corrected is not None:
+        return (
+            f"A fill of {qty(row['uploaded_quantity'])} {row['unit']} on {row['occurred_at']} was "
+            f"uploaded; you corrected it to {qty(corrected)} {row['unit']}, which is still more than "
+            f"the car can hold{capacity}. Keep the uploaded figure, or enter the right quantity."
+        )
     return (
         f"A fill of {qty(row['quantity'])} {row['unit']} on {row['occurred_at']} is held out of the "
         f"energy check because {reason}{capacity}. Keep it as entered or enter the right quantity."

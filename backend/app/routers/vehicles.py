@@ -25,6 +25,7 @@ from app.models import (
     Vehicle,
 )
 from app.services.rebuild import rebuild
+from app.services.resolution import resolution_effect
 from app.timeutil import now_ist
 
 router = APIRouter()
@@ -98,6 +99,14 @@ def shape(v: Vehicle) -> dict:
         "capacity_unit": UNIT_FOR_EFFICIENCY.get(v.efficiency_unit),
         "retired_on": v.retired_on.isoformat() if v.retired_on else None,
     }
+
+
+def view(session: Session, owner_id: int, v: Vehicle) -> dict:
+    body = shape(v)
+    body["resolution_effect"] = resolution_effect(
+        session, v, load_settings(session, owner_id).resolution_cap_share
+    )
+    return body
 
 
 def owned_vehicle(session: Session, owner: Owner, vehicle_id: int) -> Vehicle:
@@ -285,7 +294,7 @@ def energy_extras(session: Session, vehicle: Vehicle, from_day, to_day) -> dict:
 @router.get("/vehicles")
 def list_vehicles(owner: Owner = Depends(current_owner), session: Session = Depends(get_session)):
     rows = session.scalars(select(Vehicle).where(Vehicle.owner_id == owner.id).order_by(Vehicle.id))
-    return [shape(v) for v in rows]
+    return [view(session, owner.id, v) for v in rows]
 
 
 @router.patch("/vehicles/{vehicle_id}")
@@ -307,7 +316,7 @@ def patch_vehicle(
         vehicle.odometer_resolution_km = body.odometer_resolution_km
     session.commit()
     rebuild(session, owner.id, {vehicle.id}, None, now_ist(), "data_changed")
-    return shape(vehicle)
+    return view(session, owner.id, vehicle)
 
 
 @router.post("/vehicles/{vehicle_id}/retire")
@@ -324,7 +333,7 @@ def retire_vehicle(
     vehicle.retired_note = body.note
     session.commit()
     rebuild(session, owner.id, {vehicle.id}, None, now_ist(), "data_changed")
-    return shape(vehicle)
+    return view(session, owner.id, vehicle)
 
 
 @router.delete("/vehicles/{vehicle_id}/retire")
@@ -348,7 +357,7 @@ def unretire_vehicle(
     vehicle.retired_note = None
     session.commit()
     rebuild(session, owner.id, {vehicle.id}, None, now_ist(), "data_changed")
-    return shape(vehicle)
+    return view(session, owner.id, vehicle)
 
 
 @router.get("/vehicles/{vehicle_id}/steady-ratio")

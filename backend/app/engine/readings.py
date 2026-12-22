@@ -6,6 +6,7 @@ from app.engine.distance import (
     _odometer_distance,
     _primary,
     choose_series,
+    effective_resolution,
     reading_resolution,
     reset_times,
 )
@@ -31,7 +32,8 @@ def _span(grouped, source_map, vehicle, settings, first, second):
         "gps": primary["gps_km"],
         "full": primary["coverage"] == "all_movement",
         "wrapped": wrapped,
-        "tol": max(settings.tol_abs_km, settings.tol_pct * abs(raw)) + reading_resolution(vehicle),
+        "tol": max(settings.tol_abs_km, settings.tol_pct * abs(raw))
+        + effective_resolution(reading_resolution(vehicle), raw, settings.resolution_cap_share),
     }
 
 

@@ -39,25 +39,25 @@ def stored(client, car_id):
 
 
 def test_ae1_a_gap_inside_the_resolution_is_ok_with_a_reason_and_does_not_persist(client, auth):
-    ids = build(client, [("", gap_car(85.0))])
+    ids = build(client, [("", gap_car(89.5))])
     assert [r.state for r in stored(client, ids[0])] == ["gap"] * 5
     with client.session_factory() as s:
         assert s.scalars(select(Flag).where(Flag.kind == "distance_persistent")).all()
     assert set_resolution(client, auth, ids[0], 10).status_code == 200
     rows = stored(client, ids[0])
     assert {(r.state, r.reason, r.counts_for_persistence) for r in rows} == {("ok", "within_reading_rounding", False)}
-    assert [r.unexplained_km for r in rows] == [15.0] * 5
+    assert [r.unexplained_km for r in rows] == [10.5] * 5
     with client.session_factory() as s:
         live = s.scalars(select(Flag).where(Flag.kind == "distance_persistent", Flag.status != "withdrawn")).all()
         assert live == []
     distance = summary(client, auth)["cars"][0]["distance"]
-    assert distance["split"]["within_tolerance"] == {"days": 5, "km": 75.0, "of_which_rounding_km": 75.0}
-    assert summary(client, auth)["totals"]["split"]["within_tolerance"]["of_which_rounding_km"] == 75.0
+    assert distance["split"]["within_tolerance"] == {"days": 5, "km": 52.5, "of_which_rounding_km": 52.5}
+    assert summary(client, auth)["totals"]["split"]["within_tolerance"]["of_which_rounding_km"] == 52.5
 
 
 def test_ae1_the_cumulative_rule_still_adds_rounded_days(client, auth):
     def extra(session, owner, car):
-        add_pattern(session, owner, car, "G" * 7, gap_gps=85.0, baseline=False)
+        add_pattern(session, owner, car, "G" * 7, gap_gps=89.5, baseline=False)
         car.odometer_resolution_km = 10
 
     build(client, [("", extra)])
@@ -73,14 +73,14 @@ def test_ae1_a_gap_above_tolerance_and_resolution_is_still_a_gap(client, auth):
 
 
 def test_ae1_gps_above_the_odometer_inside_the_resolution_is_ok(client, auth):
-    ids = build(client, [("", gap_car(115.0))])
+    ids = build(client, [("", gap_car(110.5))])
     assert [r.problem for r in stored(client, ids[0])] == ["gps_exceeds_odometer"] * 5
     assert set_resolution(client, auth, ids[0], 10).status_code == 200
     assert {(r.state, r.reason) for r in stored(client, ids[0])} == {("ok", "within_reading_rounding")}
 
 
 def test_ae1_no_resolution_is_the_behaviour_before(client, auth):
-    ids = build(client, [("", gap_car(85.0))])
+    ids = build(client, [("", gap_car(89.5))])
     before = [(r.state, r.reason, r.counts_for_persistence, r.excess_km) for r in stored(client, ids[0])]
     assert set_resolution(client, auth, ids[0], 10).status_code == 200
     assert set_resolution(client, auth, ids[0], None).status_code == 200
@@ -110,7 +110,7 @@ def test_ae1_the_window_uncertainty_includes_the_resolution(client, auth):
     before = window()
     assert set_resolution(client, auth, ids[0], 10).status_code == 200
     after = window()
-    assert after.uncertainty_km == before.uncertainty_km + 10
+    assert after.uncertainty_km == round(before.uncertainty_km + min(10, 0.01 * after.distance_km), 3)
     assert after.distance_km == before.distance_km and after.boundary_estimated == before.boundary_estimated
 
 
@@ -122,7 +122,7 @@ def test_ae1_rounding_cannot_make_an_honest_reading_look_held(client, auth):
                 OdometerReading.vehicle_id == car.id, OdometerReading.recorded_at == datetime(2026, 11, 3, 12)
             )
         ).one()
-        reading.reading_km += 40
+        reading.reading_km += 11.5
 
     ids = build(client, [("OOOOO", wrong)])
     assert len(report(client, auth)["checks"]["odometer_readings_held"]) == 1
@@ -133,12 +133,12 @@ def test_ae1_rounding_cannot_make_an_honest_reading_look_held(client, auth):
 def test_ae1_the_suggestion_is_listed_and_applies_nothing(client, auth):
     ids = build(client, ["O" * 8, "O" * 5])
     rows = {r["vehicle_id"]: r for r in report(client, auth)["checks"]["odometer_resolution"]}
-    assert rows[ids[0]]["suggested_step_km"] == 100
-    assert rows[ids[0]]["suggestion"] == (
-        "readings of KA01AA0001 are all multiples of 100 km; record the resolution to allow for rounding"
-    )
+    assert rows[ids[0]]["suggested_step_km"] is None
+    assert "no resolution is offered" in rows[ids[0]]["suggestion"]
     assert rows[ids[1]]["suggestion"] is None and rows[ids[1]]["text"] == "odometer readings assumed exact"
     cars = client.get("/vehicles", headers=auth).json()
     assert all(c["odometer_resolution_km"] is None for c in cars)
     assert set_resolution(client, auth, ids[0], 100).status_code == 200
-    assert [r["vehicle_id"] for r in report(client, auth)["checks"]["odometer_resolution"]] == [ids[1]]
+    listed = {r["vehicle_id"]: r for r in report(client, auth)["checks"]["odometer_resolution"]}
+    assert listed[ids[1]]["resolution_effect"] is None
+    assert listed[ids[0]]["resolution_effect"]["step_km"] == 100

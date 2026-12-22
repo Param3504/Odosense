@@ -72,6 +72,7 @@ class Settings:
     hold_age_days: float = 14
     dup_fill_hours: float = 6
     dup_fill_share: float = 0.05
+    resolution_cap_share: float = 0.01
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -143,6 +144,7 @@ SETTING_RANGES = {
     "hold_age_days": (1, 90, True),
     "dup_fill_hours": (1, 48, False),
     "dup_fill_share": (0, 0.5, False),
+    "resolution_cap_share": (0, 0.05, False),
 }
 
 READ_ONLY_KEYS = ("max_vehicles",)

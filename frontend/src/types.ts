@@ -305,6 +305,8 @@ export type FillHeld = Aged & {
   event_id: number;
   occurred_at: string;
   quantity: number;
+  uploaded_quantity: number;
+  corrected_quantity: number | null;
   unit: string;
   energy_type: string;
   reason: string;
@@ -356,6 +358,15 @@ export type RecentUpload = {
   text: string;
 };
 
+export type ResolutionEffect = {
+  step_km: number;
+  usual_unit_odometer_km: number | null;
+  allowed_km_per_reading: number | null;
+  readings_per_week: number | null;
+  ignored_km_per_week: number | null;
+  text: string;
+};
+
 export type Checks = {
   recent_uploads: RecentUpload[];
   fills_held: FillHeld[];
@@ -365,6 +376,7 @@ export type Checks = {
     text: string;
     suggested_step_km: number | null;
     suggestion: string | null;
+    resolution_effect: ResolutionEffect | null;
   }[];
   fill_inside_trip: FillInsideTrip[];
   registration_matches_held: RegistrationMatchHeld[];

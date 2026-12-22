@@ -786,7 +786,7 @@ export default function Report({
               reload={reload}
             />
           ))}
-          <h3>Odometer resolution</h3>
+          <h3>Odometer resolution and rounding allowance</h3>
         {report.checks.odometer_resolution.length === 0 && <p className="note">Recorded for every car with readings.</p>}
         {report.checks.odometer_resolution.map((o) => (
           <p key={o.vehicle_id}>

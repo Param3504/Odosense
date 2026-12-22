@@ -3,7 +3,13 @@ import statistics
 from bisect import bisect_left, bisect_right
 from datetime import date
 
-from app.engine.distance import choose_series, reading_resolution, reset_times, step_distance
+from app.engine.distance import (
+    choose_series,
+    effective_resolution,
+    reading_resolution,
+    reset_times,
+    step_distance,
+)
 from app.engine.duplicates import LEFT_OUT, POSSIBLE_DUPLICATE, check_duplicate_fills
 from app.engine.eras import build_eras
 
@@ -412,7 +418,9 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
         return
     distance = (low + high) / 2
     boundary = (high - low) / 2
-    uncertainty = boundary + reading_resolution(vehicle)
+    uncertainty = boundary + effective_resolution(
+        reading_resolution(vehicle), distance, settings.resolution_cap_share
+    )
     efficiency, source = _efficiency(history, ctx["era"], settings)
     factor = 1 + settings.ev_wall_loss if window["measure_point"] in WALL_LIKE else 1
     expected = distance / efficiency * factor

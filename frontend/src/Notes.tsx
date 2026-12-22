@@ -135,7 +135,11 @@ export function FillHeldRow({ row, token, reload }: { row: FillHeld; token: stri
         <NoteField note={note} setNote={setNote} />
         <div className="actions">
           <button type="button" disabled={busy} onClick={() => run(path, withNote({ status: "confirmed" }, note))}>
-            {duplicate ? "Keep both" : "Keep as entered"}
+            {duplicate
+              ? "Keep both"
+              : row.corrected_quantity !== null
+                ? `Keep as entered (${row.uploaded_quantity} ${row.unit})`
+                : "Keep as entered"}
           </button>
           {duplicate && (
             <button type="button" disabled={busy} onClick={() => run(path, withNote({ status: "excluded" }, note))}>

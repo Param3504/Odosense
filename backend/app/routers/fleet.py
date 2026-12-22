@@ -29,6 +29,7 @@ from app.models import (
     DailyReconciliation,
     EnergyEvent,
     EnergyEventResult,
+    EnergyEventReview,
     EnergyPrice,
     EnergyWindow,
     Flag,
@@ -47,6 +48,7 @@ from app.models import (
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
 from app.services.holds import add_waiting, not_fully_checked
+from app.services.resolution import resolution_effect, usual_figures
 from app.timeutil import ist_day, now_ist
 
 router = APIRouter()
@@ -402,7 +404,7 @@ RESOLUTION_STEPS_KM = (100, 10, 5)
 RESOLUTION_MIN_READINGS = 8
 
 
-def _odometer_resolution(session: Session, owner: Owner, vehicles: list, as_of: date) -> list:
+def _odometer_resolution(session: Session, owner: Owner, vehicles: list, as_of: date, share: float) -> list:
     readings = {}
     retired = {v.id: v.retired_on for v in vehicles}
     for vehicle_id, recorded_at, km in session.execute(
@@ -415,24 +417,48 @@ def _odometer_resolution(session: Session, owner: Owner, vehicles: list, as_of: 
     found = []
     for vehicle in vehicles:
         mine = readings.get(vehicle.id, [])
-        if vehicle.odometer_resolution_km is not None or not mine:
+        if vehicle.odometer_resolution_km is not None:
+            effect = resolution_effect(session, vehicle, share)
+            found.append(
+                {
+                    "vehicle_id": vehicle.id,
+                    "registration": vehicle.registration,
+                    "text": effect["text"],
+                    "suggested_step_km": None,
+                    "suggestion": None,
+                    "resolution_effect": effect,
+                }
+            )
+            continue
+        if not mine:
             continue
         step = None
         if len(mine) >= RESOLUTION_MIN_READINGS:
             step = next((s for s in RESOLUTION_STEPS_KM if all(km % s == 0 for km in mine)), None)
         suggestion = None
+        offered = None
         if step is not None:
-            suggestion = (
-                f"readings of {vehicle.registration} are all multiples of {step} km; record the "
-                "resolution to allow for rounding"
-            )
+            usual, _ = usual_figures(session, vehicle.id)
+            if usual is not None and step <= share * usual:
+                offered = step
+                suggestion = (
+                    f"readings of {vehicle.registration} are all multiples of {step} km; record the "
+                    "resolution to allow for rounding"
+                )
+            elif usual is not None:
+                suggestion = (
+                    f"readings of {vehicle.registration} are all multiples of {step} km; this is more "
+                    f"than can be allowed as rounding on a usual {usual:g} km reading, so no resolution "
+                    "is offered; the watch row is how a small leak is seen"
+                )
         found.append(
             {
                 "vehicle_id": vehicle.id,
                 "registration": vehicle.registration,
                 "text": "odometer readings assumed exact",
-                "suggested_step_km": step,
+                "suggested_step_km": offered,
                 "suggestion": suggestion,
+                "resolution_effect": None,
             }
         )
     return found
@@ -524,6 +550,14 @@ def _fills_held(session: Session, owner: Owner, vehicles: list) -> list:
         )
         .order_by(EnergyEvent.occurred_at, EnergyEvent.id)
     )
+    corrections = {
+        review.energy_event_id: review.corrected_quantity
+        for review in session.scalars(
+            select(EnergyEventReview).where(
+                EnergyEventReview.owner_id == owner.id, EnergyEventReview.status == "corrected"
+            )
+        )
+    }
     found = []
     for result, event in rows:
         row = {
@@ -532,6 +566,8 @@ def _fills_held(session: Session, owner: Owner, vehicles: list) -> list:
             "event_id": event.id,
             "occurred_at": event.occurred_at.isoformat(),
             "quantity": result.quantity_used,
+            "uploaded_quantity": event.quantity,
+            "corrected_quantity": corrections.get(event.id),
             "unit": result.unit,
             "energy_type": event.energy_type,
             "reason": result.held_reason,
@@ -782,7 +818,11 @@ def fleet_report(
             "registration_matches_held": _registration_matches_held(session, owner),
             "recent_uploads": _recent_uploads(session, owner),
             "odometer_resolution": _odometer_resolution(
-                session, owner, vehicles, date.fromisoformat(freshness["as_of"])
+                session,
+                owner,
+                vehicles,
+                date.fromisoformat(freshness["as_of"]),
+                settings.resolution_cap_share,
             ),
         },
         "headline": {

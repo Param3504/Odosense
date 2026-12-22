@@ -19,6 +19,12 @@ def reading_resolution(vehicle):
     return getattr(vehicle, "odometer_resolution_km", None) or 0.0
 
 
+def effective_resolution(res, odo_km, share):
+    if not res or not odo_km:
+        return 0.0
+    return min(res, share * abs(odo_km))
+
+
 def choose_series(readings):
     counts = Counter(r.source for r in readings)
     if not counts:
@@ -195,8 +201,9 @@ def _baseline(ratios, end_day, settings):
     return statistics.median(eligible)
 
 
-def _allow_rounding(unit, result, over_km):
-    if over_km > unit["tol"] + unit["res"]:
+def _allow_rounding(unit, settings, result, over_km):
+    allowance = effective_resolution(unit["res"], unit["odo_km"], settings.resolution_cap_share)
+    if over_km > unit["tol"] + allowance:
         return False
     result.update(state="ok", problem="none", reason=WITHIN_ROUNDING)
     return True
@@ -218,13 +225,13 @@ def _finalize(unit, ratios, seen_days, settings, steady_ratio=None):
         result.update(state="problem", problem="odometer_backward", odo_km=None)
         return result
     if kind == "stalled":
-        if _allow_rounding(unit, result, unit["gps_km"] - unit["odo_km"]):
+        if _allow_rounding(unit, settings, result, unit["gps_km"] - unit["odo_km"]):
             result.update(unexplained_km=0.0, excess_km=0.0)
             return result
         result.update(state="problem", problem="odometer_stalled")
         return result
     if kind == "exceeds":
-        if _allow_rounding(unit, result, unit["surplus"]):
+        if _allow_rounding(unit, settings, result, unit["surplus"]):
             result.update(unexplained_km=0.0, excess_km=0.0)
             return result
         result.update(
@@ -246,11 +253,11 @@ def _finalize(unit, ratios, seen_days, settings, steady_ratio=None):
                 result.update(state="gap", problem="tracker_offline")
             elif not seen_days:
                 result["reason"] = result["reason"] or "cause_unknown"
-                if unexplained > tol and not _allow_rounding(unit, result, unexplained):
+                if unexplained > tol and not _allow_rounding(unit, settings, result, unexplained):
                     result.update(state="gap", problem="gps_shortfall")
             else:
                 result["reason"] = result["reason"] or "tracker_online_no_trips"
-                if unexplained > tol and not _allow_rounding(unit, result, unexplained):
+                if unexplained > tol and not _allow_rounding(unit, settings, result, unexplained):
                     result.update(state="gap", problem="gps_shortfall")
         return result
     if coverage == "paid_only":
@@ -260,7 +267,7 @@ def _finalize(unit, ratios, seen_days, settings, steady_ratio=None):
             return result
         excess = unexplained - ratio * odo
         result["excess_km"] = excess
-        if excess > tol and not _allow_rounding(unit, result, excess):
+        if excess > tol and not _allow_rounding(unit, settings, result, excess):
             result.update(state="gap", problem="gps_shortfall")
         return result
     excess = unexplained
@@ -268,7 +275,7 @@ def _finalize(unit, ratios, seen_days, settings, steady_ratio=None):
         excess = max(0.0, unexplained - steady_ratio * odo)
         result["steady_ratio"] = steady_ratio
     result["excess_km"] = excess
-    if excess > tol and not _allow_rounding(unit, result, excess):
+    if excess > tol and not _allow_rounding(unit, settings, result, excess):
         result.update(state="gap", problem="gps_shortfall")
     return result
 
