@@ -689,6 +689,25 @@ class HoldMark(Base):
     first_seen_on: Mapped[date] = mapped_column(Date)
 
 
+class DecisionLog(Base):
+    __tablename__ = "decision_log"
+    __table_args__ = (Index("ix_decision_item", "owner_id", "item_kind", "item_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    kind: Mapped[str] = mapped_column(String(32))
+    item_kind: Mapped[str] = mapped_column(String(16))
+    item_id: Mapped[int | None] = mapped_column(nullable=True)
+    item_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    choice: Mapped[str] = mapped_column(String(16))
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    effect: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    leaves_evidence_out: Mapped[bool] = mapped_column(Boolean, default=False)
+    reverses_id: Mapped[int | None] = mapped_column(nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 class TripResult(Base):
     __tablename__ = "trip_results"
 

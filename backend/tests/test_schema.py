@@ -31,6 +31,7 @@ DATA_TABLES = (
     "trip_reviews",
     "trip_results",
     "energy_prices",
+    "decision_log",
     "baseline_confirmations",
     "energy_event_odometer_reviews",
     "energy_event_time_reviews",

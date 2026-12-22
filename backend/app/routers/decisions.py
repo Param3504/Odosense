@@ -1,0 +1,61 @@
+from datetime import date
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.auth import current_owner
+from app.db import get_session
+from app.models import Owner, Vehicle
+from app.routers.fleet import report_end
+from app.routers.summary import LAST_MONTH, PERIODS, _resolve
+from app.services import decisions
+
+router = APIRouter()
+
+SIGNED_LINE = "Decisions are recorded with the token that made them; the product cannot tell who used it."
+
+
+@router.get("/fleet/decisions")
+def fleet_decisions(
+    period: str | None = None,
+    start: date | None = None,
+    end: date | None = None,
+    vehicle_id: int | None = None,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicles = list(
+        session.scalars(select(Vehicle).where(Vehicle.owner_id == owner.id).order_by(Vehicle.registration, Vehicle.id))
+    )
+    if vehicle_id is not None and vehicle_id not in {v.id for v in vehicles}:
+        raise HTTPException(status_code=404, detail="vehicle not found")
+    if end is None and start is None and period in (None, *PERIODS) and period != LAST_MONTH:
+        end = report_end(session, owner)
+    name, first, last = _resolve(session, owner, period, start, end)
+    body = {
+        "start": first.isoformat() if first else None,
+        "end": last.isoformat() if last else None,
+        "period": name,
+        "note": SIGNED_LINE,
+        "cars": [],
+        "totals": {"count": 0, "leaving_evidence_out": 0, "without_note": 0},
+    }
+    if first is None:
+        return body
+    entries = decisions.entries_between(session, owner.id, first, last, vehicle_id)
+    reversed_map = decisions.reversed_by(session, owner.id)
+    grouped = decisions.by_car(entries)
+    registrations = {v.id: v.registration for v in vehicles}
+    for car_id in sorted(grouped, key=lambda i: (registrations.get(i, ""), i)):
+        rows = grouped[car_id]
+        body["cars"].append(
+            {
+                "vehicle_id": car_id,
+                "registration": registrations.get(car_id, ""),
+                **decisions.counts(rows),
+                "decisions": [decisions.shape(e, reversed_map) for e in rows],
+            }
+        )
+    body["totals"] = decisions.counts(entries)
+    return body

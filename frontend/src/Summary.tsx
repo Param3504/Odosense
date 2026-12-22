@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchSummary } from "./api";
-import type { FleetReport, FleetSummary, Recorded, SummaryCar, SummaryDistance, SummaryEnergy } from "./types";
+import { fetchDecisions, fetchSummary } from "./api";
+import type {
+  DecisionsResult,
+  FleetReport,
+  FleetSummary,
+  Recorded,
+  SummaryCar,
+  SummaryDistance,
+  SummaryEnergy,
+} from "./types";
 
 const PERIOD_NAMES = {
   week: "Week",
@@ -142,7 +150,73 @@ function RecordedLines({ entries }: { entries: Recorded[] }) {
   );
 }
 
-function CarRow({ car }: { car: SummaryCar }) {
+function Decisions({
+  token,
+  car,
+  start,
+  end,
+  version,
+}: {
+  token: string;
+  car: SummaryCar;
+  start: string;
+  end: string;
+  version: FleetReport;
+}) {
+  const [open, setOpen] = useState(false);
+  const [result, setResult] = useState<DecisionsResult | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const query = `?vehicle_id=${car.vehicle_id}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
+    void fetchDecisions(token, query).then(setResult);
+  }, [open, token, car.vehicle_id, start, end, version]);
+
+  return (
+    <div>
+      <button type="button" onClick={() => setOpen(!open)}>
+        Decisions ({car.decisions.count})
+      </button>
+      {car.decisions.count > 0 && (
+        <span className="note">
+          {" "}
+          {car.decisions.leaving_evidence_out} left evidence out, {car.decisions.without_note} with no note given
+        </span>
+      )}
+      {open && result?.kind === "error" && <p className="error">{result.message}</p>}
+      {open && result?.kind === "ok" && (
+        <>
+          {result.decisions.length === 0 && <p className="note">No decisions in this period.</p>}
+          <ul>
+            {result.decisions.map((d) => (
+              <li key={d.id}>
+                {d.decided_at}: {d.text}
+                {d.reversed_on && <span className="badge"> reversed on {d.reversed_on}</span>}
+              </li>
+            ))}
+          </ul>
+          <p className="note">{result.note}</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function CarRow({
+  car,
+  token,
+  start,
+  end,
+  version,
+}: {
+  car: SummaryCar;
+  token: string;
+  start: string;
+  end: string;
+  version: FleetReport;
+}) {
   const { distance } = car;
   return (
     <tr>
@@ -193,6 +267,7 @@ function CarRow({ car }: { car: SummaryCar }) {
       </td>
       <td>
         flags {car.flags.flag}, watch {car.flags.watch}, held {car.flags.held}
+        <Decisions token={token} car={car} start={start} end={end} version={version} />
       </td>
     </tr>
   );
@@ -280,7 +355,14 @@ export default function Summary({ token, version }: { token: string; version: Fl
               </thead>
               <tbody>
                 {data.cars.map((c) => (
-                  <CarRow key={c.vehicle_id} car={c} />
+                  <CarRow
+                    key={c.vehicle_id}
+                    car={c}
+                    token={token}
+                    start={data.start ?? ""}
+                    end={data.end ?? ""}
+                    version={version}
+                  />
                 ))}
                 <tr>
                   <td>All cars ({data.totals.cars})</td>

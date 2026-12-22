@@ -135,6 +135,20 @@ NOTE_REGISTER = (
         "action": None,
     },
     {
+        "kind": "decisions_this_week",
+        "edge_case": "EC-074",
+        "checks_key": None,
+        "section": "Decisions this week, under the headline counts",
+        "action": None,
+    },
+    {
+        "kind": "decisions_per_car",
+        "edge_case": "EC-074",
+        "checks_key": None,
+        "section": "Every car, Decisions",
+        "action": None,
+    },
+    {
         "kind": "flag_checked",
         "edge_case": "EC-028",
         "checks_key": None,

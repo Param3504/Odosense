@@ -17,6 +17,7 @@ from app.models import (
     EnergyEventTimeReview,
     Owner,
 )
+from app.services import decisions
 from app.services.rebuild import rebuild
 from app.timeutil import now_ist, to_ist
 
@@ -65,6 +66,24 @@ def review_event(
     review.corrected_quantity = quantity
     review.note = body.note
     review.decided_at = now
+    decisions.record(
+        session,
+        owner.id,
+        event.vehicle_id,
+        "fill_review",
+        ("fill", event.id, event.occurred_at.date()),
+        body.status,
+        body.note,
+        {
+            "quantity": event.quantity,
+            "corrected_quantity": review.corrected_quantity,
+            "unit": event.unit,
+            "energy_type": event.energy_type,
+            "occurred_at": event.occurred_at.isoformat(),
+        },
+        body.status == "excluded",
+        now,
+    )
     session.commit()
     rebuild(session, owner.id, {event.vehicle_id}, None, now, "data_changed")
     return {
@@ -113,6 +132,22 @@ def review_event_odometer(
     review.corrected_km = body.reading_km if body.status == "corrected" else None
     review.note = body.note
     review.decided_at = now
+    decisions.record(
+        session,
+        owner.id,
+        event.vehicle_id,
+        "fill_odometer_review",
+        ("fill", event.id, event.occurred_at.date()),
+        body.status,
+        body.note,
+        {
+            "stated_km": event.odometer_km,
+            "corrected_km": review.corrected_km,
+            "occurred_at": event.occurred_at.isoformat(),
+        },
+        False,
+        now,
+    )
     session.commit()
     rebuild(session, owner.id, {event.vehicle_id}, None, now, "data_changed")
     result = session.scalars(
@@ -166,6 +201,21 @@ def review_event_time(
     review.corrected_at = to_ist(body.corrected_at) if body.status == "corrected" else None
     review.note = body.note
     review.decided_at = now
+    decisions.record(
+        session,
+        owner.id,
+        event.vehicle_id,
+        "fill_time_review",
+        ("fill", event.id, event.occurred_at.date()),
+        body.status,
+        body.note,
+        {
+            "occurred_at": event.occurred_at.isoformat(),
+            "corrected_at": review.corrected_at.isoformat() if review.corrected_at else None,
+        },
+        False,
+        now,
+    )
     session.commit()
     rebuild(session, owner.id, {event.vehicle_id}, None, now, "data_changed")
     result = session.scalars(

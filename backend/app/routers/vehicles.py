@@ -24,6 +24,7 @@ from app.models import (
     SteadyRatioConfirmation,
     Vehicle,
 )
+from app.services import decisions
 from app.services.rebuild import rebuild
 from app.services.resolution import resolution_effect
 from app.timeutil import now_ist
@@ -312,10 +313,32 @@ def patch_vehicle(
         vehicle.odometer_max_km = body.odometer_max_km
     if "capacity_qty" in body.model_fields_set:
         vehicle.capacity_qty = body.capacity_qty
-    if "odometer_resolution_km" in body.model_fields_set:
-        vehicle.odometer_resolution_km = body.odometer_resolution_km
+    now = now_ist()
+    if (
+        "odometer_resolution_km" in body.model_fields_set
+        and body.odometer_resolution_km != vehicle.odometer_resolution_km
+    ):
+        share = load_settings(session, owner.id).resolution_cap_share
+        if body.odometer_resolution_km is None:
+            choice, effect = "cleared", resolution_effect(session, vehicle, share)
+            vehicle.odometer_resolution_km = None
+        else:
+            vehicle.odometer_resolution_km = body.odometer_resolution_km
+            choice, effect = "recorded", resolution_effect(session, vehicle, share)
+        decisions.record(
+            session,
+            owner.id,
+            vehicle.id,
+            "resolution_recorded",
+            ("resolution", vehicle.id, None),
+            choice,
+            None,
+            effect,
+            choice == "recorded",
+            now,
+        )
     session.commit()
-    rebuild(session, owner.id, {vehicle.id}, None, now_ist(), "data_changed")
+    rebuild(session, owner.id, {vehicle.id}, None, now, "data_changed")
     return view(session, owner.id, vehicle)
 
 
@@ -411,6 +434,22 @@ def confirm_steady_ratio(
         existing.reviewed_at = None
         existing.lapsed_at = None
         existing.lapse_reason = None
+    decisions.record(
+        session,
+        owner.id,
+        vehicle.id,
+        "ratio_confirmed",
+        ("ratio", vehicle.id, None),
+        "confirmed",
+        note,
+        {
+            "ratio": stored.proposed_ratio,
+            "ratio_pct": round(stored.proposed_ratio * 100, 1),
+            "ignored_km_per_week": stored.proposed_ignored_km_week,
+        },
+        True,
+        now,
+    )
     session.commit()
     rebuild(
         session, owner.id, {vehicle.id}, None, now, "data_changed", change_note="steady ratio confirmed"
@@ -479,6 +518,18 @@ def confirm_baseline(
         existing.efficiency_unit = stored.efficiency_unit
         existing.confirmed_at = now
         existing.note = note
+    decisions.record(
+        session,
+        owner.id,
+        vehicle.id,
+        "baseline_confirmed",
+        ("baseline", vehicle.id, None),
+        "confirmed",
+        note,
+        {"own_efficiency": stored.own_efficiency, "efficiency_unit": stored.efficiency_unit},
+        True,
+        now,
+    )
     session.commit()
     rebuild(session, owner.id, {vehicle.id}, None, now, "data_changed")
     return shape_baseline(session, vehicle)
@@ -496,9 +547,22 @@ def remove_baseline(
     ).first()
     if existing is None:
         raise HTTPException(status_code=404, detail="no confirmed baseline")
+    now = now_ist()
+    decisions.record(
+        session,
+        owner.id,
+        vehicle.id,
+        "baseline_removed",
+        ("baseline", vehicle.id, None),
+        "removed",
+        None,
+        {"own_efficiency": existing.own_efficiency, "efficiency_unit": existing.efficiency_unit},
+        False,
+        now,
+    )
     session.delete(existing)
     session.commit()
-    rebuild(session, owner.id, {vehicle.id}, None, now_ist(), "data_changed")
+    rebuild(session, owner.id, {vehicle.id}, None, now, "data_changed")
     return shape_baseline(session, vehicle)
 
 
@@ -546,6 +610,24 @@ def remove_steady_ratio(
     ).first()
     if existing is None:
         raise HTTPException(status_code=404, detail="no confirmed steady ratio")
+    now = now_ist()
+    stored = session.scalars(select(SteadyRatio).where(SteadyRatio.vehicle_id == vehicle.id)).first()
+    decisions.record(
+        session,
+        owner.id,
+        vehicle.id,
+        "ratio_removed",
+        ("ratio", vehicle.id, None),
+        "removed",
+        None,
+        {
+            "ratio": existing.ratio,
+            "ratio_pct": round(existing.ratio * 100, 1),
+            "ignored_km_per_week": stored.ignored_km_week if stored else None,
+        },
+        False,
+        now,
+    )
     session.delete(existing)
     session.commit()
     rebuild(
@@ -553,7 +635,7 @@ def remove_steady_ratio(
         owner.id,
         {vehicle.id},
         None,
-        now_ist(),
+        now,
         "data_changed",
         change_note="steady ratio removed",
     )

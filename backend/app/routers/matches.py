@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 from app.auth import current_owner
 from app.db import get_session
 from app.models import Owner, RegistrationMatch, Vehicle, VehicleAlias
+from app.services import decisions
+from app.timeutil import now_ist
 
 router = APIRouter()
 
@@ -18,6 +20,26 @@ class Decision(BaseModel):
 
     decision: Literal["same_car", "different_car"]
     note: str | None = Field(default=None, max_length=200)
+
+
+def log_match(session: Session, owner_id: int, match: RegistrationMatch, choice: str, note, now):
+    candidate = session.get(Vehicle, match.candidate_vehicle_id)
+    decisions.record(
+        session,
+        owner_id,
+        match.candidate_vehicle_id,
+        "registration_match",
+        ("registration", match.id, match.created_at.date()),
+        choice,
+        note,
+        {
+            "registration": match.raw_registration,
+            "candidate": candidate.registration,
+            "rows_held": match.rows_held,
+        },
+        False,
+        now,
+    )
 
 
 def shape(match: RegistrationMatch, candidate: Vehicle) -> dict:
@@ -86,6 +108,7 @@ def decide_many(
         match.status = "different_car"
         match.decided_at = datetime.now()
         match.note = body.note
+        log_match(session, owner.id, match, "different_car", body.note, now_ist())
         decided.append(match_id)
     session.commit()
     return {"decided": decided, "skipped": skipped}
@@ -134,6 +157,7 @@ def decide(
     match.status = body.decision
     match.decided_at = datetime.now()
     match.note = body.note
+    log_match(session, owner.id, match, body.decision, body.note, now_ist())
     session.commit()
     candidate = session.get(Vehicle, match.candidate_vehicle_id)
     return shape(match, candidate)

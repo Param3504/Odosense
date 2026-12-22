@@ -9,6 +9,7 @@ from app.auth import current_owner
 from app.db import get_session
 from app.engine.explain import held_check_text
 from app.models import DailyReconciliation, Flag, FleetNotice, Owner, Vehicle
+from app.services import decisions
 from app.timeutil import now_ist
 
 router = APIRouter()
@@ -134,11 +135,30 @@ def check_flag(
         raise HTTPException(status_code=422, detail="note must not be empty")
     if flag.status == "withdrawn":
         raise HTTPException(status_code=409, detail="a withdrawn flag cannot be checked")
-    flag.checked_at = now_ist()
+    now = now_ist()
+    flag.checked_at = now
     flag.checked_note = body.note
     flag.checked_through = flag.last_as_of
     flag.checked_unexplained_km = flag.unexplained_km
     flag.checked_unexplained_energy = flag.unexplained_energy
+    decisions.record(
+        session,
+        owner.id,
+        flag.vehicle_id,
+        "flag_checked",
+        ("flag", flag.id, flag.last_as_of),
+        "checked",
+        body.note,
+        {
+            "flag_kind": flag.kind,
+            "unexplained_km": flag.unexplained_km,
+            "unexplained_energy": flag.unexplained_energy,
+            "energy_unit": flag.energy_unit,
+            "checked_through": flag.last_as_of.isoformat(),
+        },
+        True,
+        now,
+    )
     session.commit()
     registrations = _registrations(session, owner.id)
     return shape_flag(flag, registrations.get(flag.vehicle_id, ""), detail=True)

@@ -518,6 +518,13 @@ export default function Report({
           </p>
         )}
 
+        {head.decisions.week_count > 0 && (
+          <p className="note">
+            Decisions this week: {head.decisions.week_count}, {head.decisions.leaving_evidence_out} that left evidence
+            out
+          </p>
+        )}
+
         <section className="headline">
           <Count label="cars flagged" list={head.cars_flagged} asOf={asOf} />
           <Count label="cars watched" list={head.cars_watched} asOf={asOf} />

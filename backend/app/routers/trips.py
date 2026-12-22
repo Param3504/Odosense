@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.auth import current_owner
 from app.db import get_session
 from app.models import GpsTrip, Owner, TripResult, TripReview
+from app.services import decisions
 from app.services.rebuild import rebuild
 from app.timeutil import now_ist
 
@@ -42,6 +43,18 @@ def review_trip(
     review.status = body.status
     review.note = body.note
     review.decided_at = now
+    decisions.record(
+        session,
+        owner.id,
+        trip.vehicle_id,
+        "trip_review",
+        ("trip", trip.id, trip.started_at.date()),
+        body.status,
+        body.note,
+        decisions.trip_effect(session, owner.id, trip, result),
+        body.status == "excluded",
+        now,
+    )
     session.commit()
     rebuild(session, owner.id, {trip.vehicle_id}, None, now, "data_changed")
     result = session.scalars(select(TripResult).where(TripResult.gps_trip_id == trip.id)).first()

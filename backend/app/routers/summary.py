@@ -32,6 +32,7 @@ from app.routers.fleet import (
     _registration_matches_held,
     _report_lag,
 )
+from app.services import decisions
 from app.services.holds import add_waiting, not_fully_checked
 from app.services.rebuild import _distance_view
 from app.timeutil import ist_day, now_ist
@@ -605,6 +606,7 @@ def fleet_summary(
         )
     )
     recorded = _recorded(session, owner, vehicles, first, last)
+    logged = decisions.by_car(decisions.entries_between(session, owner.id, first, last))
     for vehicle in vehicles:
         mine = rows.get(vehicle.id, [])
         if not (mine or vehicle.id in recorded) or (vehicle.retired_on is not None and vehicle.retired_on < first):
@@ -660,6 +662,7 @@ def fleet_summary(
                 "events_held": held.get(vehicle.id, 0),
                 "not_fully_checked": vehicle.id in unchecked,
                 "flags": dict(flags[vehicle.id]),
+                "decisions": decisions.counts(logged.get(vehicle.id, [])),
                 "watch": watch.get(vehicle.id, []),
             }
         )

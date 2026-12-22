@@ -1,4 +1,4 @@
-import type { FleetReport, FleetSummary, ReportResult, SummaryResult } from "./types";
+import type { DecisionEntry, DecisionsResult, FleetReport, FleetSummary, ReportResult, SummaryResult } from "./types";
 
 export async function fetchReport(token: string): Promise<ReportResult> {
   let response: Response;
@@ -92,4 +92,20 @@ export async function fetchSummary(token: string, query: string): Promise<Summar
     return { kind: "error", message: `${response.status} ${detail}`.trim() };
   }
   return { kind: "ok", summary: (await response.json()) as FleetSummary };
+}
+
+export async function fetchDecisions(token: string, query: string): Promise<DecisionsResult> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/fleet/decisions${query}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch (e) {
+    return { kind: "error", message: (e as Error).message };
+  }
+  if (!response.ok) {
+    return { kind: "error", message: `HTTP ${response.status}` };
+  }
+  const data = (await response.json()) as { note: string; cars: { decisions: DecisionEntry[] }[] };
+  return { kind: "ok", note: data.note, decisions: data.cars.flatMap((c) => c.decisions) };
 }

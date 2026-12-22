@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.auth import current_owner
 from app.db import get_session
 from app.models import OdometerReading, OdometerReadingResult, OdometerReadingReview, Owner
+from app.services import decisions
 from app.services.rebuild import rebuild
 from app.timeutil import now_ist
 
@@ -54,6 +55,22 @@ def review_reading(
     review.corrected_km = body.corrected_km if body.status == "corrected" else None
     review.note = body.note
     review.decided_at = now
+    decisions.record(
+        session,
+        owner.id,
+        reading.vehicle_id,
+        "reading_review",
+        ("reading", reading.id, reading.recorded_at.date()),
+        body.status,
+        body.note,
+        {
+            "reading_km": reading.reading_km,
+            "corrected_km": review.corrected_km,
+            "recorded_at": reading.recorded_at.isoformat(),
+        },
+        False,
+        now,
+    )
     session.commit()
     rebuild(session, owner.id, {reading.vehicle_id}, None, now, "data_changed")
     result = session.scalars(

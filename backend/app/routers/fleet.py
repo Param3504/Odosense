@@ -47,6 +47,7 @@ from app.models import (
 )
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
+from app.services import decisions
 from app.services.holds import add_waiting, not_fully_checked
 from app.services.resolution import resolution_effect, usual_figures
 from app.timeutil import ist_day, now_ist
@@ -767,6 +768,31 @@ def _report_lag(session: Session, owner: Owner) -> dict:
     }
 
 
+def _decisions_headline(session: Session, owner: Owner, vehicles: list, start: date, end: date) -> dict:
+    registrations = {v.id: v.registration for v in vehicles}
+    grouped = decisions.by_car(decisions.entries_between(session, owner.id, start, end))
+    cars = [
+        {"vehicle_id": i, "registration": registrations.get(i, ""), "count": len(rows)}
+        for i, rows in sorted(grouped.items(), key=lambda kv: (registrations.get(kv[0], ""), kv[0]))
+    ]
+    total = decisions.counts([e for rows in grouped.values() for e in rows])
+    return {
+        "week_count": total["count"],
+        "leaving_evidence_out": total["leaving_evidence_out"],
+        "cars": cars,
+    }
+
+
+def report_end(session: Session, owner: Owner):
+    return session.scalar(
+        select(func.max(DailyReconciliation.day)).where(
+            DailyReconciliation.owner_id == owner.id, DailyReconciliation.state != "no_data"
+        )
+    ) or session.scalar(
+        select(func.max(DailyReconciliation.day)).where(DailyReconciliation.owner_id == owner.id)
+    )
+
+
 @router.get("/fleet/report")
 def fleet_report(
     end: date | None = None,
@@ -775,13 +801,7 @@ def fleet_report(
     session: Session = Depends(get_session),
 ):
     if end is None:
-        end = session.scalar(
-            select(func.max(DailyReconciliation.day)).where(
-                DailyReconciliation.owner_id == owner.id, DailyReconciliation.state != "no_data"
-            )
-        ) or session.scalar(
-            select(func.max(DailyReconciliation.day)).where(DailyReconciliation.owner_id == owner.id)
-        )
+        end = report_end(session, owner)
     settings = load_settings(session, owner.id)
     freshness = _freshness(
         session, owner, as_of if as_of is not None else now_ist().date(), int(settings.stale_days)
@@ -844,6 +864,7 @@ def fleet_report(
             "waiting_for_you": {"total": 0, "items": []},
             "not_fully_checked": {"count": 0, "cars": []},
             "standing_notices": 0,
+            "decisions": {"week_count": 0, "leaving_evidence_out": 0, "cars": []},
             "estimated_value_total": None,
         },
         "cars": [],
@@ -1076,6 +1097,7 @@ def fleet_report(
     add_waiting(session, owner.id, base["checks"], today)
     base["headline"]["not_fully_checked"] = not_fully_checked(base["checks"], vehicles, age_days)
     base["headline"]["standing_notices"] = sum(1 for n in base["notices"] if n["standing"])
+    base["headline"]["decisions"] = _decisions_headline(session, owner, vehicles, start, end)
     base["cars_flagged"] = sum(1 for c in cars if c["flagged"])
     base["cars_watched"] = sum(1 for c in cars if c["watch"] and not c["flagged"])
     return base

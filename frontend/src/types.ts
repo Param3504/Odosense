@@ -84,6 +84,7 @@ export type Headline = {
   not_fully_checked: NotFullyCheckedList;
   waiting_for_you: { total: number; items: { kind: string; count: number }[] };
   standing_notices: number;
+  decisions: { week_count: number; leaving_evidence_out: number; cars: { vehicle_id: number; registration: string; count: number }[] };
   estimated_value_total: number | null;
   value_currency?: string | null;
 };
@@ -500,6 +501,7 @@ export type SummaryCar = {
   events_held: number;
   not_fully_checked: boolean;
   flags: { flag: number; watch: number; held: number };
+  decisions: { count: number; leaving_evidence_out: number; without_note: number };
   watch: { flag_id: number; kind: string; first_as_of: string; running_km: number | null }[];
 };
 
@@ -520,4 +522,22 @@ export type FleetSummary = {
 
 export type SummaryResult =
   | { kind: "ok"; summary: FleetSummary }
+  | { kind: "error"; message: string };
+
+export type DecisionEntry = {
+  id: number;
+  decided_at: string;
+  kind: string;
+  choice: string;
+  note: string | null;
+  item_date: string | null;
+  text: string;
+  leaves_evidence_out: boolean;
+  reverses_id: number | null;
+  reversed_by_id: number | null;
+  reversed_on: string | null;
+};
+
+export type DecisionsResult =
+  | { kind: "ok"; note: string; decisions: DecisionEntry[] }
   | { kind: "error"; message: string };
