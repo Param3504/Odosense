@@ -100,6 +100,13 @@ NOTE_REGISTER = (
         "action": None,
     },
     {
+        "kind": "recent_uploads",
+        "edge_case": "EC-073",
+        "checks_key": "recent_uploads",
+        "section": "Checks, Recent uploads: dates read",
+        "action": None,
+    },
+    {
         "kind": "stale_feed",
         "edge_case": "EC-049",
         "checks_key": None,

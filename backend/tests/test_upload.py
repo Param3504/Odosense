@@ -337,7 +337,7 @@ def test_device_seen_duplicate_unknown_and_cross_owner(client, auth):
         "KA01AA0001,CHIP-1,2026-11-01\n"
         "KA01AA0001,CHIP-1,2026-11-01\n"
         "NOPE,CHIP-1,2026-11-02\n"
-        "KA01AA0001,CHIP-1,not-a-date\n"
+        "KA01AA0001,CHIP-1,2026-02-30\n"
     )
     report = post(client, auth, "device_seen", text).json()
     assert report["loaded"] == 1 and report["duplicates"] == 1 and report["rejected"] == 2

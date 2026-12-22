@@ -344,7 +344,20 @@ export type FuelTypeUnchecked = {
   text: string;
 };
 
+export type RecentUpload = {
+  upload_id: number;
+  kind: string;
+  filename: string;
+  uploaded_at: string;
+  rows_loaded: number;
+  rows_rejected: number;
+  dates_first: string | null;
+  dates_last: string | null;
+  text: string;
+};
+
 export type Checks = {
+  recent_uploads: RecentUpload[];
   fills_held: FillHeld[];
   odometer_resolution: {
     vehicle_id: number;

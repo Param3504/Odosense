@@ -576,6 +576,37 @@ WAITING_KINDS = (
 )
 
 
+def _recent_uploads(session: Session, owner: Owner) -> list:
+    rows = session.scalars(
+        select(Upload)
+        .where(Upload.owner_id == owner.id)
+        .order_by(Upload.id.desc())
+        .limit(5)
+    )
+    out = []
+    for upload in rows:
+        first = upload.dates_first.isoformat() if upload.dates_first else None
+        last = upload.dates_last.isoformat() if upload.dates_last else None
+        if first is None:
+            text = f"{upload.filename} ({upload.kind}) has no dates"
+        else:
+            text = f"{upload.filename} ({upload.kind}) read {first} to {last}"
+        out.append(
+            {
+                "upload_id": upload.id,
+                "kind": upload.kind,
+                "filename": upload.filename,
+                "uploaded_at": upload.uploaded_at.isoformat(),
+                "rows_loaded": upload.rows_loaded,
+                "rows_rejected": upload.rows_rejected,
+                "dates_first": first,
+                "dates_last": last,
+                "text": text,
+            }
+        )
+    return out
+
+
 def _waiting_for_you(checks: dict) -> dict:
     items = []
     for kind, key in WAITING_KINDS:
@@ -749,6 +780,7 @@ def fleet_report(
             "implausible_trips": _implausible_trips(session, owner, vehicles),
             "fills_held": _fills_held(session, owner, vehicles),
             "registration_matches_held": _registration_matches_held(session, owner),
+            "recent_uploads": _recent_uploads(session, owner),
             "odometer_resolution": _odometer_resolution(
                 session, owner, vehicles, date.fromisoformat(freshness["as_of"])
             ),

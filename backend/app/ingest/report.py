@@ -15,7 +15,7 @@ REBUILD_FAILED_MESSAGE = (
 
 
 class UploadError(Exception):
-    def __init__(self, status_code: int, detail: str):
+    def __init__(self, status_code: int, detail):
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
@@ -60,7 +60,7 @@ class UploadTally:
             self.earliest = day
 
 
-def build_report(upload, kind: str, tally: UploadTally) -> dict:
+def build_report(upload, kind: str, tally: UploadTally, dates_read=None) -> dict:
     return {
         "upload_id": upload.id,
         "kind": kind,
@@ -78,6 +78,7 @@ def build_report(upload, kind: str, tally: UploadTally) -> dict:
         ],
         "vehicles_affected": sorted(tally.vehicle_ids),
         "rebuilt_from": tally.earliest.isoformat() if tally.earliest else None,
+        "dates_read": dates_read,
         "rebuild_state": upload.rebuild_state,
         "rebuild_message": REBUILD_FAILED_MESSAGE if upload.rebuild_state == "failed" else None,
     }

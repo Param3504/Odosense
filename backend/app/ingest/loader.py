@@ -1,14 +1,24 @@
 import csv
 import hashlib
 import io
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import load_settings
 from app.ingest.matching import Resolver
-from app.ingest.parsers import REQUIRED_COLUMNS, ParseContext, Rejection, parse_row
+from app.ingest.parsers import (
+    DATE_ACCEPTED,
+    DATE_COLUMNS,
+    DATE_SHAPE,
+    REQUIRED_COLUMNS,
+    TIME_ACCEPTED,
+    TIME_SHAPE,
+    ParseContext,
+    Rejection,
+    parse_row,
+)
 from app.ingest.report import UploadError, UploadTally, build_report
 from app.models import (
     Device,
@@ -57,6 +67,68 @@ def _read_rows(content: bytes, kind: str):
         if len(rows) > MAX_ROWS:
             raise UploadError(413, "file has more than 50000 rows")
     return rows
+
+
+def _scan_dates(kind: str, rows: list):
+    specs = DATE_COLUMNS[kind]
+    if not specs:
+        return None
+    first = last = None
+    counted = 0
+    for line, row in rows:
+        order = sorted(specs, key=lambda spec: list(row).index(spec[0]))
+        for column, form in order:
+            raw = (row.get(column) or "").strip()
+            if not raw:
+                continue
+            shape = TIME_SHAPE if form == "time" else DATE_SHAPE
+            if not shape.fullmatch(raw):
+                accepted = TIME_ACCEPTED if form == "time" else DATE_ACCEPTED
+                raise UploadError(
+                    422,
+                    {
+                        "code": "date_format",
+                        "column": column,
+                        "line": line,
+                        "value": raw,
+                        "accepted": accepted,
+                        "message": (
+                            f"Line {line}, column {column}: '{raw}' is not in the accepted date format. "
+                            f"Use {accepted}. In a spreadsheet, format the column as yyyy-mm-dd hh:mm "
+                            "before saving as CSV. Nothing was loaded."
+                        ),
+                    },
+                )
+    main, main_form = specs[0]
+    end_column = specs[-1][0]
+    for line, row in rows:
+        start = _read_day(row.get(main), main_form)
+        if start is None:
+            continue
+        counted += 1
+        stop = _read_day(row.get(end_column), main_form) or start
+        if first is None or start < first:
+            first = start
+        if last is None or stop > last:
+            last = stop
+    return {
+        "column": main,
+        "first": first.isoformat() if first else None,
+        "last": last.isoformat() if last else None,
+        "rows": counted,
+    }
+
+
+def _read_day(raw, form):
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    try:
+        if form == "date":
+            return date.fromisoformat(raw)
+        return ist_day(datetime.fromisoformat(raw))
+    except ValueError:
+        return None
 
 
 def _after_retirement(tally, line, vehicle, moment):
@@ -341,6 +413,7 @@ def _load_vehicle_event(session, owner_id, parsed, tally, line):
 
 def load_file(session: Session, owner_id: int, kind: str, filename: str, content: bytes) -> dict:
     rows = _read_rows(content, kind)
+    dates_read = _scan_dates(kind, rows)
     settings = load_settings(session, owner_id)
     existing = {
         v.registration: v
@@ -406,6 +479,8 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
         rows_matched=tally.matched,
         rows_held=tally.held,
         rebuild_state="pending" if tally.vehicle_ids else "none",
+        dates_first=date.fromisoformat(dates_read["first"]) if dates_read and dates_read["first"] else None,
+        dates_last=date.fromisoformat(dates_read["last"]) if dates_read and dates_read["last"] else None,
     )
     session.add(upload)
     session.flush()
@@ -442,4 +517,4 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
             session.commit()
         else:
             session.refresh(upload)
-    return build_report(upload, kind, tally)
+    return build_report(upload, kind, tally, dates_read)

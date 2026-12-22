@@ -200,6 +200,8 @@ class Upload(Base):
     rows_overlap: Mapped[int] = mapped_column(default=0)
     rows_matched: Mapped[int] = mapped_column(default=0)
     rows_held: Mapped[int] = mapped_column(default=0)
+    dates_first: Mapped[date | None] = mapped_column(Date, nullable=True)
+    dates_last: Mapped[date | None] = mapped_column(Date, nullable=True)
     rebuild_state: Mapped[str] = mapped_column(String(8), default="done")
     rebuilt_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     rebuild_error: Mapped[str | None] = mapped_column(String(80), nullable=True)

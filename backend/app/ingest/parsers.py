@@ -1,4 +1,5 @@
 import math
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
@@ -15,6 +16,26 @@ REQUIRED_COLUMNS = {
     "energy": ("registration", "occurred_at", "event_type", "quantity", "unit"),
     "device_seen": ("registration", "device_serial", "seen_on"),
     "vehicle_events": ("registration", "kind", "effective_at"),
+}
+
+DATE_SHAPE = re.compile(r"\d{4}-\d{2}-\d{2}")
+TIME_SHAPE = re.compile(
+    r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?"
+)
+
+TIME_ACCEPTED = (
+    "YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS (a space may replace T; an optional Z or "
+    "+HH:MM offset; no offset means IST)"
+)
+DATE_ACCEPTED = "YYYY-MM-DD"
+
+DATE_COLUMNS = {
+    "vehicles": (),
+    "odometer": (("recorded_at", "time"),),
+    "trips": (("started_at", "time"), ("ended_at", "time")),
+    "energy": (("occurred_at", "time"),),
+    "device_seen": (("seen_on", "date"),),
+    "vehicle_events": (("effective_at", "time"),),
 }
 
 EVENT_KINDS = ("odometer_reset", "tracker_swap", "ownership_change", "energy_type_change")
@@ -65,6 +86,8 @@ def _time(row, key):
     raw = _text(row, key)
     if raw is None:
         return None, f"{key} is missing"
+    if not TIME_SHAPE.fullmatch(raw):
+        return None, f"{key} is not in the accepted format"
     try:
         return to_ist(datetime.fromisoformat(raw)), None
     except ValueError:
@@ -307,6 +330,8 @@ def _device_seen_row(row, context):
     raw = _text(row, "seen_on")
     if raw is None:
         return Rejection("seen_on is missing")
+    if not DATE_SHAPE.fullmatch(raw):
+        return Rejection("seen_on is not in the accepted format")
     try:
         seen_on = date.fromisoformat(raw)
     except ValueError:
