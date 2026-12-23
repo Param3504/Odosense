@@ -16,6 +16,7 @@ from app.models import (
     DailyReconciliation,
     EnergyEvent,
     EnergyEventResult,
+    EnergyNotCounted,
     EnergyPrice,
     EnergyWindow,
     Flag,
@@ -33,7 +34,8 @@ from app.routers.fleet import (
     _report_lag,
 )
 from app.services import decisions, export
-from app.services.holds import add_waiting, not_fully_checked
+from app.services.checked import checked_times, energy_status_message, open_checked_flags, since_check_row
+from app.services.holds import add_waiting, not_fully_checked, not_fully_checked_text
 from app.services.rebuild import _distance_view
 from app.timeutil import ist_day, now_ist
 
@@ -126,7 +128,7 @@ def _unchecked_ids(session: Session, owner: Owner, age_days: int):
         "registration_matches_held": _registration_matches_held(session, owner),
     }
     add_waiting(session, owner.id, checks, now_ist().date())
-    return {c["vehicle_id"] for c in not_fully_checked(checks, vehicles, age_days)["cars"]}
+    return {c["vehicle_id"]: c for c in not_fully_checked(checks, vehicles, age_days)["cars"]}
 
 
 def _why_apart(row):
@@ -509,6 +511,13 @@ NOT_COMPARED_WHY = {
 }
 
 
+def _not_counted(rows):
+    by_status = {}
+    for r in rows:
+        by_status[r.status] = by_status.get(r.status, 0) + 1
+    return {"count": len(rows), "by_status": by_status}
+
+
 def _caveat_lines(car, learning_days, hold_age_days):
     lines = []
     days = car["days"]
@@ -545,8 +554,21 @@ def _caveat_lines(car, learning_days, hold_age_days):
             f"{car['days_of_data']} days of data; fewer than {learning_days} means the car's own "
             "figures are still being learned."
         )
-    if car["not_fully_checked"]:
-        lines.append(f"not fully checked: something has waited more than {hold_age_days} days for your decision")
+    for row in car["since_check"]:
+        lines.append(row["text"])
+    if car["checked_times"] is not None:
+        lines.append(car["checked_times"]["text"])
+    if car["not_counted_events"]["count"] > 0:
+        by = car["not_counted_events"]["by_status"]
+        lines.append(
+            f"{car['not_counted_events']['count']} energy rows not counted ("
+            + ", ".join(f"{k} {by[k]}" for k in sorted(by))
+            + ")"
+        )
+    if car["energy_status_message"]:
+        lines.append(car["energy_status_message"])
+    if car["not_fully_checked_items"]:
+        lines.append(not_fully_checked_text(car["not_fully_checked_items"]))
     if car["events_held"] > 0:
         lines.append(f"{car['events_held']} fills held")
     if car["decisions"]["without_note"] > 0:
@@ -671,6 +693,14 @@ def build_summary(session: Session, owner: Owner, period, start, end):
         )
     )
     recorded = _recorded(session, owner, vehicles, first, last)
+    not_counted = defaultdict(list)
+    for row in session.scalars(select(EnergyNotCounted).where(EnergyNotCounted.owner_id == owner.id)):
+        if first <= row.occurred_at.date() <= last:
+            not_counted[row.vehicle_id].append(row)
+    status_message = energy_status_message(session, owner.id)[1]
+    checked_open = defaultdict(list)
+    for f in open_checked_flags(session, owner.id):
+        checked_open[f.vehicle_id].append(f)
     logged = decisions.by_car(decisions.entries_between(session, owner.id, first, last))
     for vehicle in vehicles:
         mine = rows.get(vehicle.id, [])
@@ -725,9 +755,18 @@ def build_summary(session: Session, owner: Owner, period, start, end):
                     for w in open_windows.get(vehicle.id, [])
                 ],
                 "events_held": held.get(vehicle.id, 0),
+                "not_counted_events": _not_counted(not_counted.get(vehicle.id, [])),
+                "energy_status_message": status_message if (entries or recorded.get(vehicle.id)) else "",
                 "not_fully_checked": vehicle.id in unchecked,
+                "not_fully_checked_items": unchecked[vehicle.id]["items"] if vehicle.id in unchecked else [],
                 "flags": dict(flags[vehicle.id]),
                 "decisions": decisions.counts(logged.get(vehicle.id, [])),
+                "since_check": [
+                    since_check_row(f, settings) for f in checked_open.get(vehicle.id, [])
+                ],
+                "checked_times": checked_times(
+                    session, owner.id, vehicle.id, date.fromisoformat(freshness["as_of"]), settings
+                ),
                 "watch": watch.get(vehicle.id, []),
             }
         )

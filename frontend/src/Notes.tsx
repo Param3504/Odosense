@@ -56,14 +56,14 @@ export function ImplausibleTripRow({ row, token, reload }: { row: ImplausibleTri
         <p>{row.text}</p>
         <Waiting days={row.waiting_days} keeps={row.keeps} />
         <label>
-          Note (optional){" "}
-          <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+          Note (needed to leave it out){" "}
+          <input type="text" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
         </label>
         <div className="actions">
           <button type="button" disabled={busy} onClick={() => send("confirmed")}>
             Keep the trip
           </button>
-          <button type="button" disabled={busy} onClick={() => send("excluded")}>
+          <button type="button" disabled={busy || note.trim() === ""} onClick={() => send("excluded")}>
             Leave it out
           </button>
         </div>
@@ -90,11 +90,19 @@ function useAction(token: string, reload: () => void) {
   return { busy, problem, run };
 }
 
-function NoteField({ note, setNote }: { note: string; setNote: (v: string) => void }) {
+function NoteField({
+  note,
+  setNote,
+  label = "Note (optional)",
+}: {
+  note: string;
+  setNote: (v: string) => void;
+  label?: string;
+}) {
   return (
     <label>
-      Note (optional){" "}
-      <input type="text" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+      {label}{" "}
+      <input type="text" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
     </label>
   );
 }
@@ -132,7 +140,11 @@ export function FillHeldRow({ row, token, reload }: { row: FillHeld; token: stri
       <td>
         <p>{row.text}</p>
         <Waiting days={row.waiting_days} keeps={row.keeps} />
-        <NoteField note={note} setNote={setNote} />
+        <NoteField
+          note={note}
+          setNote={setNote}
+          label={duplicate ? "Note (needed to leave this one out)" : "Note (optional)"}
+        />
         <div className="actions">
           <button type="button" disabled={busy} onClick={() => run(path, withNote({ status: "confirmed" }, note))}>
             {duplicate
@@ -142,7 +154,11 @@ export function FillHeldRow({ row, token, reload }: { row: FillHeld; token: stri
                 : "Keep as entered"}
           </button>
           {duplicate && (
-            <button type="button" disabled={busy} onClick={() => run(path, withNote({ status: "excluded" }, note))}>
+            <button
+              type="button"
+              disabled={busy || note.trim() === ""}
+              onClick={() => run(path, withNote({ status: "excluded" }, note))}
+            >
               Leave this one out
             </button>
           )}
@@ -345,6 +361,7 @@ export function CheckedControl({ flag, token, reload }: { flag: FlagRow; token: 
           checked on {flag.checked_at.slice(0, 10)}: {flag.checked_note}
         </p>
       )}
+      {flag.checked_at && flag.since_check && <p className="note building">{flag.since_check.text}</p>}
       {flag.kind === "energy_event_held" && flag.status === "open" && <p>Decide this under Fills held</p>}
       {flag.kind !== "energy_event_held" && flag.status === "open" && !open && (
         <button type="button" onClick={() => setOpen(true)}>

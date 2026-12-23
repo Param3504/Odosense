@@ -30,7 +30,15 @@ def test_ah1_a_hold_older_than_the_limit_names_the_car(client, auth):
     assert young == {"count": 0, "cars": []}
     old = report(client, auth, as_of="2026-12-16")["headline"]["not_fully_checked"]
     assert old["count"] == 1
-    assert old["cars"] == [{"vehicle_id": ids[0], "registration": "KA01AA0001", "oldest_waiting_days": 15}]
+    assert old["cars"] == [
+        {
+            "vehicle_id": ids[0],
+            "registration": "KA01AA0001",
+            "oldest_waiting_days": 15,
+            "items": [{"kind": "trip", "count": 1, "oldest_waiting_days": 15}],
+            "text": "not fully checked: 1 trip held for 15 days",
+        }
+    ]
 
 
 def test_ah2_a_rebuild_keeps_first_sight_and_a_decision_removes_the_mark(client, auth):
@@ -39,7 +47,7 @@ def test_ah2_a_rebuild_keeps_first_sight_and_a_decision_removes_the_mark(client,
     assert marks(client) == [("trip", trip, "2026-12-01")]
     again(client, 1, datetime(2026, 12, 20, 9))
     assert marks(client) == [("trip", trip, "2026-12-01")]
-    assert client.post(f"/trips/{trip}/review", json={"status": "excluded"}, headers=auth).status_code == 200
+    assert client.post(f"/trips/{trip}/review", json={"status": "excluded", "note": "checked"}, headers=auth).status_code == 200
     assert marks(client) == []
     assert report(client, auth, as_of="2027-03-01")["headline"]["not_fully_checked"]["count"] == 0
 

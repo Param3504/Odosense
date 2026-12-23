@@ -781,13 +781,13 @@ def test_i4_the_owner_can_confirm_the_note_and_it_returns_if_the_car_falls_furth
     other = make_owner(client, "B Cabs", "token-b")
     for call in (client.get, client.delete):
         assert call(f"/vehicles/{car_id}/baseline", headers=other).status_code == 404
-    assert client.post(f"/vehicles/{car_id}/baseline/confirm", headers=other).status_code == 404
+    assert client.post(f"/vehicles/{car_id}/baseline/confirm", json={"note": "checked"}, headers=other).status_code == 404
 
 
 def test_i4_confirming_with_nothing_to_confirm_is_409(client, auth):
     car_id = i4_car(client)
     i4_fills(client, car_id, 15.0)
-    assert client.post(f"/vehicles/{car_id}/baseline/confirm", headers=auth).status_code == 409
+    assert client.post(f"/vehicles/{car_id}/baseline/confirm", json={"note": "checked"}, headers=auth).status_code == 409
 
 
 def test_i4_ev_own_history_is_in_battery_terms_and_says_where_it_was_measured():

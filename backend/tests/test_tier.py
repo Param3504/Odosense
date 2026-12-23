@@ -131,7 +131,7 @@ def test_an_open_proposal_delays_promotion_until_the_ratio_is_confirmed_or_remov
     assert client.get(f"/vehicles/{car_id}/steady-ratio", headers=auth).json()["status"] == "proposed"
     row = cumulative(client, auth, car_id)
     assert row["tier"] == "watch" and "confirm it" in row["explanation"]
-    client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
+    client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     rows = flags(client, auth, car_id)
     assert rows and all(f["status"] == "withdrawn" and f["tier"] == "watch" for f in rows)
     assert all(f["withdrawn_reason"] == "data_changed" and "steady ratio" in f["withdrawn_note"] for f in rows)

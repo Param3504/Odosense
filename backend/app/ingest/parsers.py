@@ -229,6 +229,14 @@ def _era_type(vehicle, context, occurred_at):
     return found
 
 
+STATUS_COUNTED = "completed"
+STATUS_NOT_COUNTED = ("cancelled", "declined", "failed", "refunded")
+STATUS_MESSAGE = (
+    "status must be one of completed, cancelled, declined, failed, refunded; "
+    "a pending row should be sent when it is final"
+)
+
+
 def _energy_row(row, context):
     vehicle, error = _vehicle_for(row, context)
     if error:
@@ -261,11 +269,22 @@ def _energy_row(row, context):
             f"energy type {energy_type} does not fit vehicle energy type {era_type}; "
             "if the car was converted, record an energy type change"
         )
+    status = None
+    if "status" in row:
+        status = (_text(row, "status") or "").lower()
+        if status != STATUS_COUNTED and status not in STATUS_NOT_COUNTED:
+            return Rejection(STATUS_MESSAGE)
     quantity, error = _number(row, "quantity")
     if error:
         return Rejection(error)
-    if quantity <= 0:
-        return Rejection("quantity must be above 0")
+    if status in STATUS_NOT_COUNTED:
+        if quantity < 0:
+            return Rejection("quantity must be 0 or more")
+    elif quantity <= 0:
+        return Rejection(
+            "quantity must be above 0; send a cancelled or refunded transaction as a row "
+            "with a status, not as a negative figure"
+        )
     unit = _text(row, "unit")
     expected_unit = UNIT_FOR_ENERGY_TYPE[energy_type]
     if unit != expected_unit:
@@ -315,6 +334,7 @@ def _energy_row(row, context):
         "amount": amount,
         "odometer_km": odometer_km,
         "charge_level_pct": charge_level_pct,
+        "status": status,
         "source": _text(row, "source") or "manual",
         "device_serial": _text(row, "device_serial"),
     }

@@ -15,6 +15,7 @@ from app.ingest.parsers import (
     REQUIRED_COLUMNS,
     TIME_ACCEPTED,
     TIME_SHAPE,
+    STATUS_NOT_COUNTED,
     ParseContext,
     Rejection,
     parse_row,
@@ -24,6 +25,7 @@ from app.models import (
     Device,
     DeviceSeen,
     EnergyEvent,
+    EnergyNotCounted,
     GpsTrip,
     OdometerReading,
     TripSource,
@@ -63,10 +65,11 @@ def _read_rows(content: bytes, kind: str):
         previous_line = reader.line_num
         if not any(v.strip() for v in values):
             continue
-        rows.append((line, dict(zip(columns, values))))
+        padded = list(values) + [""] * (len(columns) - len(values))
+        rows.append((line, dict(zip(columns, padded))))
         if len(rows) > MAX_ROWS:
             raise UploadError(413, "file has more than 50000 rows")
-    return rows
+    return rows, columns
 
 
 def _scan_dates(kind: str, rows: list):
@@ -296,6 +299,60 @@ def _load_trip(session, owner_id, parsed, tally, line):
     _future(tally, line, parsed["started_at"])
 
 
+def _load_not_counted(session, owner_id, parsed, tally, line):
+    vehicle = parsed["vehicle"]
+    error = _check_device(session, owner_id, parsed["device_serial"])
+    if error:
+        tally.issue(line, "rejected", error)
+        return
+    stored = session.scalars(
+        select(EnergyEvent).where(
+            EnergyEvent.vehicle_id == vehicle.id,
+            EnergyEvent.source == parsed["source"],
+            EnergyEvent.occurred_at == parsed["occurred_at"],
+            EnergyEvent.event_type == parsed["event_type"],
+            EnergyEvent.energy_type == parsed["energy_type"],
+        )
+    ).first()
+    if stored is not None:
+        tally.issue(line, "duplicate", "already stored as completed; use Leave it out")
+        return
+    same = session.scalars(
+        select(EnergyNotCounted).where(
+            EnergyNotCounted.vehicle_id == vehicle.id,
+            EnergyNotCounted.source == parsed["source"],
+            EnergyNotCounted.occurred_at == parsed["occurred_at"],
+            EnergyNotCounted.event_type == parsed["event_type"],
+            EnergyNotCounted.energy_type == parsed["energy_type"],
+            EnergyNotCounted.status == parsed["status"],
+        )
+    ).first()
+    if same is not None:
+        tally.issue(line, "duplicate", "energy row already stored as not counted")
+        return
+    device_id = _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"])
+    record = EnergyNotCounted(
+        owner_id=owner_id,
+        vehicle_id=vehicle.id,
+        device_id=device_id,
+        occurred_at=parsed["occurred_at"],
+        event_type=parsed["event_type"],
+        energy_type=parsed["energy_type"],
+        measure_point=parsed["measure_point"],
+        quantity=parsed["quantity"],
+        unit=parsed["unit"],
+        status=parsed["status"],
+        source=parsed["source"],
+        upload_id=None,
+        row_number=line,
+    )
+    session.add(record)
+    session.flush()
+    tally.not_counted += 1
+    tally.not_counted_rows.append(record)
+    _after_retirement(tally, line, vehicle, parsed["occurred_at"])
+
+
 def _load_energy(session, owner_id, parsed, tally, line):
     vehicle = parsed["vehicle"]
     error = _check_device(session, owner_id, parsed["device_serial"])
@@ -322,7 +379,7 @@ def _load_energy(session, owner_id, parsed, tally, line):
             tally.issue(line, "conflict", "energy event exists with different values")
         return
     device_id = _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"])
-    values = {k: v for k, v in parsed.items() if k not in ("vehicle", "device_serial")}
+    values = {k: v for k, v in parsed.items() if k not in ("vehicle", "device_serial", "status")}
     session.add(
         EnergyEvent(owner_id=owner_id, vehicle_id=vehicle.id, device_id=device_id, **values)
     )
@@ -412,7 +469,7 @@ def _load_vehicle_event(session, owner_id, parsed, tally, line):
 
 
 def load_file(session: Session, owner_id: int, kind: str, filename: str, content: bytes) -> dict:
-    rows = _read_rows(content, kind)
+    rows, columns = _read_rows(content, kind)
     dates_read = _scan_dates(kind, rows)
     settings = load_settings(session, owner_id)
     existing = {
@@ -459,6 +516,8 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
             _load_odometer(session, owner_id, parsed, tally, line)
         elif kind == "trips":
             _load_trip(session, owner_id, parsed, tally, line)
+        elif kind == "energy" and parsed["status"] in STATUS_NOT_COUNTED:
+            _load_not_counted(session, owner_id, parsed, tally, line)
         elif kind == "energy":
             _load_energy(session, owner_id, parsed, tally, line)
         elif kind == "device_seen":
@@ -478,12 +537,16 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
         rows_overlap=tally.overlaps,
         rows_matched=tally.matched,
         rows_held=tally.held,
+        rows_not_counted=tally.not_counted,
+        status_column=("status" in columns) if kind == "energy" else None,
         rebuild_state="pending" if tally.vehicle_ids else "none",
         dates_first=date.fromisoformat(dates_read["first"]) if dates_read and dates_read["first"] else None,
         dates_last=date.fromisoformat(dates_read["last"]) if dates_read and dates_read["last"] else None,
     )
     session.add(upload)
     session.flush()
+    for record in tally.not_counted_rows:
+        record.upload_id = upload.id
     for match in tally.new_matches:
         match.first_upload_id = upload.id
     for row_number, category, reason in tally.issues:

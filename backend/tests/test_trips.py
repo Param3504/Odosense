@@ -65,7 +65,7 @@ def test_aa1_a_fast_trip_is_stored_listed_and_its_day_is_a_problem_not_a_flag(cl
 
 def test_aa2_leave_it_out_judges_the_day_without_the_trip_and_keeps_the_row(client, auth):
     ids = build(client, [("OOOOO", fast())])
-    done = client.post(f"/trips/{trip_id(client)}/review", json={"status": "excluded"}, headers=auth)
+    done = client.post(f"/trips/{trip_id(client)}/review", json={"status": "excluded", "note": "checked"}, headers=auth)
     assert done.status_code == 200 and done.json()["state"] == "excluded"
     day = days_of(client, auth, ids[0])["2026-11-02"]
     assert day["state"] == "ok" and day["reason"] == "trip_excluded" and day["gps_km"] == 100.0
@@ -116,12 +116,12 @@ def test_aa6_review_errors(client, auth):
     build(client, [("OOOOO", fast()), "OOO"])
     other = make_owner(client, "B Cabs", "token-b")
     tid = trip_id(client)
-    assert client.post(f"/trips/{tid}/review", json={"status": "excluded"}, headers=other).status_code == 404
+    assert client.post(f"/trips/{tid}/review", json={"status": "excluded", "note": "checked"}, headers=other).status_code == 404
     with client.session_factory() as s:
         normal = s.scalars(select(GpsTrip).where(GpsTrip.distance_km == 100)).first().id
-    assert client.post(f"/trips/{normal}/review", json={"status": "excluded"}, headers=auth).status_code == 409
+    assert client.post(f"/trips/{normal}/review", json={"status": "excluded", "note": "checked"}, headers=auth).status_code == 409
     assert client.post(f"/trips/{tid}/review", json={"status": "maybe"}, headers=auth).status_code == 422
-    assert client.post(f"/trips/{tid}/review", json={"status": "excluded"}, headers=auth).status_code == 200
+    assert client.post(f"/trips/{tid}/review", json={"status": "excluded", "note": "checked"}, headers=auth).status_code == 200
     again = client.post(f"/trips/{tid}/review", json={"status": "confirmed", "note": "real"}, headers=auth)
     assert again.status_code == 200 and again.json()["state"] == "confirmed"
     with client.session_factory() as s:

@@ -9,7 +9,13 @@ export type Aged = { waiting_days: number | null; keeps: Keeps };
 
 export type NotFullyCheckedList = {
   count: number;
-  cars: { vehicle_id: number; registration: string; oldest_waiting_days: number }[];
+  cars: {
+    vehicle_id: number;
+    registration: string;
+    oldest_waiting_days: number;
+    items: { kind: string; count: number; oldest_waiting_days: number }[];
+    text: string;
+  }[];
 };
 
 export type NamedCar = { vehicle_id: number; registration: string };
@@ -79,12 +85,14 @@ export type Headline = {
   long_running_watch: LongRunning[];
   held_odometer_high: CarList;
   readings_held: CarList;
+  odometer_trip_meter: CarList;
   standby_notes: CarList;
   trips_undecided: CarList;
   not_fully_checked: NotFullyCheckedList;
   waiting_for_you: { total: number; items: { kind: string; count: number }[] };
   standing_notices: number;
-  decisions: { week_count: number; leaving_evidence_out: number; cars: { vehicle_id: number; registration: string; count: number }[] };
+  decisions: { week_count: number; leaving_evidence_out: number; from: string | null; to: string | null; cars: { vehicle_id: number; registration: string; count: number }[] };
+  checked_building: { count: number; cars: CheckedBuilding[] };
   estimated_value_total: number | null;
   value_currency?: string | null;
 };
@@ -133,6 +141,34 @@ export type Evidence = {
   truncated: boolean;
 };
 
+export type SinceCheck = {
+  value: number | null;
+  unit: string | null;
+  checked_on: string;
+  checked_through: string | null;
+  growth_threshold: number | null;
+  text: string;
+};
+
+export type CheckedTimes = {
+  count: number;
+  weeks: number;
+  total_km: number | null;
+  total_energy: { unit: string; value: number }[];
+  text: string;
+};
+
+export type CheckedBuilding = {
+  vehicle_id: number;
+  registration: string;
+  flag_id: number;
+  checked_on: string;
+  since_check_value: number;
+  unit: string;
+  checked_figure: number;
+  text: string;
+};
+
 export type FlagRow = {
   id: number;
   kind: string;
@@ -150,6 +186,7 @@ export type FlagRow = {
   checked_at: string | null;
   checked_note: string | null;
   checked_through: string | null;
+  since_check: SinceCheck | null;
   building_days?: number | null;
   paused_days?: number | null;
   running_km?: number | null;
@@ -205,6 +242,7 @@ export type Car = {
   days_of_data: number;
   learning: boolean;
   learning_text: string | null;
+  checked_times: CheckedTimes | null;
   estimated_value?: number | null;
   value_partial?: boolean;
 };
@@ -261,6 +299,19 @@ export type HeldReading = Aged & {
   next_recorded_at: string | null;
   previous_gps_km: number | null;
   next_gps_km: number | null;
+  hold_reason: string;
+  level_km: number | null;
+  text: string;
+};
+
+export type TripMeterNote = {
+  vehicle_id: number;
+  registration: string;
+  count: number;
+  level_km: number;
+  dates: string[];
+  readings: { odometer_reading_id: number; reading_km: number; recorded_at: string }[];
+  waiting_days: number | null;
   text: string;
 };
 
@@ -368,8 +419,28 @@ export type ResolutionEffect = {
   text: string;
 };
 
+export type EnergyNotCounted = {
+  id: number;
+  vehicle_id: number;
+  registration: string;
+  occurred_at: string;
+  event_type: string;
+  quantity: number;
+  unit: string;
+  status: string;
+  source: string;
+  text: string;
+};
+
+export type EnergyStatus = {
+  status_column_seen: boolean | null;
+  message: string;
+  not_counted: EnergyNotCounted[];
+};
+
 export type Checks = {
   recent_uploads: RecentUpload[];
+  energy_status: EnergyStatus;
   fills_held: FillHeld[];
   odometer_resolution: {
     vehicle_id: number;
@@ -385,6 +456,7 @@ export type Checks = {
   standby_notes: StandbyNote[];
   implausible_trips: ImplausibleTrip[];
   odometer_readings_held: HeldReading[];
+  odometer_trip_meter: TripMeterNote[];
   capacity: CapacityCheck[];
   shared_meters: string;
   ratio_reviews_due: number[];

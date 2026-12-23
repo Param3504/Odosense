@@ -117,10 +117,12 @@ function HeldReadingRow({ row, token, reload }: { row: HeldReading; token: strin
         {show(row.next_recorded_at?.slice(0, 10))}, {show(row.next_km)} km
       </td>
       <td>
-        {show(row.previous_gps_km)} km before, {show(row.next_gps_km)} km after
+        {row.hold_reason === "trip_meter"
+          ? "not compared with GPS"
+          : `${show(row.previous_gps_km)} km before, ${show(row.next_gps_km)} km after`}
       </td>
       <td>
-        <p>this reading looks wrong</p>
+        <p>{row.hold_reason === "trip_meter" ? "this reading looks like a trip meter" : "this reading looks wrong"}</p>
         <p>{row.text}</p>
         <Waiting days={row.waiting_days} keeps={row.keeps} />
         <label>
@@ -351,6 +353,7 @@ function HeldCar({ car, token, reload }: { car: Car; token: string; reload: () =
         <Reg car={car} />
       </h3>
       {car.learning_text && <p className="note">{car.learning_text}</p>}
+      {car.checked_times && <p className="note">{car.checked_times.text}</p>}
       {car.held.map((f) => (
         <FlagView key={f.id} flag={f} token={token} reload={reload} />
       ))}
@@ -380,6 +383,7 @@ function FlaggedCar({ car, token, reload }: { car: Car; token: string; reload: (
         {car.settling_label && <span className="badge"> {car.settling_label}</span>}
       </h3>
       {car.learning_text && <p className="note">{car.learning_text}</p>}
+      {car.checked_times && <p className="note">{car.checked_times.text}</p>}
       <div className="figures">
         {car.unexplained_km !== null && <span>Unexplained distance {car.unexplained_km} km</span>}
         {car.estimated_value !== undefined && car.estimated_value !== null && (
@@ -474,6 +478,12 @@ export default function Report({
         {fresh.stale && <StaleNotice freshness={fresh} />}
         <IgnoredLine freshness={fresh} />
         <p className="note">no data yet</p>
+        {head.decisions.week_count > 0 && (
+          <p className="note">
+            Decisions in the last 7 days: {head.decisions.week_count}, {head.decisions.leaving_evidence_out} that left
+            evidence out
+          </p>
+        )}
       </div>
     );
   }
@@ -515,15 +525,27 @@ export default function Report({
                 </span>
               ))}
             </span>
+            {head.not_fully_checked.cars.map((c) => (
+              <span key={c.vehicle_id} className="note">
+                {" "}
+                {c.registration}: {c.text}.
+              </span>
+            ))}
           </p>
         )}
 
         {head.decisions.week_count > 0 && (
           <p className="note">
-            Decisions this week: {head.decisions.week_count}, {head.decisions.leaving_evidence_out} that left evidence
+            Decisions in the last 7 days: {head.decisions.week_count}, {head.decisions.leaving_evidence_out} that left evidence
             out
           </p>
         )}
+
+        {head.checked_building.cars.map((c) => (
+          <p key={c.flag_id} className="note building">
+            {c.text}
+          </p>
+        ))}
 
         <section className="headline">
           <Count label="cars flagged" list={head.cars_flagged} asOf={asOf} />
@@ -546,6 +568,13 @@ export default function Report({
         {(head.readings_held.count > 0 || !quiet) && (
           <p className="note">
             Readings held: {head.readings_held.count} <Names list={head.readings_held} />
+          </p>
+        )}
+
+        {head.odometer_trip_meter.count > 0 && (
+          <p className="note">
+            Odometer looks like a trip meter: {head.odometer_trip_meter.count}{" "}
+            {head.odometer_trip_meter.count === 1 ? "car" : "cars"} <Names list={head.odometer_trip_meter} />
           </p>
         )}
 
@@ -807,6 +836,25 @@ export default function Report({
         {report.checks.recent_uploads.map((u) => (
           <p key={u.upload_id}>
             {u.text}, {u.rows_loaded} loaded, {u.rows_rejected} rejected
+          </p>
+        ))}
+        <h3>Odometer looks like a trip meter</h3>
+        {report.checks.odometer_trip_meter.length === 0 && <p className="note">No notes.</p>}
+        {report.checks.odometer_trip_meter.map((n) => (
+          <p key={n.vehicle_id}>
+            <Unchecked id={n.vehicle_id} />
+            {n.text}
+          </p>
+        ))}
+        <h3>Not counted</h3>
+        {report.checks.energy_status.message && <p className="note">{report.checks.energy_status.message}</p>}
+        {report.checks.energy_status.status_column_seen === true && report.checks.energy_status.not_counted.length === 0 && (
+          <p className="note">No energy rows were marked cancelled, declined, failed or refunded.</p>
+        )}
+        {report.checks.energy_status.not_counted.map((r) => (
+          <p key={r.id}>
+            {r.registration}
+            <Unchecked id={r.vehicle_id} />: {r.text}
           </p>
         ))}
         <h3>Fuel type not checked</h3>

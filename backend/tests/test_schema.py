@@ -28,6 +28,7 @@ DATA_TABLES = (
     "device_seen",
     "baseline_checks",
     "standby_notes",
+    "energy_not_counted",
     "trip_reviews",
     "trip_results",
     "energy_prices",

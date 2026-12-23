@@ -499,7 +499,7 @@ def test_af7_a_confirmed_ratio_says_how_many_km_it_covers(client, auth):
     car_id = api_car(client, noisy(27))
     before = summary(client, auth, period="month")["cars"][0]["distance"]
     assert before["ratio_covered_km"] is None and before["includes_empty_running"] is False
-    assert client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth).status_code == 200
+    assert client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth).status_code == 200
     body = summary(client, auth, period="month")
     with client.session_factory() as s:
         covered = [

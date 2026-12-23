@@ -73,6 +73,12 @@ class Settings:
     dup_fill_hours: float = 6
     dup_fill_share: float = 0.05
     resolution_cap_share: float = 0.01
+    checked_building_share: float = 0.1
+    checked_many_count: float = 3
+    checked_many_weeks: float = 12
+    trip_meter_low_share: float = 0.5
+    trip_meter_min_count: float = 3
+    trip_meter_period_days: float = 30
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -145,6 +151,12 @@ SETTING_RANGES = {
     "dup_fill_hours": (1, 48, False),
     "dup_fill_share": (0, 0.5, False),
     "resolution_cap_share": (0, 0.05, False),
+    "checked_building_share": (0, 1, False),
+    "checked_many_count": (2, 20, True),
+    "checked_many_weeks": (1, 52, True),
+    "trip_meter_low_share": (0.05, 0.9, False),
+    "trip_meter_min_count": (2, 20, True),
+    "trip_meter_period_days": (7, 180, True),
 }
 
 READ_ONLY_KEYS = ("max_vehicles",)

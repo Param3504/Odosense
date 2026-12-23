@@ -100,7 +100,7 @@ def test_steady_ratio_wording_numbers_are_in_the_facts(client, auth):
     for flag in flags:
         detail = client.get(f"/flags/{flag['id']}", headers=auth).json()
         assert numbers(detail["explanation"]) <= fact_numbers(detail["facts"])
-    client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
+    client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     assert numbers(report(client, auth)["cars"][0]["steady_ratio"]["applied_text"]) == {12.0}
 
 
@@ -150,7 +150,7 @@ def test_report_carries_settings_rebuild_time_withdrawn_flags_and_settling(clien
 
 def test_withdrawn_flags_of_the_week_carry_reason_and_note(client, auth):
     car_id = api_car(client, noisy(27))
-    client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
+    client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     body = report(client, auth, end="2026-11-27")
     car = body["cars"][0]
     assert car["flags"] == [] and len(car["withdrawn"]) == 2
@@ -335,7 +335,7 @@ def test_j1_held_and_withdrawn_flags_carry_evidence(client, auth):
 
 def test_j1_withdrawn_rows_carry_reason_and_evidence(client, auth):
     car_id = api_car(client, noisy(27))
-    client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
+    client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     car = report(client, auth, end="2026-11-27")["cars"][0]
     assert car["withdrawn"]
     for row in car["withdrawn"]:

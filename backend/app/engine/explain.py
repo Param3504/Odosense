@@ -348,6 +348,25 @@ def reading_held_text(row):
     )
 
 
+def trip_meter_reading_text(row):
+    return (
+        f"This odometer reading ({_km(row['reading_km'])} km on {row['recorded_at']}) looks like a trip "
+        f"meter: the odometer is near {_km(row['level_km'])} km. It was left out of the odometer series and "
+        "nothing was changed. Enter the right figure, or keep it as typed, in which case the day will show "
+        "the odometer going backwards."
+    )
+
+
+def trip_meter_text(row):
+    count = row["count"]
+    noun = "reading looks" if count == 1 else "readings look"
+    return (
+        f"{row['registration']}: {count} {noun} like a trip meter (figures {_km(row['low_km'])} to "
+        f"{_km(row['high_km'])} km against an odometer near {_km(row['level_km'])} km) on "
+        f"{', '.join(row['dates'])}. They are held out of the odometer series; nothing was changed."
+    )
+
+
 def fill_inside_trip_text(row):
     return (
         f"A fill was recorded at {row['occurred_at']} while the car's trips show it moving "

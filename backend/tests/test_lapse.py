@@ -13,7 +13,7 @@ CONFIRMED = datetime(2026, 12, 1, 9)
 
 def confirm(client, auth, gps, **kwargs):
     car_id = api_car(client, gps, **kwargs)
-    assert client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth).status_code == 200
+    assert client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth).status_code == 200
     return car_id
 
 
@@ -74,7 +74,7 @@ def test_k2_flags_that_the_ratio_hid_return_as_new_rows_after_the_lapse(client, 
     cumulative = [f for f in live_flags(client, auth, car_id) if f["kind"] == "distance_cumulative"]
     assert len(cumulative) == 1
     first_id = cumulative[0]["id"]
-    assert client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth).status_code == 200
+    assert client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth).status_code == 200
     assert [f for f in live_flags(client, auth, car_id) if f["kind"] == "distance_cumulative"] == []
     set_confirmed_at(client, car_id, CONFIRMED)
     rebuild_at(client, car_id, CONFIRMED + timedelta(days=74))
@@ -86,19 +86,19 @@ def test_k2_flags_that_the_ratio_hid_return_as_new_rows_after_the_lapse(client, 
 
 def test_k2_review_of_an_overdue_ratio_applies_the_same_figure_again(client, auth):
     car_id = confirm(client, auth, noisy(27))
-    assert client.post(f"/vehicles/{car_id}/steady-ratio/review", headers=auth).status_code == 409
+    assert client.post(f"/vehicles/{car_id}/steady-ratio/review", json={"note": "checked"}, headers=auth).status_code == 409
     set_confirmed_at(client, car_id, now_ist() - timedelta(days=100))
     client.post("/rebuild", headers=auth)
     overdue = steady_of(client, auth, car_id)
     assert overdue["review_state"] == "overdue" and overdue["applying"] is False
-    reviewed = client.post(f"/vehicles/{car_id}/steady-ratio/review", headers=auth)
+    reviewed = client.post(f"/vehicles/{car_id}/steady-ratio/review", json={"note": "checked"}, headers=auth)
     assert reviewed.status_code == 200
     body = reviewed.json()
     assert body["review_state"] == "ok" and body["applying"] is True and body["lapsed_at"] is None
     assert body["reviewed_at"] is not None and body["confirmed_ratio"] == overdue["confirmed_ratio"]
     assert all(r["steady_ratio"] == body["confirmed_ratio"] for r in days_of(client, auth, car_id))
     other = make_owner(client, "B Cabs", "token-b")
-    assert client.post(f"/vehicles/{car_id}/steady-ratio/review", headers=other).status_code == 404
+    assert client.post(f"/vehicles/{car_id}/steady-ratio/review", json={"note": "checked"}, headers=other).status_code == 404
 
 
 def test_k2_review_of_an_outside_band_ratio_is_refused(client, auth):
@@ -109,7 +109,7 @@ def test_k2_review_of_an_outside_band_ratio_is_refused(client, auth):
         add_days(s, owner, car, [80.0] * 25, start=START + timedelta(days=27), first=3700.0, baseline=False)
         s.commit()
     client.post("/rebuild", headers=auth)
-    refused = client.post(f"/vehicles/{car_id}/steady-ratio/review", headers=auth)
+    refused = client.post(f"/vehicles/{car_id}/steady-ratio/review", json={"note": "checked"}, headers=auth)
     assert refused.status_code == 409
     assert refused.json()["detail"] == "the ratio moved: confirm the new figure or remove the old one"
 
@@ -127,7 +127,7 @@ def test_k2_outside_band_is_immediate_and_sticky_until_the_owner_confirms(client
     assert body["review_state"] == "outside_band" and body["applying"] is False
     assert body["lapse_reason"] == "outside_band" and body["lapsed_at"] is not None
     assert body["status"] == "changed" and body["proposed_ratio"] is None
-    refused = client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
+    refused = client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     assert refused.status_code == 409
     assert refused.json()["detail"] == "no proposal to confirm: remove the old figure"
     with client.session_factory() as s:
@@ -142,7 +142,7 @@ def test_k2_outside_band_is_immediate_and_sticky_until_the_owner_confirms(client
     assert body["status"] == "confirmed" and abs(body["proposed_ratio"] - confirmed_ratio) < 0.02
     assert body["review_state"] == "outside_band" and body["applying"] is False
     assert all(r["steady_ratio"] is None for r in days_of(client, auth, car_id))
-    replaced = client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth).json()
+    replaced = client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth).json()
     assert replaced["review_state"] == "ok" and replaced["applying"] is True
     assert replaced["lapsed_at"] is None and replaced["lapse_reason"] is None
     assert all(r["steady_ratio"] is not None for r in days_of(client, auth, car_id))

@@ -139,22 +139,54 @@ def add_waiting(session: Session, owner_id: int, checks: dict, as_of: date) -> N
         row["keeps"] = {"rows": row["rows_held"]}
 
 
+ITEM_ORDER = (
+    ("trip", "implausible_trips", "vehicle_id", "trip", "trips"),
+    ("odometer_reading", "odometer_readings_held", "vehicle_id", "odometer reading", "odometer readings"),
+    ("fill", "fills_held", "vehicle_id", "fill", "fills"),
+    ("registration_match", "registration_matches_held", "candidate_vehicle_id", "registration match", "registration matches"),
+)
+
+
+def _days_text(days: int) -> str:
+    return f"{days} day" if days == 1 else f"{days} days"
+
+
+def not_fully_checked_text(items: list) -> str:
+    names = {kind: (one, many) for kind, _, _, one, many in ITEM_ORDER}
+    parts = []
+    for item in items:
+        one, many = names[item["kind"]]
+        noun = one if item["count"] == 1 else many
+        parts.append(f"{item['count']} {noun} held for {_days_text(item['oldest_waiting_days'])}")
+    return "not fully checked: " + "; ".join(parts)
+
+
 def not_fully_checked(checks: dict, vehicles: list, age_days: int) -> dict:
     registrations = {v.id: v.registration for v in vehicles}
     oldest = {}
-    for key, column in (
-        ("implausible_trips", "vehicle_id"),
-        ("odometer_readings_held", "vehicle_id"),
-        ("fills_held", "vehicle_id"),
-        ("registration_matches_held", "candidate_vehicle_id"),
-    ):
+    grouped = {}
+    for kind, key, column, _, _ in ITEM_ORDER:
         for row in checks[key]:
             days = row["waiting_days"]
             if days is not None and days > age_days:
                 vehicle_id = row[column]
                 oldest[vehicle_id] = max(days, oldest.get(vehicle_id, 0))
-    cars = [
-        {"vehicle_id": i, "registration": registrations.get(i, ""), "oldest_waiting_days": oldest[i]}
-        for i in sorted(oldest, key=lambda i: (registrations.get(i, ""), i))
-    ]
+                entry = grouped.setdefault(vehicle_id, {}).setdefault(
+                    kind, {"kind": kind, "count": 0, "oldest_waiting_days": 0}
+                )
+                entry["count"] += 1
+                entry["oldest_waiting_days"] = max(entry["oldest_waiting_days"], days)
+    order = [kind for kind, _, _, _, _ in ITEM_ORDER]
+    cars = []
+    for i in sorted(oldest, key=lambda i: (registrations.get(i, ""), i)):
+        items = [grouped[i][k] for k in order if k in grouped[i]]
+        cars.append(
+            {
+                "vehicle_id": i,
+                "registration": registrations.get(i, ""),
+                "oldest_waiting_days": oldest[i],
+                "items": items,
+                "text": not_fully_checked_text(items),
+            }
+        )
     return {"count": len(cars), "cars": cars}

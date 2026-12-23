@@ -31,6 +31,8 @@ class UploadTally:
     conflicts: int = 0
     matched: int = 0
     held: int = 0
+    not_counted: int = 0
+    not_counted_rows: list = field(default_factory=list)
     new_matches: list = field(default_factory=list)
     issues: list = field(default_factory=list)
     vehicle_ids: set = field(default_factory=set)
@@ -61,7 +63,7 @@ class UploadTally:
 
 
 def build_report(upload, kind: str, tally: UploadTally, dates_read=None) -> dict:
-    return {
+    report = {
         "upload_id": upload.id,
         "kind": kind,
         "rows_total": tally.total,
@@ -82,3 +84,7 @@ def build_report(upload, kind: str, tally: UploadTally, dates_read=None) -> dict
         "rebuild_state": upload.rebuild_state,
         "rebuild_message": REBUILD_FAILED_MESSAGE if upload.rebuild_state == "failed" else None,
     }
+    if kind == "energy":
+        report["rows_not_counted"] = tally.not_counted
+        report["status_column"] = upload.status_column
+    return report

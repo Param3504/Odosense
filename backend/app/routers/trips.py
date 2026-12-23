@@ -1,13 +1,14 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import current_owner
 from app.db import get_session
 from app.models import GpsTrip, Owner, TripResult, TripReview
+from app.notes import require_note
 from app.services import decisions
 from app.services.rebuild import rebuild
 from app.timeutil import now_ist
@@ -18,6 +19,12 @@ router = APIRouter()
 class TripReviewBody(BaseModel):
     status: Literal["confirmed", "excluded"]
     note: str | None = None
+
+    @model_validator(mode="after")
+    def excluded_needs_a_note(self):
+        if self.status == "excluded":
+            self.note = require_note(self.note or "")
+        return self
 
 
 @router.post("/trips/{trip_id}/review")

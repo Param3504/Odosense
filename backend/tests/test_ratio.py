@@ -328,13 +328,13 @@ def test_confirmation_applies_the_ratio_and_withdraws_the_old_flag(client, auth)
 def test_confirm_without_a_proposal_is_409_and_delete_without_one_is_404(client, auth):
     car_id = api_car(client, [88.0] * 10)
     assert client.get(f"/vehicles/{car_id}/steady-ratio", headers=auth).json()["status"] == "insufficient"
-    assert client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth).status_code == 409
+    assert client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth).status_code == 409
     assert client.delete(f"/vehicles/{car_id}/steady-ratio", headers=auth).status_code == 404
 
 
 def test_flag_text_says_a_ratio_is_applied(client, auth):
     car_id = api_car(client, noisy(27))
-    client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
+    client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     with client.session_factory() as s:
         owner = s.scalars(select(Owner)).one()
         car = s.get(Vehicle, car_id)
@@ -347,7 +347,7 @@ def test_flag_text_says_a_ratio_is_applied(client, auth):
 
 def test_a_leak_on_top_of_the_ratio_is_a_gap_on_the_extra_only(client, auth):
     car_id = api_car(client, noisy(27))
-    client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
+    client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     with client.session_factory() as s:
         owner = s.scalars(select(Owner)).one()
         car = s.get(Vehicle, car_id)
@@ -363,7 +363,7 @@ def test_a_leak_on_top_of_the_ratio_is_a_gap_on_the_extra_only(client, auth):
 
 def test_a_changed_ratio_is_reported_and_the_confirmed_one_stops_applying(client, auth):
     car_id = api_car(client, noisy(27), start=EARLY)
-    client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
+    client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     with client.session_factory() as s:
         owner = s.scalars(select(Owner)).one()
         car = s.get(Vehicle, car_id)
@@ -376,7 +376,7 @@ def test_a_changed_ratio_is_reported_and_the_confirmed_one_stops_applying(client
     assert body["applying"] is False and body["review_state"] == "outside_band"
     rows = days_of(client, auth, car_id)
     assert all(r["steady_ratio"] is None for r in rows)
-    assert client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth).json()["status"] == "confirmed"
+    assert client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth).json()["status"] == "confirmed"
 
 
 def test_honest_seven_percent_car_is_flagged_by_the_cumulative_rule_until_confirmed(client, auth):
@@ -384,7 +384,7 @@ def test_honest_seven_percent_car_is_flagged_by_the_cumulative_rule_until_confir
     kinds = {f["kind"] for f in client.get("/flags", params={"vehicle_id": car_id}, headers=auth).json()}
     assert "distance_cumulative" in kinds
     assert client.get(f"/vehicles/{car_id}/steady-ratio", headers=auth).json()["status"] == "proposed"
-    client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
+    client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     flags = client.get("/flags", params={"vehicle_id": car_id}, headers=auth).json()
     assert flags and all(f["status"] == "withdrawn" for f in flags)
 
@@ -393,7 +393,7 @@ def test_a_drip_car_whose_own_seven_percent_is_confirmed_is_hidden(client, auth)
     car_id = api_car(client, [112.0] * 27, per_day=120.0)
     kinds = {f["kind"] for f in client.get("/flags", params={"vehicle_id": car_id}, headers=auth).json()}
     assert "distance_cumulative" in kinds
-    assert client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth).status_code == 200
+    assert client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth).status_code == 200
     flags = client.get("/flags", params={"vehicle_id": car_id}, headers=auth).json()
     assert all(f["status"] == "withdrawn" for f in flags)
     assert all(r["state"] == "ok" for r in days_of(client, auth, car_id))
@@ -411,18 +411,19 @@ def test_tolerance_is_the_larger_of_the_floor_and_the_share():
 def test_ratio_endpoints_are_owner_scoped(client, auth):
     car_id = api_car(client, noisy(27))
     other = make_owner(client, "B Cabs", "token-b")
-    for call in (client.get, client.post, client.delete):
+    for call in (client.get, client.delete):
         assert call(f"/vehicles/{car_id}/steady-ratio", headers=other).status_code == 404
+    assert client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=other).status_code == 404
     b_car = api_car(client, noisy(27), registration="KA02BB0001", owner_name="B Cabs")
     before = [(r["day"], r["state"], r["steady_ratio"]) for r in days_of(client, auth, car_id)]
-    assert client.post(f"/vehicles/{b_car}/steady-ratio", headers=other).status_code == 200
+    assert client.post(f"/vehicles/{b_car}/steady-ratio", json={"note": "checked"}, headers=other).status_code == 200
     after = [(r["day"], r["state"], r["steady_ratio"]) for r in days_of(client, auth, car_id)]
     assert before == after and all(item[2] is None for item in after)
 
 
 def test_two_rebuilds_with_a_confirmation_give_identical_rows(client, auth):
     car_id = api_car(client, noisy(27))
-    client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
+    client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     first = days_of(client, auth, car_id)
     client.post("/rebuild", headers=auth)
     second = days_of(client, auth, car_id)
@@ -473,13 +474,13 @@ def test_i2_ignored_km_a_week_is_shown_before_and_after_confirming(client, auth)
     assert before["proposed_ignored_km_week"] == 84.0 and before["ignored_km_week"] is None
     assert before["review_state"] == "none" and before["reviewed_at"] is None
     assert client.post(f"/vehicles/{car_id}/steady-ratio", json={"ratio": 0.5}, headers=auth).status_code == 422
-    after = client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth).json()
+    after = client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth).json()
     assert after["ignored_km_week"] == 84.0 and after["review_state"] == "ok"
 
 
 def test_i2_review_becomes_due_at_the_review_days_and_the_ratio_still_applies(client, auth):
     car_id = api_car(client, noisy(27))
-    client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
+    client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     confirmed = datetime(2026, 12, 1, 9)
     set_confirmed_at(client, car_id, confirmed)
     rebuild_at(client, car_id, confirmed + timedelta(days=60) - timedelta(minutes=1))
@@ -497,8 +498,8 @@ def test_i2_review_becomes_due_at_the_review_days_and_the_ratio_still_applies(cl
 
 def test_i2_a_review_resets_the_clock_and_changes_no_number(client, auth):
     car_id = api_car(client, noisy(27))
-    client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
-    assert client.post(f"/vehicles/{car_id}/steady-ratio/review", headers=auth).status_code == 409
+    client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
+    assert client.post(f"/vehicles/{car_id}/steady-ratio/review", json={"note": "checked"}, headers=auth).status_code == 409
     set_confirmed_at(client, car_id, now_ist() - timedelta(days=65))
     client.post("/rebuild", headers=auth)
     due = steady_of(client, auth, car_id)
@@ -508,14 +509,14 @@ def test_i2_a_review_resets_the_clock_and_changes_no_number(client, auth):
     body = reviewed.json()
     assert body["review_state"] == "ok" and body["reviewed_at"] is not None
     assert body["confirmed_ratio"] == due["confirmed_ratio"] and body["ignored_km_week"] == due["ignored_km_week"]
-    assert client.post(f"/vehicles/{car_id}/steady-ratio/review", headers=auth).status_code == 409
+    assert client.post(f"/vehicles/{car_id}/steady-ratio/review", json={"note": "checked"}, headers=auth).status_code == 409
     other = make_owner(client, "B Cabs", "token-b")
-    assert client.post(f"/vehicles/{car_id}/steady-ratio/review", headers=other).status_code == 404
+    assert client.post(f"/vehicles/{car_id}/steady-ratio/review", json={"note": "checked"}, headers=other).status_code == 404
 
 
 def test_i2_a_moved_ratio_is_outside_the_band_at_once(client, auth):
     car_id = api_car(client, noisy(27), start=EARLY)
-    client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
+    client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     with client.session_factory() as s:
         owner = s.scalars(select(Owner)).one()
         car = s.get(Vehicle, car_id)
@@ -523,11 +524,11 @@ def test_i2_a_moved_ratio_is_outside_the_band_at_once(client, auth):
         s.commit()
     client.post("/rebuild", headers=auth)
     assert steady_of(client, auth, car_id)["review_state"] == "outside_band"
-    refused = client.post(f"/vehicles/{car_id}/steady-ratio/review", headers=auth)
+    refused = client.post(f"/vehicles/{car_id}/steady-ratio/review", json={"note": "checked"}, headers=auth)
     assert refused.status_code == 409
     assert refused.json()["detail"] == "the ratio moved: confirm the new figure or remove the old one"
     assert client.get("/fleet/report", headers=auth).json()["checks"]["ratio_reviews_due"] == [car_id]
-    confirmed = client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth).json()
+    confirmed = client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth).json()
     assert confirmed["status"] == "confirmed" and confirmed["review_state"] == "ok"
     removed = client.delete(f"/vehicles/{car_id}/steady-ratio", headers=auth).json()
     assert removed["review_state"] == "none" and removed["ignored_km_week"] is None
@@ -535,7 +536,7 @@ def test_i2_a_moved_ratio_is_outside_the_band_at_once(client, auth):
 
 def test_i2_a_proposal_that_is_no_longer_offered_is_outside_the_band(client, auth):
     car_id = api_car(client, noisy(27), start=EARLY)
-    client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
+    client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     with client.session_factory() as s:
         owner = s.scalars(select(Owner)).one()
         car = s.get(Vehicle, car_id)
@@ -552,7 +553,7 @@ def test_i2_flag_text_states_the_km_a_week_taken_off_and_a_due_review(client, au
     from test_flagging import fact_numbers, numbers
 
     car_id = api_car(client, noisy(27))
-    client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
+    client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     with client.session_factory() as s:
         owner = s.scalars(select(Owner)).one()
         car = s.get(Vehicle, car_id)
@@ -591,7 +592,7 @@ def test_i2_the_two_new_settings_have_ranges(client, auth):
 
 def test_i2_two_rebuilds_give_the_same_review_figures(client, auth):
     car_id = api_car(client, noisy(27))
-    client.post(f"/vehicles/{car_id}/steady-ratio", headers=auth)
+    client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     first = steady_of(client, auth, car_id)
     client.post("/rebuild", headers=auth)
     assert steady_of(client, auth, car_id) == first

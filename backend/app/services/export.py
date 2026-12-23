@@ -48,6 +48,8 @@ COLUMNS = (
 
 ALL_CARS = "all cars"
 
+HEADERS = {"days_judged": "days_judged (days judged as part of a longer reading are not in this column)"}
+
 
 def _figure(value):
     return NOT_JUDGED if value is None else value
@@ -160,7 +162,7 @@ def _safe(value):
 def to_csv(summary: dict) -> bytes:
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer, fieldnames=COLUMNS, restval="", lineterminator="\r\n")
-    writer.writeheader()
+    csv.writer(buffer, lineterminator="\r\n").writerow([HEADERS.get(c, c) for c in COLUMNS])
     for row in summary_to_rows(summary):
         writer.writerow({k: _safe(v) for k, v in row.items()})
     return ("\ufeff" + buffer.getvalue()).encode("utf-8")

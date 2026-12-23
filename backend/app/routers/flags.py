@@ -9,13 +9,15 @@ from app.auth import current_owner
 from app.db import get_session
 from app.engine.explain import held_check_text
 from app.models import DailyReconciliation, Flag, FleetNotice, Owner, Vehicle
+from app.config import load_settings
 from app.services import decisions
+from app.services.checked import checked_figure, figure_unit, since_check_row
 from app.timeutil import now_ist
 
 router = APIRouter()
 
 
-def shape_flag(flag: Flag, registration: str, detail: bool = False) -> dict:
+def shape_flag(flag: Flag, registration: str, detail: bool = False, settings=None) -> dict:
     energy = None
     if flag.unexplained_energy is not None:
         energy = {"value": flag.unexplained_energy, "unit": flag.energy_unit}
@@ -41,6 +43,8 @@ def shape_flag(flag: Flag, registration: str, detail: bool = False) -> dict:
         "checked_at": flag.checked_at.isoformat() if flag.checked_at else None,
         "checked_note": flag.checked_note,
     }
+    if settings is not None:
+        shaped["since_check"] = since_check_row(flag, settings)
     if flag.estimated_value is not None:
         shaped.update(
             estimated_value=flag.estimated_value,
@@ -96,7 +100,10 @@ def list_flags(
         query = query.where(Flag.first_as_of <= to)
     query = query.order_by(Flag.last_as_of.desc(), Flag.id.desc())
     registrations = _registrations(session, owner.id)
-    return [shape_flag(f, registrations.get(f.vehicle_id, "")) for f in session.scalars(query)]
+    settings = load_settings(session, owner.id)
+    return [
+        shape_flag(f, registrations.get(f.vehicle_id, ""), settings=settings) for f in session.scalars(query)
+    ]
 
 
 def owned_flag(session: Session, owner: Owner, flag_id: int) -> Flag:
@@ -116,7 +123,9 @@ def get_flag(
 ):
     flag = owned_flag(session, owner, flag_id)
     registrations = _registrations(session, owner.id)
-    return shape_flag(flag, registrations.get(flag.vehicle_id, ""), detail=True)
+    return shape_flag(
+        flag, registrations.get(flag.vehicle_id, ""), detail=True, settings=load_settings(session, owner.id)
+    )
 
 
 class CheckBody(BaseModel):
@@ -141,6 +150,8 @@ def check_flag(
     flag.checked_through = flag.last_as_of
     flag.checked_unexplained_km = flag.unexplained_km
     flag.checked_unexplained_energy = flag.unexplained_energy
+    flag.since_check_value = 0.0 if checked_figure(flag) is not None else None
+    flag.since_check_unit = figure_unit(flag) if checked_figure(flag) is not None else None
     decisions.record(
         session,
         owner.id,
@@ -161,7 +172,9 @@ def check_flag(
     )
     session.commit()
     registrations = _registrations(session, owner.id)
-    return shape_flag(flag, registrations.get(flag.vehicle_id, ""), detail=True)
+    return shape_flag(
+        flag, registrations.get(flag.vehicle_id, ""), detail=True, settings=load_settings(session, owner.id)
+    )
 
 
 def _car_checks(notice: FleetNotice, registrations: dict) -> list:

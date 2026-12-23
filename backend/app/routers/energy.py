@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,6 +17,7 @@ from app.models import (
     EnergyEventTimeReview,
     Owner,
 )
+from app.notes import require_note
 from app.services import decisions
 from app.services.rebuild import rebuild
 from app.timeutil import now_ist, to_ist
@@ -28,6 +29,12 @@ class ReviewBody(BaseModel):
     status: Literal["confirmed", "corrected", "excluded"]
     corrected_quantity: float | None = Field(default=None, gt=0)
     note: str | None = None
+
+    @model_validator(mode="after")
+    def excluded_needs_a_note(self):
+        if self.status == "excluded":
+            self.note = require_note(self.note or "")
+        return self
 
 
 @router.post("/energy-events/{event_id}/review")

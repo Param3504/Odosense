@@ -18,6 +18,8 @@ from app.engine.explain import (
     fill_inside_trip_text,
     implausible_trip_text,
     reading_held_text,
+    trip_meter_reading_text,
+    trip_meter_text,
     registration_match_text,
     standby_note_text,
     steady_line,
@@ -30,6 +32,7 @@ from app.models import (
     EnergyEvent,
     EnergyEventResult,
     EnergyEventReview,
+    EnergyNotCounted,
     EnergyPrice,
     EnergyWindow,
     Flag,
@@ -48,6 +51,14 @@ from app.models import (
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
 from app.services import decisions
+from app.services.checked import (
+    building_rows,
+    checked_times,
+    energy_status_message,
+    not_counted_text,
+    open_checked_flags,
+    since_check_row,
+)
 from app.services.holds import add_waiting, not_fully_checked
 from app.services.resolution import resolution_effect, usual_figures
 from app.timeutil import ist_day, now_ist
@@ -152,7 +163,7 @@ def _evidence(session: Session, flag: Flag) -> dict:
     }
 
 
-def _flag_row(session: Session, flag: Flag, priced: bool = False) -> dict:
+def _flag_row(session: Session, flag: Flag, priced: bool = False, settings=None) -> dict:
     row = {
         "id": flag.id,
         "kind": flag.kind,
@@ -172,6 +183,7 @@ def _flag_row(session: Session, flag: Flag, priced: bool = False) -> dict:
         "checked_note": flag.checked_note,
         "checked_through": flag.checked_through.isoformat() if flag.checked_through else None,
     }
+    row["since_check"] = since_check_row(flag, settings) if flag.checked_at is not None else None
     if priced:
         row["estimated_value"] = flag.estimated_value
         row["value_currency"] = flag.value_currency
@@ -395,10 +407,49 @@ def _readings_held(session: Session, owner: Owner, vehicles: list) -> list:
             "next_recorded_at": r.next_recorded_at.isoformat() if r.next_recorded_at else None,
             "previous_gps_km": r.previous_gps_km,
             "next_gps_km": r.next_gps_km,
+            "hold_reason": r.hold_reason or "wrong_reading",
+            "level_km": r.level_km,
         }
-        row["text"] = reading_held_text(row)
+        row["text"] = (
+            trip_meter_reading_text(row) if row["hold_reason"] == "trip_meter" else reading_held_text(row)
+        )
         held.append(row)
     return held
+
+
+def _trip_meter(readings_held: list) -> list:
+    grouped = {}
+    for r in readings_held:
+        if r["hold_reason"] == "trip_meter":
+            grouped.setdefault(r["vehicle_id"], []).append(r)
+    notes = []
+    for vehicle_id, rows in sorted(grouped.items()):
+        waits = [r["waiting_days"] for r in rows if r.get("waiting_days") is not None]
+        note = {
+            "vehicle_id": vehicle_id,
+            "registration": rows[0]["registration"],
+            "count": len(rows),
+            "level_km": rows[0]["level_km"],
+            "dates": [r["recorded_at"][:10] for r in rows],
+            "readings": [
+                {
+                    "odometer_reading_id": r["reading_id"],
+                    "reading_km": r["reading_km"],
+                    "recorded_at": r["recorded_at"],
+                }
+                for r in rows
+            ],
+            "waiting_days": max(waits) if waits else None,
+        }
+        note["text"] = trip_meter_text(
+            {
+                **note,
+                "low_km": min(r["reading_km"] for r in rows),
+                "high_km": max(r["reading_km"] for r in rows),
+            }
+        )
+        notes.append(note)
+    return notes
 
 
 RESOLUTION_STEPS_KM = (100, 10, 5)
@@ -613,6 +664,35 @@ WAITING_KINDS = (
 )
 
 
+def _energy_status(session: Session, owner: Owner, vehicles: list) -> dict:
+    seen, message = energy_status_message(session, owner.id)
+    registrations = {v.id: v.registration for v in vehicles}
+    rows = session.scalars(
+        select(EnergyNotCounted)
+        .where(EnergyNotCounted.owner_id == owner.id)
+        .order_by(EnergyNotCounted.occurred_at.desc(), EnergyNotCounted.id.desc())
+    )
+    return {
+        "status_column_seen": seen,
+        "message": message,
+        "not_counted": [
+            {
+                "id": r.id,
+                "vehicle_id": r.vehicle_id,
+                "registration": registrations.get(r.vehicle_id, ""),
+                "occurred_at": r.occurred_at.isoformat(),
+                "event_type": r.event_type,
+                "quantity": r.quantity,
+                "unit": r.unit,
+                "status": r.status,
+                "source": r.source,
+                "text": not_counted_text(r),
+            }
+            for r in rows
+        ],
+    }
+
+
 def _recent_uploads(session: Session, owner: Owner) -> list:
     rows = session.scalars(
         select(Upload)
@@ -768,7 +848,9 @@ def _report_lag(session: Session, owner: Owner) -> dict:
     }
 
 
-def _decisions_headline(session: Session, owner: Owner, vehicles: list, start: date, end: date) -> dict:
+def _decisions_headline(session: Session, owner: Owner, vehicles: list, today: date) -> dict:
+    start = today - timedelta(days=6)
+    end = today
     registrations = {v.id: v.registration for v in vehicles}
     grouped = decisions.by_car(decisions.entries_between(session, owner.id, start, end))
     cars = [
@@ -779,6 +861,8 @@ def _decisions_headline(session: Session, owner: Owner, vehicles: list, start: d
     return {
         "week_count": total["count"],
         "leaving_evidence_out": total["leaving_evidence_out"],
+        "from": start.isoformat(),
+        "to": end.isoformat(),
         "cars": cars,
     }
 
@@ -830,6 +914,7 @@ def fleet_report(
             "event_odometer": [],
             "ev_levels_missing": _ev_levels_missing(session, owner, vehicles),
             "odometer_readings_held": _readings_held(session, owner, vehicles),
+            "odometer_trip_meter": [],
             "fill_inside_trip": _fill_inside_trip(session, owner, vehicles),
             "fuel_type_unchecked": _fuel_type_unchecked(session, owner, vehicles),
             "standby_notes": [],
@@ -837,6 +922,7 @@ def fleet_report(
             "fills_held": _fills_held(session, owner, vehicles),
             "registration_matches_held": _registration_matches_held(session, owner),
             "recent_uploads": _recent_uploads(session, owner),
+            "energy_status": _energy_status(session, owner, vehicles),
             "odometer_resolution": _odometer_resolution(
                 session,
                 owner,
@@ -859,12 +945,14 @@ def fleet_report(
             "long_running_watch": [],
             "held_odometer_high": _named([]),
             "readings_held": _named([]),
+            "odometer_trip_meter": _named([]),
             "standby_notes": _named([]),
             "trips_undecided": _named([]),
             "waiting_for_you": {"total": 0, "items": []},
             "not_fully_checked": {"count": 0, "cars": []},
             "standing_notices": 0,
-            "decisions": {"week_count": 0, "leaving_evidence_out": 0, "cars": []},
+            "decisions": {"week_count": 0, "leaving_evidence_out": 0, "from": None, "to": None, "cars": []},
+            "checked_building": {"count": 0, "cars": []},
             "estimated_value_total": None,
         },
         "cars": [],
@@ -873,9 +961,16 @@ def fleet_report(
     }
     today = date.fromisoformat(freshness["as_of"])
     age_days = int(settings.hold_age_days)
+    base["headline"]["decisions"] = _decisions_headline(session, owner, vehicles, today)
+    building = building_rows(
+        open_checked_flags(session, owner.id), {v.id: v.registration for v in vehicles}, settings
+    )
+    base["headline"]["checked_building"] = {"count": len(building), "cars": building}
     if end is None:
         base["headline"]["waiting_for_you"] = _waiting_for_you(base["checks"])
         add_waiting(session, owner.id, base["checks"], today)
+        base["checks"]["odometer_trip_meter"] = _trip_meter(base["checks"]["odometer_readings_held"])
+        base["headline"]["odometer_trip_meter"] = _named(base["checks"]["odometer_trip_meter"])
         base["headline"]["not_fully_checked"] = not_fully_checked(base["checks"], vehicles, age_days)
         return base
     start = end - timedelta(days=6)
@@ -990,9 +1085,9 @@ def fleet_report(
                 "energy_type": vehicle.energy_type,
                 "retired_on": vehicle.retired_on.isoformat() if vehicle.retired_on else None,
                 "flagged": bool(own),
-                "flags": [_flag_row(session, f, priced) for f in own],
-                "held": [_flag_row(session, f, priced) for f in held],
-                "watch": [_flag_row(session, f, priced) for f in watch],
+                "flags": [_flag_row(session, f, priced, settings) for f in own],
+                "held": [_flag_row(session, f, priced, settings) for f in held],
+                "watch": [_flag_row(session, f, priced, settings) for f in watch],
                 "withdrawn": [_withdrawn_row(session, f) for f in withdrawn],
                 "unexplained_km": round(sum(km_items), 1) if km_items else None,
                 "unexplained_energy": _energy_total(own),
@@ -1014,6 +1109,7 @@ def fleet_report(
                 "trips_undecided": sum(
                     1 for n in base["checks"]["implausible_trips"] if n["vehicle_id"] == vehicle.id
                 ),
+                "checked_times": checked_times(session, owner.id, vehicle.id, today, settings),
                 "days_of_data": days_of_data.get(vehicle.id, 0),
                 "learning": days_of_data.get(vehicle.id, 0) < learning_days,
                 "learning_text": (
@@ -1095,9 +1191,10 @@ def fleet_report(
     }
     base["headline"]["waiting_for_you"] = _waiting_for_you(base["checks"])
     add_waiting(session, owner.id, base["checks"], today)
+    base["checks"]["odometer_trip_meter"] = _trip_meter(base["checks"]["odometer_readings_held"])
+    base["headline"]["odometer_trip_meter"] = _named(base["checks"]["odometer_trip_meter"])
     base["headline"]["not_fully_checked"] = not_fully_checked(base["checks"], vehicles, age_days)
     base["headline"]["standing_notices"] = sum(1 for n in base["notices"] if n["standing"])
-    base["headline"]["decisions"] = _decisions_headline(session, owner, vehicles, start, end)
     base["cars_flagged"] = sum(1 for c in cars if c["flagged"])
     base["cars_watched"] = sum(1 for c in cars if c["watch"] and not c["flagged"])
     return base

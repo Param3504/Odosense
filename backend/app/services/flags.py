@@ -34,6 +34,7 @@ from app.models import (
     Vehicle,
     VehicleEvent,
 )
+from app.services.checked import checked_figure, figure_unit
 
 FROZEN_TEXT = (
     " This flag was checked and has since grown, so it is frozen as it was:"
@@ -295,12 +296,6 @@ def _unit_of(flag):
     return flag.energy_unit
 
 
-def _checked_figure(flag):
-    if flag.checked_unexplained_energy is not None:
-        return flag.checked_unexplained_energy
-    return flag.checked_unexplained_km
-
-
 def _match(
     session, owner_id, vehicle, episodes, results, settings, now, reason, change_note, diff, valuer=None
 ):
@@ -388,7 +383,7 @@ def _match(
             diff["added"].append(_snapshot(record))
             continue
         if flag.checked_at is not None and flag.checked_through is not None and episode["figures"]:
-            checked = _checked_figure(flag)
+            checked = checked_figure(flag)
             after = figure_after(episode, flag.checked_through)
             if checked is not None and after >= growth_threshold(
                 episode["kind"], checked, settings, _unit_of(flag)
@@ -419,6 +414,14 @@ def _match(
                     diff["added"].append(_snapshot(record))
                     diff["changed"].append(_snapshot(flag))
                     continue
+        if flag.checked_at is not None and flag.status == "open" and values["status"] == "open":
+            checked = checked_figure(flag)
+            if checked is not None and episode["figures"] and flag.checked_through is not None:
+                flag.since_check_value = round(figure_after(episode, flag.checked_through), 2)
+                flag.since_check_unit = figure_unit(flag)
+            else:
+                flag.since_check_value = None
+                flag.since_check_unit = None
         changed = any(getattr(flag, key) != values[key] for key in COMPARED)
         if changed:
             before = _snapshot(flag)

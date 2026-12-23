@@ -10,6 +10,7 @@ from app.engine.distance import (
     reading_resolution,
     reset_times,
 )
+from app.engine.tripmeter import Point, find_trip_meter
 
 
 @dataclass(frozen=True)
@@ -63,12 +64,24 @@ def check_readings(readings, trips, sources, events, vehicle, settings, reviews=
     grouped = _group_trips(trips)
     source_map = {s.name: s for s in sources}
     resets = reset_times(events)
-    ordered = sorted((r for r in readings if r.source == series), key=lambda r: r.recorded_at)
-    figures = []
-    for reading in ordered:
+    full = sorted((r for r in readings if r.source == series), key=lambda r: r.recorded_at)
+    full_figures = []
+    for reading in full:
         review = decided.get(reading.id)
         corrected = review is not None and review.status == "corrected" and review.corrected_km is not None
-        figures.append(review.corrected_km if corrected else reading.reading_km)
+        full_figures.append(review.corrected_km if corrected else reading.reading_km)
+    meter = {
+        h["id"]: h["level_km"]
+        for h in find_trip_meter(
+            [Point(r.id, r.recorded_at, r.reading_km, km, r.id in decided) for r, km in zip(full, full_figures)],
+            resets,
+            vehicle,
+            settings,
+        )
+    }
+    kept = [(r, km) for r, km in zip(full, full_figures) if r.id not in meter]
+    ordered = [r for r, _ in kept]
+    figures = [km for _, km in kept]
     points = [(r.recorded_at, km) for r, km in zip(ordered, figures)]
 
     def spans_around(i):
@@ -105,6 +118,8 @@ def check_readings(readings, trips, sources, events, vehicle, settings, reviews=
             "next_gps_km": None,
             "first_error_km": None,
             "second_error_km": None,
+            "hold_reason": "wrong_reading" if is_held else None,
+            "level_km": None,
             "recorded_at": reading.recorded_at,
         }
         if interior:
@@ -122,7 +137,32 @@ def check_readings(readings, trips, sources, events, vehicle, settings, reviews=
         if is_held:
             held_ids.add(reading.id)
         results.append(row)
-    corrected = {r.id: km for r, km in zip(ordered, figures) if km != r.reading_km}
+    for reading in full:
+        if reading.id not in meter:
+            continue
+        before = [p for p in points if p[0] < reading.recorded_at]
+        after = [p for p in points if p[0] > reading.recorded_at]
+        results.append(
+            {
+                "odometer_reading_id": reading.id,
+                "state": "held",
+                "reading_km": reading.reading_km,
+                "used_km": None,
+                "previous_km": before[-1][1] if before else None,
+                "next_km": after[0][1] if after else None,
+                "previous_recorded_at": before[-1][0] if before else None,
+                "next_recorded_at": after[0][0] if after else None,
+                "previous_gps_km": None,
+                "next_gps_km": None,
+                "first_error_km": None,
+                "second_error_km": None,
+                "hold_reason": "trip_meter",
+                "level_km": meter[reading.id],
+                "recorded_at": reading.recorded_at,
+            }
+        )
+        held_ids.add(reading.id)
+    corrected = {r.id: km for r, km in zip(full, full_figures) if km != r.reading_km}
     used = []
     for reading in readings:
         if reading.id in held_ids:

@@ -29,6 +29,10 @@ def parse(response):
     return list(csv.DictReader(io.StringIO(text[1:])))
 
 
+def column_by_prefix(row, prefix):
+    return next(v for k, v in row.items() if k.startswith(prefix))
+
+
 def fleet(client):
     ids = build(
         client,
@@ -110,7 +114,7 @@ def test_am1_every_figure_cell_equals_the_json_and_a_null_is_the_text_not_judged
         ):
             assert same(row[column], value), (column, row[column], value)
         assert int(row["days_with_rows"]) == car["days"]["with_rows"]
-        assert int(row["days_judged"]) == car["days"]["judged"]
+        assert int(column_by_prefix(row, "days_judged")) == car["days"]["judged"]
         assert int(row["days_not_judged"]) == car["days"]["not_judged"]
         assert same(row["on_gap_days_km"], d["split"]["on_gap_days"]["km"])
         assert same(row["within_tolerance_km"], d["split"]["within_tolerance"]["km"])

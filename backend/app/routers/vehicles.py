@@ -24,6 +24,7 @@ from app.models import (
     SteadyRatioConfirmation,
     Vehicle,
 )
+from app.notes import RequiredNote
 from app.services import decisions
 from app.services.rebuild import rebuild
 from app.services.resolution import resolution_effect
@@ -55,7 +56,7 @@ class RetireBody(BaseModel):
 class SteadyConfirm(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    note: str | None = Field(default=None, max_length=500)
+    note: RequiredNote
 
 
 def shape_steady(session: Session, vehicle: Vehicle) -> dict:
@@ -395,7 +396,7 @@ def get_steady_ratio(
 @router.post("/vehicles/{vehicle_id}/steady-ratio")
 def confirm_steady_ratio(
     vehicle_id: int,
-    body: SteadyConfirm | None = None,
+    body: SteadyConfirm,
     owner: Owner = Depends(current_owner),
     session: Session = Depends(get_session),
 ):
@@ -416,7 +417,7 @@ def confirm_steady_ratio(
     existing = session.scalars(
         select(SteadyRatioConfirmation).where(SteadyRatioConfirmation.vehicle_id == vehicle.id)
     ).first()
-    note = body.note if body else None
+    note = body.note
     if existing is None:
         session.add(
             SteadyRatioConfirmation(
@@ -489,7 +490,7 @@ def get_baseline(
 @router.post("/vehicles/{vehicle_id}/baseline/confirm")
 def confirm_baseline(
     vehicle_id: int,
-    body: SteadyConfirm | None = None,
+    body: SteadyConfirm,
     owner: Owner = Depends(current_owner),
     session: Session = Depends(get_session),
 ):
@@ -501,7 +502,7 @@ def confirm_baseline(
     existing = session.scalars(
         select(BaselineConfirmation).where(BaselineConfirmation.vehicle_id == vehicle.id)
     ).first()
-    note = body.note if body else None
+    note = body.note
     if existing is None:
         session.add(
             BaselineConfirmation(
@@ -569,7 +570,7 @@ def remove_baseline(
 @router.post("/vehicles/{vehicle_id}/steady-ratio/review")
 def review_steady_ratio(
     vehicle_id: int,
-    body: SteadyConfirm | None = None,
+    body: SteadyConfirm,
     owner: Owner = Depends(current_owner),
     session: Session = Depends(get_session),
 ):
@@ -591,6 +592,22 @@ def review_steady_ratio(
     confirmation.reviewed_at = now
     confirmation.lapsed_at = None
     confirmation.lapse_reason = None
+    decisions.record(
+        session,
+        owner.id,
+        vehicle.id,
+        "ratio_reviewed",
+        ("ratio", vehicle.id, None),
+        "reviewed",
+        body.note,
+        {
+            "ratio": confirmation.ratio,
+            "ratio_pct": round(confirmation.ratio * 100, 1),
+            "ignored_km_per_week": stored.ignored_km_week,
+        },
+        True,
+        now,
+    )
     session.commit()
     rebuild(
         session, owner.id, {vehicle.id}, None, now, "data_changed", change_note="steady ratio reviewed"

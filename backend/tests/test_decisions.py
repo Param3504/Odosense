@@ -60,7 +60,7 @@ def listing(client, auth, **params):
 def test_al1_excluding_a_412_km_trip_writes_one_entry_with_its_effect_and_the_week_counts_it(client, auth, clock):
     build(client, [("OOOOO", fast(km=412))])
     trip = trip_id_for(client, 412)
-    assert client.post(f"/trips/{trip}/review", json={"status": "excluded"}, headers=auth).status_code == 200
+    assert client.post(f"/trips/{trip}/review", json={"status": "excluded", "note": "checked"}, headers=auth).status_code == 200
     rows = log(client)
     assert len(rows) == 1
     entry = rows[0]
@@ -71,8 +71,8 @@ def test_al1_excluding_a_412_km_trip_writes_one_entry_with_its_effect_and_the_we
     body = listing(client, auth, start="2026-12-01", end="2026-12-31")
     text = body["cars"][0]["decisions"][0]["text"]
     assert text.startswith("Left out 412 km of trips on 2026-11-02 (trip 10:00 to 10:20; held 2026-11-02).")
-    assert text.endswith("No note given.")
-    headline = report(client, auth, end="2026-12-02")["headline"]["decisions"]
+    assert text.endswith("Note: checked")
+    headline = report(client, auth, end="2026-12-02", as_of="2026-12-02")["headline"]["decisions"]
     assert headline["week_count"] == 1 and headline["leaving_evidence_out"] == 1
     assert [c["count"] for c in headline["cars"]] == [1]
 
@@ -107,7 +107,7 @@ def exclude_a_trip(client, auth, clock, when=None):
     if when:
         clock.set(when)
     trip = trip_id_for(client, 412)
-    assert client.post(f"/trips/{trip}/review", json={"status": "excluded"}, headers=auth).status_code == 200
+    assert client.post(f"/trips/{trip}/review", json={"status": "excluded", "note": "checked"}, headers=auth).status_code == 200
 
 
 WRITE_ROUTES = {
@@ -120,7 +120,6 @@ WRITE_ROUTES = {
     ("DELETE", "/prices/{price_id}"),
     ("POST", "/vehicles/{vehicle_id}/retire"),
     ("DELETE", "/vehicles/{vehicle_id}/retire"),
-    ("POST", "/vehicles/{vehicle_id}/steady-ratio/review"),
 }
 
 
@@ -250,7 +249,7 @@ def test_al4_a_failed_log_write_rolls_the_decision_back(client, auth, monkeypatc
 
     monkeypatch.setattr(decisions, "record", broken)
     with pytest.raises(RuntimeError):
-        client.post(f"/trips/{trip}/review", json={"status": "excluded"}, headers=auth)
+        client.post(f"/trips/{trip}/review", json={"status": "excluded", "note": "checked"}, headers=auth)
     with client.session_factory() as s:
         assert s.scalar(select(func.count()).select_from(TripReview)) == 0
     assert log(client) == []
@@ -298,7 +297,8 @@ def test_al7_two_owners_see_only_their_own_and_a_foreign_car_is_404(client, auth
     assert client.get("/fleet/decisions", params={"vehicle_id": car_id}, headers=other).status_code == 404
     mine = listing(client, auth, start="2026-12-01", end="2026-12-31", vehicle_id=car_id)
     assert mine["totals"]["count"] == 1
-    assert report(client, other)["headline"]["decisions"] == {"week_count": 0, "leaving_evidence_out": 0, "cars": []}
+    theirs = report(client, other)["headline"]["decisions"]
+    assert (theirs["week_count"], theirs["leaving_evidence_out"], theirs["cars"]) == (0, 0, [])
 
 
 def test_al8_reads_write_nothing_and_no_key_says_driver(client, auth, clock):
@@ -324,11 +324,12 @@ def test_al_the_summary_counts_decisions_per_car_for_its_period(client, auth, cl
     exclude_a_trip(client, auth, clock, datetime(2026, 11, 5, 20))
     client.post(f"/trips/{trip_id_for(client, 412)}/review", json={"status": "confirmed", "note": "checked"}, headers=auth)
     cars = summary(client, auth)["cars"]
-    assert cars[0]["decisions"] == {"count": 2, "leaving_evidence_out": 1, "without_note": 1}
+    assert cars[0]["decisions"] == {"count": 2, "leaving_evidence_out": 1, "without_note": 0}
     october = summary(client, auth, start="2026-10-01", end="2026-10-31")["cars"]
     assert [c["decisions"]["count"] for c in october] == [0]
 
 
 def test_al_the_headline_is_zero_with_no_decisions(client, auth):
     build(client, ["OOO"])
-    assert report(client, auth)["headline"]["decisions"] == {"week_count": 0, "leaving_evidence_out": 0, "cars": []}
+    empty = report(client, auth)["headline"]["decisions"]
+    assert (empty["week_count"], empty["leaving_evidence_out"], empty["cars"]) == (0, 0, [])

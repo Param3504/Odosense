@@ -107,7 +107,7 @@ def test_ae2_keep_both_releases_it_for_good(client, auth):
 def test_ae2_leave_it_out_keeps_the_row_out_of_used_and_counts_it_as_held_in_recorded(client, auth):
     build(client, [("OOOOO", pair_under_capacity)])
     later = later_id(client)
-    ok = client.post(f"/energy-events/{later}/review", json={"status": "excluded"}, headers=auth)
+    ok = client.post(f"/energy-events/{later}/review", json={"status": "excluded", "note": "checked"}, headers=auth)
     assert ok.status_code == 200 and ok.json()["status"] == "excluded"
     assert results(client)[later] == (True, "left_out")
     body = report(client, auth)
@@ -128,10 +128,10 @@ def test_ae2_leaving_out_a_capacity_hold_is_refused_and_owners_are_apart(client,
 
     build(client, [("OOOO", big)])
     event_id = report(client, auth)["checks"]["fills_held"][0]["event_id"]
-    refused = client.post(f"/energy-events/{event_id}/review", json={"status": "excluded"}, headers=auth)
+    refused = client.post(f"/energy-events/{event_id}/review", json={"status": "excluded", "note": "checked"}, headers=auth)
     assert refused.status_code == 422
     other = make_owner(client, "B Cabs", "token-b")
-    theirs = client.post(f"/energy-events/{event_id}/review", json={"status": "excluded"}, headers=other)
+    theirs = client.post(f"/energy-events/{event_id}/review", json={"status": "excluded", "note": "checked"}, headers=other)
     assert theirs.status_code == 404
 
 

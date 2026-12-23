@@ -1,3 +1,21 @@
+from typing import Annotated
+
+from pydantic import AfterValidator
+
+NOTE_MAX = 500
+
+
+def require_note(value):
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError("a note is required: say why")
+    if len(stripped) > NOTE_MAX:
+        raise ValueError(f"the note must be at most {NOTE_MAX} characters")
+    return stripped
+
+
+RequiredNote = Annotated[str, AfterValidator(require_note)]
+
 NON_NOTE_KEYS = ()
 
 NOTE_REGISTER = (
@@ -7,6 +25,13 @@ NOTE_REGISTER = (
         "checks_key": "odometer_readings_held",
         "section": "Odometer readings held",
         "action": "keep, enter the right figure",
+    },
+    {
+        "kind": "odometer_trip_meter",
+        "edge_case": "EC-078",
+        "checks_key": "odometer_trip_meter",
+        "section": "Odometer looks like a trip meter",
+        "action": None,
     },
     {
         "kind": "implausible_trip",
@@ -107,6 +132,13 @@ NOTE_REGISTER = (
         "action": None,
     },
     {
+        "kind": "energy_status",
+        "edge_case": "EC-076",
+        "checks_key": "energy_status",
+        "section": "Checks, Not counted",
+        "action": None,
+    },
+    {
         "kind": "stale_feed",
         "edge_case": "EC-049",
         "checks_key": None,
@@ -138,7 +170,7 @@ NOTE_REGISTER = (
         "kind": "decisions_this_week",
         "edge_case": "EC-074",
         "checks_key": None,
-        "section": "Decisions this week, under the headline counts",
+        "section": "Decisions in the last 7 days, under the headline counts",
         "action": None,
     },
     {
@@ -146,6 +178,27 @@ NOTE_REGISTER = (
         "edge_case": "EC-074",
         "checks_key": None,
         "section": "Every car, Decisions",
+        "action": None,
+    },
+    {
+        "kind": "checked_building",
+        "edge_case": "EC-075",
+        "checks_key": None,
+        "section": "Checked, still building, under the headline counts",
+        "action": None,
+    },
+    {
+        "kind": "since_check",
+        "edge_case": "EC-075",
+        "checks_key": None,
+        "section": "Cars flagged, Held, Watch list (since the check)",
+        "action": None,
+    },
+    {
+        "kind": "checked_times",
+        "edge_case": "EC-075",
+        "checks_key": None,
+        "section": "Cars flagged, Every car (checked many times)",
         "action": None,
     },
     {

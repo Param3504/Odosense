@@ -8,6 +8,8 @@ from app.models import DecisionLog
 from app.services.holds import _odometer_km
 
 FAMILY = {"ratio_removed": "ratio_confirmed", "baseline_removed": "baseline_confirmed"}
+ALSO_REVERSED = {"ratio_removed": ("ratio_reviewed",)}
+NEVER_REVERSES = ("ratio_reviewed",)
 
 DECISION_ENDPOINTS = {
     ("POST", "/trips/{trip_id}/review"): ("trip_review",),
@@ -19,6 +21,7 @@ DECISION_ENDPOINTS = {
     ("POST", "/registration-matches/decide"): ("registration_match",),
     ("POST", "/flags/{flag_id}/check"): ("flag_checked",),
     ("POST", "/vehicles/{vehicle_id}/steady-ratio"): ("ratio_confirmed",),
+    ("POST", "/vehicles/{vehicle_id}/steady-ratio/review"): ("ratio_reviewed",),
     ("DELETE", "/vehicles/{vehicle_id}/steady-ratio"): ("ratio_removed",),
     ("POST", "/vehicles/{vehicle_id}/baseline/confirm"): ("baseline_confirmed",),
     ("DELETE", "/vehicles/{vehicle_id}/baseline"): ("baseline_removed",),
@@ -26,7 +29,6 @@ DECISION_ENDPOINTS = {
 }
 
 NOT_DECISIONS = {
-    ("POST", "/vehicles/{vehicle_id}/steady-ratio/review"),
     ("POST", "/vehicles/{vehicle_id}/retire"),
     ("DELETE", "/vehicles/{vehicle_id}/retire"),
 }
@@ -35,7 +37,7 @@ NOT_DECISIONS = {
 def record(session, owner_id, vehicle_id, kind, item, choice, note, effect, leaves_out, now):
     item_kind, item_id, item_date = item
     family = FAMILY.get(kind, kind)
-    kinds = [family] + [k for k, v in FAMILY.items() if v == family]
+    kinds = [family] + [k for k, v in FAMILY.items() if v == family] + list(ALSO_REVERSED.get(kind, ()))
     earlier = session.scalars(
         select(DecisionLog)
         .where(
@@ -46,7 +48,11 @@ def record(session, owner_id, vehicle_id, kind, item, choice, note, effect, leav
         )
         .order_by(DecisionLog.id.desc())
     ).first()
-    reverses = earlier.id if earlier is not None and earlier.choice != choice else None
+    reverses = (
+        earlier.id
+        if earlier is not None and earlier.choice != choice and kind not in NEVER_REVERSES
+        else None
+    )
     entry = DecisionLog(
         owner_id=owner_id,
         vehicle_id=vehicle_id,
@@ -140,6 +146,11 @@ def decision_text(entry) -> str:
         body = f"Confirmed a steady ratio of {_num(e['ratio_pct'])} percent"
         if e.get("ignored_km_per_week") is not None:
             body += f", which takes off about {_num(e['ignored_km_per_week'])} km a week"
+        body += "."
+    elif kind == "ratio_reviewed":
+        body = f"Reviewed the confirmed steady ratio of {_num(e['ratio_pct'])} percent and kept it"
+        if e.get("ignored_km_per_week") is not None:
+            body += f", which keeps taking off about {_num(e['ignored_km_per_week'])} km a week"
         body += "."
     elif kind == "ratio_removed":
         body = f"Removed the confirmed steady ratio of {_num(e['ratio_pct'])} percent."

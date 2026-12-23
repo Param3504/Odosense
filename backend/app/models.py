@@ -159,6 +159,28 @@ class EnergyEvent(Base):
     source: Mapped[str] = mapped_column(String(16), default="manual")
 
 
+class EnergyNotCounted(Base):
+    __tablename__ = "energy_not_counted"
+    __table_args__ = (
+        UniqueConstraint("vehicle_id", "source", "occurred_at", "event_type", "energy_type", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    device_id: Mapped[int | None] = mapped_column(ForeignKey("devices.id"), nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime)
+    event_type: Mapped[str] = mapped_column(String(16))
+    energy_type: Mapped[str] = mapped_column(String(16))
+    measure_point: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    quantity: Mapped[float] = mapped_column(Float)
+    unit: Mapped[str] = mapped_column(String(8))
+    status: Mapped[str] = mapped_column(String(12))
+    source: Mapped[str] = mapped_column(String(16), default="manual")
+    upload_id: Mapped[int | None] = mapped_column(ForeignKey("uploads.id"), nullable=True)
+    row_number: Mapped[int | None] = mapped_column(nullable=True)
+
+
 class EnergyLevel(Base):
     __tablename__ = "energy_levels"
     __table_args__ = (Index("ix_level_vehicle_time", "vehicle_id", "recorded_at"),)
@@ -200,6 +222,8 @@ class Upload(Base):
     rows_overlap: Mapped[int] = mapped_column(default=0)
     rows_matched: Mapped[int] = mapped_column(default=0)
     rows_held: Mapped[int] = mapped_column(default=0)
+    rows_not_counted: Mapped[int] = mapped_column(default=0)
+    status_column: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     dates_first: Mapped[date | None] = mapped_column(Date, nullable=True)
     dates_last: Mapped[date | None] = mapped_column(Date, nullable=True)
     rebuild_state: Mapped[str] = mapped_column(String(8), default="done")
@@ -481,6 +505,8 @@ class OdometerReadingResult(Base):
     next_gps_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     first_error_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     second_error_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    hold_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    level_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     recorded_at: Mapped[datetime] = mapped_column(DateTime)
 
 
@@ -574,6 +600,8 @@ class Flag(Base):
     checked_through: Mapped[date | None] = mapped_column(Date, nullable=True)
     checked_unexplained_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     checked_unexplained_energy: Mapped[float | None] = mapped_column(Float, nullable=True)
+    since_check_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    since_check_unit: Mapped[str | None] = mapped_column(String(8), nullable=True)
     follows_flag_id: Mapped[int | None] = mapped_column(nullable=True)
     tier: Mapped[str] = mapped_column(String(8), default="flag")
     promoted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
