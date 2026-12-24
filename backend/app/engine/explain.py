@@ -142,6 +142,11 @@ def _odometer_problem(f):
             f"The odometer reading went backward on {f['backward_days']} days, so no distance "
             "could be worked out. Check for a mistyped reading or a replaced odometer."
         )
+        if f.get("step_continues"):
+            parts.append(
+                "The readings continue from the lower figure; it may be a replaced instrument. "
+                "See Odometer steps."
+            )
     if f["stalled_days"]:
         parts.append(
             f"The odometer did not move on {f['stalled_days']} days while GPS showed the car moving."

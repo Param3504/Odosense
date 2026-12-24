@@ -179,12 +179,13 @@ def test_aq9_the_summary_carries_the_missing_status_message(client, auth):
     assert car["not_counted_events"] == {"count": 0, "by_status": {}}
 
 
-def test_aq10_a_row_with_another_status_for_a_stored_fill_is_a_duplicate_with_an_issue(client, auth):
+def test_aq10_a_row_with_another_status_for_a_stored_fill_is_stored_and_linked_with_an_issue(client, auth):
     build(client, [("OOOOOO", fills)])
     body = post(client, auth, "energy", HEADER + f"{CAR},2026-11-03T13:00:00,refuel,30,litre,cancelled\n").json()
-    assert body["duplicates"] == 1 and body["rows_not_counted"] == 0
-    assert body["issues"][0]["reason"] == "already stored as completed; use Leave it out"
-    assert stored(client) == [] and counted(client) == 3
+    assert body["duplicates"] == 0 and body["rows_not_counted"] == 1
+    assert body["issues"][0]["category"] == "reported_cancelled"
+    assert body["issues"][0]["reason"] == "reported cancelled after it was counted: the fill still counts; see the report"
+    assert len(stored(client)) == 1 and counted(client) == 3
     with client.session_factory() as s:
         upload = s.scalars(select(Upload).order_by(Upload.id.desc())).first()
-        assert upload.rows_duplicate == 1 and upload.rows_not_counted == 0 and upload.status_column is True
+        assert upload.rows_duplicate == 0 and upload.rows_not_counted == 1 and upload.status_column is True

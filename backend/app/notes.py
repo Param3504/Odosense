@@ -34,6 +34,13 @@ NOTE_REGISTER = (
         "action": None,
     },
     {
+        "kind": "odometer_step",
+        "edge_case": "EC-079",
+        "checks_key": "odometer_steps",
+        "section": "Odometer steps",
+        "action": "record as reset, remove",
+    },
+    {
         "kind": "implausible_trip",
         "edge_case": "EC-058",
         "checks_key": "implausible_trips",
@@ -46,6 +53,13 @@ NOTE_REGISTER = (
         "checks_key": "fills_held",
         "section": "Fills held",
         "action": "keep as entered, enter the right quantity",
+    },
+    {
+        "kind": "fill_reported_cancelled",
+        "edge_case": "EC-080",
+        "checks_key": "energy_reported_cancelled",
+        "section": "Reported cancelled after it was counted",
+        "action": "leave it out, keep it counted",
     },
     {
         "kind": "fill_inside_trip",

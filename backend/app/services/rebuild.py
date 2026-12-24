@@ -1,15 +1,17 @@
 from datetime import timedelta
+from types import SimpleNamespace
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.config import load_settings
-from app.engine.distance import build_days, choose_series, set_apart_km
+from app.engine.distance import build_days, choose_series, reset_times, set_apart_km
 from app.engine.energy import apply_overlay, baseline_check, build_energy
 from app.engine.eras import build_eras, mark_baseline_changed
 from app.engine.filltime import check_fill_times
 from app.engine.trips import attach_day_figures, check_trips, figure_views, mark_trip_days
 from app.engine.readings import check_readings, mark_joined_days
+from app.engine.steps import StepPoint, find_steps
 from app.engine.ratio import ignored_km_week, lapse_reason_for, propose_ratio, review_state
 from app.freshness import counted, latest_counted
 from app.services.flags import run_flag_pass, run_fleet_pass
@@ -32,6 +34,8 @@ from app.models import (
     OdometerReading,
     OdometerReadingResult,
     OdometerReadingReview,
+    OdometerStepReset,
+    OdometerStepResult,
     Owner,
     ReconciliationInterval,
     SteadyRatio,
@@ -259,9 +263,29 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
     )
     trips = list(session.scalars(select(GpsTrip).where(GpsTrip.vehicle_id == vehicle.id)))
     seen = list(session.scalars(select(DeviceSeen).where(DeviceSeen.vehicle_id == vehicle.id)))
-    events = list(
+    stored_events = list(
         session.scalars(select(VehicleEvent).where(VehicleEvent.vehicle_id == vehicle.id))
     )
+    active_resets = list(
+        session.scalars(
+            select(OdometerStepReset).where(
+                OdometerStepReset.vehicle_id == vehicle.id, OdometerStepReset.removed_at.is_(None)
+            )
+        )
+    )
+    events = stored_events + [
+        SimpleNamespace(
+            id=None,
+            vehicle_id=vehicle.id,
+            kind="odometer_reset",
+            effective_at=r.effective_at,
+            note=r.note,
+            new_energy_type=None,
+            new_baseline_efficiency=None,
+            new_efficiency_unit=None,
+        )
+        for r in active_resets
+    ]
     retired = vehicle.retired_on
     today = now.date()
     readings = [r for r in readings if counted(r.recorded_at, retired, today)]
@@ -281,6 +305,13 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
     used, reading_results = check_readings(
         readings, trips, sources, events, vehicle, settings, reading_reviews
     )
+    steps = find_steps(
+        [StepPoint(r.id, r.recorded_at, r.reading_km) for r in used if r.source == series],
+        reset_times(stored_events),
+        vehicle,
+        settings,
+    )
+    recorded = {r.odometer_reading_id for r in active_resets}
     days, intervals = build_days(
         used, trips, sources, seen, events, vehicle, settings, (None, latest), series=series
     )
@@ -392,6 +423,10 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
     session.execute(
         delete(OdometerReadingResult).where(OdometerReadingResult.vehicle_id == vehicle.id)
     )
+    session.execute(delete(OdometerStepResult).where(OdometerStepResult.vehicle_id == vehicle.id))
+    for step in steps:
+        state = "recorded" if step["odometer_reading_id"] in recorded else "open"
+        session.add(OdometerStepResult(owner_id=owner_id, vehicle_id=vehicle.id, state=state, **step))
     for result in reading_results:
         session.add(OdometerReadingResult(owner_id=owner_id, vehicle_id=vehicle.id, **result))
     old_windows = _window_snapshot(session, vehicle.id)

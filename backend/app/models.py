@@ -179,6 +179,7 @@ class EnergyNotCounted(Base):
     source: Mapped[str] = mapped_column(String(16), default="manual")
     upload_id: Mapped[int | None] = mapped_column(ForeignKey("uploads.id"), nullable=True)
     row_number: Mapped[int | None] = mapped_column(nullable=True)
+    counted_event_id: Mapped[int | None] = mapped_column(ForeignKey("energy_events.id"), nullable=True)
 
 
 class EnergyLevel(Base):
@@ -508,6 +509,35 @@ class OdometerReadingResult(Base):
     hold_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
     level_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     recorded_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class OdometerStepReset(Base):
+    __tablename__ = "odometer_step_resets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
+    odometer_reading_id: Mapped[int] = mapped_column(ForeignKey("odometer_readings.id"), unique=True)
+    effective_at: Mapped[datetime] = mapped_column(DateTime)
+    note: Mapped[str] = mapped_column(Text)
+    decided_at: Mapped[datetime] = mapped_column(DateTime)
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class OdometerStepResult(Base):
+    __tablename__ = "odometer_step_results"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
+    odometer_reading_id: Mapped[int] = mapped_column(ForeignKey("odometer_readings.id"), unique=True)
+    from_km: Mapped[float] = mapped_column(Float)
+    to_km: Mapped[float] = mapped_column(Float)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime)
+    previous_recorded_at: Mapped[datetime] = mapped_column(DateTime)
+    continues: Mapped[bool] = mapped_column(Boolean)
+    readings_since: Mapped[int] = mapped_column()
+    state: Mapped[str] = mapped_column(String(12))
 
 
 class BaselineCheck(Base):

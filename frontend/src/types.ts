@@ -48,6 +48,7 @@ export type Freshness = {
   stale_days: number;
   stale: boolean;
   message: string | null;
+  rhythm: { days: number; uploads: number; text: string } | null;
   sources: FreshnessSource[];
   ignored: { future_rows: number; after_retirement_rows: number; text: string | null };
 };
@@ -368,6 +369,40 @@ export type FillHeld = Aged & {
   text: string;
 };
 
+export type ReportedCancelled = Aged & {
+  energy_event_id: number;
+  vehicle_id: number;
+  registration: string;
+  fill: { occurred_at: string; quantity: number; unit: string; energy_type: string; source: string };
+  reports: {
+    not_counted_id: number;
+    status: string;
+    quantity: number;
+    unit: string;
+    source: string;
+    upload_id: number | null;
+  }[];
+  window: { start: string; end: string | null; state: string } | null;
+  text: string;
+};
+
+export type OdometerStep = Aged & {
+  odometer_reading_id: number;
+  vehicle_id: number;
+  registration: string;
+  from_km: number;
+  to_km: number;
+  recorded_at: string;
+  previous_recorded_at: string;
+  continues: boolean;
+  readings_since: number;
+  state: "open" | "recorded";
+  recorded_note: string | null;
+  recorded_on: string | null;
+  recorded_text: string | null;
+  text: string;
+};
+
 export type FillInsideTrip = Aged & {
   vehicle_id: number;
   registration: string;
@@ -442,6 +477,7 @@ export type Checks = {
   recent_uploads: RecentUpload[];
   energy_status: EnergyStatus;
   fills_held: FillHeld[];
+  energy_reported_cancelled: ReportedCancelled[];
   odometer_resolution: {
     vehicle_id: number;
     registration: string;
@@ -456,6 +492,7 @@ export type Checks = {
   standby_notes: StandbyNote[];
   implausible_trips: ImplausibleTrip[];
   odometer_readings_held: HeldReading[];
+  odometer_steps: OdometerStep[];
   odometer_trip_meter: TripMeterNote[];
   capacity: CapacityCheck[];
   shared_meters: string;

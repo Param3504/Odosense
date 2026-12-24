@@ -9,7 +9,9 @@ import {
   FillHeldRow,
   FillTimeRow,
   ImplausibleTripRow,
+  OdometerStepRow,
   RegistrationMatchRow,
+  ReportedCancelledRow,
 } from "./Notes";
 import type {
   Car,
@@ -46,6 +48,7 @@ function StaleNotice({ freshness }: { freshness: Freshness }) {
   return (
     <section className="stale">
       <p>{freshness.message}</p>
+      {freshness.rhythm && <p className="note">{freshness.rhythm.text}</p>}
       {lagging.length > 0 && (
         <ul>
           {lagging.map((s) => (
@@ -289,7 +292,9 @@ function EvidenceView({ evidence }: { evidence: Evidence }) {
 
 const WAITING_LABELS: Record<string, string> = {
   readings_held: "odometer readings",
+  odometer_steps: "odometer steps",
   fills_held: "fills held",
+  fills_reported_cancelled: "fills reported cancelled",
   fill_time: "fill times",
   fill_odometer: "fill odometer figures",
   registration_matches: "registration matches",
@@ -667,6 +672,27 @@ export default function Report({
           )}
         </section>
 
+        <section className="odometer-steps">
+          <h2>Odometer steps</h2>
+          {report.checks.odometer_steps.length === 0 && !quiet && <p className="note">No odometer steps.</p>}
+          {report.checks.odometer_steps.length > 0 && (
+            <table>
+              <thead>
+                <tr>
+                  <th>Car</th>
+                  <th>Step</th>
+                  <th>What to do</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.checks.odometer_steps.map((r) => (
+                  <OdometerStepRow key={r.odometer_reading_id} row={r} token={token} reload={reload} />
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+
         <section className="implausible-trips">
           <h2>Implausible trips</h2>
           {report.checks.implausible_trips.length === 0 && !quiet && <p className="note">No trips waiting.</p>}
@@ -709,6 +735,30 @@ export default function Report({
               <tbody>
                 {report.checks.fills_held.map((f) => (
                   <FillHeldRow key={f.event_id} row={f} token={token} reload={reload} />
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+
+        <section className="reported-cancelled">
+          <h2>Reported cancelled after it was counted</h2>
+          {report.checks.energy_reported_cancelled.length === 0 && !quiet && (
+            <p className="note">No fills reported cancelled after they were counted.</p>
+          )}
+          {report.checks.energy_reported_cancelled.length > 0 && (
+            <table>
+              <thead>
+                <tr>
+                  <th>Car</th>
+                  <th>Fill counted</th>
+                  <th>Reported later</th>
+                  <th>What to do</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.checks.energy_reported_cancelled.map((r) => (
+                  <ReportedCancelledRow key={r.energy_event_id} row={r} token={token} reload={reload} />
                 ))}
               </tbody>
             </table>

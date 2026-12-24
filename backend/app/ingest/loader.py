@@ -305,18 +305,6 @@ def _load_not_counted(session, owner_id, parsed, tally, line):
     if error:
         tally.issue(line, "rejected", error)
         return
-    stored = session.scalars(
-        select(EnergyEvent).where(
-            EnergyEvent.vehicle_id == vehicle.id,
-            EnergyEvent.source == parsed["source"],
-            EnergyEvent.occurred_at == parsed["occurred_at"],
-            EnergyEvent.event_type == parsed["event_type"],
-            EnergyEvent.energy_type == parsed["energy_type"],
-        )
-    ).first()
-    if stored is not None:
-        tally.issue(line, "duplicate", "already stored as completed; use Leave it out")
-        return
     same = session.scalars(
         select(EnergyNotCounted).where(
             EnergyNotCounted.vehicle_id == vehicle.id,
@@ -330,6 +318,21 @@ def _load_not_counted(session, owner_id, parsed, tally, line):
     if same is not None:
         tally.issue(line, "duplicate", "energy row already stored as not counted")
         return
+    stored = session.scalars(
+        select(EnergyEvent).where(
+            EnergyEvent.vehicle_id == vehicle.id,
+            EnergyEvent.source == parsed["source"],
+            EnergyEvent.occurred_at == parsed["occurred_at"],
+            EnergyEvent.event_type == parsed["event_type"],
+            EnergyEvent.energy_type == parsed["energy_type"],
+        )
+    ).first()
+    if stored is not None:
+        tally.issue(
+            line,
+            "reported_cancelled",
+            f"reported {parsed['status']} after it was counted: the fill still counts; see the report",
+        )
     device_id = _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"])
     record = EnergyNotCounted(
         owner_id=owner_id,
@@ -345,6 +348,7 @@ def _load_not_counted(session, owner_id, parsed, tally, line):
         source=parsed["source"],
         upload_id=None,
         row_number=line,
+        counted_event_id=stored.id if stored is not None else None,
     )
     session.add(record)
     session.flush()

@@ -28,6 +28,7 @@ from app.models import (
     EnergyWindow,
     Flag,
     FleetNotice,
+    OdometerStepResult,
     ReconciliationInterval,
     StandbyNote,
     SteadyRatio,
@@ -234,7 +235,7 @@ def _long_running(facts, settings):
     facts["long_running"] = days >= settings.watch_promote_days
 
 
-def _episodes_for(vehicle, inputs, settings, latest_day, notice_open, checks=None):
+def _episodes_for(vehicle, inputs, settings, latest_day, notice_open, checks=None, step_days=()):
     rows, intervals, windows, results, heartbeat, steady = inputs
     units = build_units(rows, intervals)
     episodes = build_distance_flags(units, settings, latest_day, heartbeat, steady=steady)
@@ -270,6 +271,9 @@ def _episodes_for(vehicle, inputs, settings, latest_day, notice_open, checks=Non
                 _held_facts(episode, (checks or {}).get(vehicle.id, {}), settings)
             episodes.append(episode)
     _building_gap(episodes)
+    for episode in episodes:
+        if episode["kind"] == "odometer_problem":
+            episode["facts"]["step_continues"] = any(d in step_days for d in episode["evidence_days"])
     if vehicle.energy_type != "hybrid":
         changed = {r.day for r in rows if getattr(r, "reason", None) == "baseline_changed"}
         judged = [w for w in windows if w.close_day not in changed]
@@ -503,7 +507,19 @@ def run_flag_pass(
     ]
     for vehicle in vehicles:
         inputs = _vehicle_inputs(session, vehicle)
-        episodes, results = _episodes_for(vehicle, inputs, settings, latest_day, notice_open, checks)
+        step_days = {
+            r.recorded_at.date()
+            for r in session.scalars(
+                select(OdometerStepResult).where(
+                    OdometerStepResult.vehicle_id == vehicle.id,
+                    OdometerStepResult.state == "open",
+                    OdometerStepResult.continues.is_(True),
+                )
+            )
+        }
+        episodes, results = _episodes_for(
+            vehicle, inputs, settings, latest_day, notice_open, checks, step_days
+        )
         session.execute(delete(StandbyNote).where(StandbyNote.vehicle_id == vehicle.id))
         if vehicle.energy_type != "hybrid":
             for note in standby_notes(results, settings):

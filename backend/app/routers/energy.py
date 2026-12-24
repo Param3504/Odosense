@@ -15,6 +15,7 @@ from app.models import (
     EnergyEventResult,
     EnergyEventReview,
     EnergyEventTimeReview,
+    EnergyNotCounted,
     Owner,
 )
 from app.notes import require_note
@@ -57,7 +58,12 @@ def review_event(
                 EnergyEventResult.owner_id == owner.id, EnergyEventResult.energy_event_id == event.id
             )
         )
-        if held_reason not in DUPLICATE_REASONS:
+        reported = session.scalars(
+            select(EnergyNotCounted.id).where(
+                EnergyNotCounted.owner_id == owner.id, EnergyNotCounted.counted_event_id == event.id
+            )
+        ).first()
+        if held_reason not in DUPLICATE_REASONS and reported is None:
             raise HTTPException(status_code=422, detail="only a possible duplicate can be left out")
     quantity = body.corrected_quantity if body.status == "corrected" else None
     now = now_ist()

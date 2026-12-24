@@ -26,7 +26,9 @@ from app.models import (
 )
 from app.routers.fleet import (
     STATES,
+    _energy_reported_cancelled,
     _fills_held,
+    _odometer_steps,
     _freshness,
     _implausible_trips,
     _readings_held,
@@ -123,6 +125,8 @@ def _unchecked_ids(session: Session, owner: Owner, age_days: int):
         "implausible_trips": _implausible_trips(session, owner, vehicles),
         "odometer_readings_held": _readings_held(session, owner, vehicles),
         "fills_held": _fills_held(session, owner, vehicles),
+        "energy_reported_cancelled": _energy_reported_cancelled(session, owner, vehicles),
+        "odometer_steps": _odometer_steps(session, owner, vehicles),
         "fill_inside_trip": [],
         "event_odometer": [],
         "registration_matches_held": _registration_matches_held(session, owner),
@@ -518,7 +522,7 @@ def _not_counted(rows):
     return {"count": len(rows), "by_status": by_status}
 
 
-def _caveat_lines(car, learning_days, hold_age_days):
+def _caveat_lines(car, learning_days, hold_age_days, rhythm=None):
     lines = []
     days = car["days"]
     if days["caveat"]:
@@ -554,6 +558,8 @@ def _caveat_lines(car, learning_days, hold_age_days):
             f"{car['days_of_data']} days of data; fewer than {learning_days} means the car's own "
             "figures are still being learned."
         )
+    if rhythm is not None:
+        lines.append(rhythm["text"])
     for row in car["since_check"]:
         lines.append(row["text"])
     if car["checked_times"] is not None:
@@ -588,7 +594,9 @@ def _caveat_lines(car, learning_days, hold_age_days):
 def build_summary(session: Session, owner: Owner, period, start, end):
     name, first, last = _resolve(session, owner, period, start, end)
     settings = load_settings(session, owner.id)
-    freshness = _freshness(session, owner, now_ist().date(), int(settings.stale_days))
+    freshness = _freshness(
+        session, owner, now_ist().date(), int(settings.stale_days), int(settings.rhythm_min_uploads)
+    )
     lag = _report_lag(session, owner)
     base = {
         "as_of": freshness["as_of"],
@@ -772,7 +780,7 @@ def build_summary(session: Session, owner: Owner, period, start, end):
         )
     hold_age_days = int(settings.hold_age_days)
     for car in cars:
-        car["caveat_lines"] = _caveat_lines(car, learning_days, hold_age_days)
+        car["caveat_lines"] = _caveat_lines(car, learning_days, hold_age_days, freshness["rhythm"])
     base["cars"] = cars
     base["totals"] = {
         "cars": len(cars),

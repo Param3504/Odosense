@@ -39,6 +39,8 @@ from app.models import (
     GpsTrip,
     OdometerReading,
     OdometerReadingResult,
+    OdometerStepReset,
+    OdometerStepResult,
     Owner,
     RegistrationMatch,
     StandbyNote,
@@ -654,9 +656,148 @@ def _registration_matches_held(session: Session, owner: Owner) -> list:
     return found
 
 
+def _num_text(value) -> str:
+    rounded = round(value, 2)
+    return str(int(rounded)) if rounded == int(rounded) else str(rounded)
+
+
+def _odometer_steps(session: Session, owner: Owner, vehicles: list) -> list:
+    registrations = {v.id: v.registration for v in vehicles}
+    resets = {
+        r.odometer_reading_id: r
+        for r in session.scalars(
+            select(OdometerStepReset).where(
+                OdometerStepReset.owner_id == owner.id, OdometerStepReset.removed_at.is_(None)
+            )
+        )
+    }
+    found = []
+    for step in session.scalars(
+        select(OdometerStepResult)
+        .where(OdometerStepResult.owner_id == owner.id)
+        .order_by(OdometerStepResult.recorded_at, OdometerStepResult.id)
+    ):
+        registration = registrations.get(step.vehicle_id, "")
+        lead = (
+            f"{registration}: the odometer dropped from {_num_text(step.from_km)} km to "
+            f"{_num_text(step.to_km)} km on {step.recorded_at.date().isoformat()}"
+        )
+        if step.continues:
+            text = f"{lead} and continues from {_num_text(step.to_km)} km. The data cannot say why. Check the car."
+        else:
+            text = (
+                f"{lead}, and no later reading continues from {_num_text(step.to_km)} km yet. "
+                "The data cannot say why. Check the car."
+            )
+        reset = resets.get(step.odometer_reading_id)
+        found.append(
+            {
+                "odometer_reading_id": step.odometer_reading_id,
+                "vehicle_id": step.vehicle_id,
+                "registration": registration,
+                "from_km": step.from_km,
+                "to_km": step.to_km,
+                "recorded_at": step.recorded_at.isoformat(),
+                "previous_recorded_at": step.previous_recorded_at.isoformat(),
+                "continues": step.continues,
+                "readings_since": step.readings_since,
+                "state": step.state,
+                "recorded_note": reset.note if reset is not None else None,
+                "recorded_on": reset.decided_at.date().isoformat() if reset is not None else None,
+                "recorded_text": (
+                    f"Recorded as a reset on {reset.decided_at.date().isoformat()}: {reset.note}"
+                    if reset is not None
+                    else None
+                ),
+                "text": text,
+            }
+        )
+    return found
+
+
+def _energy_reported_cancelled(session: Session, owner: Owner, vehicles: list) -> list:
+    registrations = {v.id: v.registration for v in vehicles}
+    linked = session.scalars(
+        select(EnergyNotCounted)
+        .where(EnergyNotCounted.owner_id == owner.id, EnergyNotCounted.counted_event_id.is_not(None))
+        .order_by(EnergyNotCounted.id)
+    )
+    grouped = {}
+    for row in linked:
+        grouped.setdefault(row.counted_event_id, []).append(row)
+    if not grouped:
+        return []
+    closed = {
+        r.energy_event_id
+        for r in session.scalars(
+            select(EnergyEventReview).where(
+                EnergyEventReview.owner_id == owner.id,
+                EnergyEventReview.status.in_(("excluded", "confirmed")),
+            )
+        )
+    }
+    windows = list(session.scalars(select(EnergyWindow).where(EnergyWindow.owner_id == owner.id)))
+    found = []
+    for event_id in sorted(grouped):
+        if event_id in closed:
+            continue
+        event = session.get(EnergyEvent, event_id)
+        if event is None or event.owner_id != owner.id:
+            continue
+        reports = grouped[event_id]
+        window = next(
+            (w for w in windows if w.vehicle_id == event.vehicle_id and event_id in (w.event_ids or [])),
+            None,
+        )
+        row = {
+            "energy_event_id": event.id,
+            "vehicle_id": event.vehicle_id,
+            "registration": registrations.get(event.vehicle_id, ""),
+            "fill": {
+                "occurred_at": event.occurred_at.isoformat(),
+                "quantity": event.quantity,
+                "unit": event.unit,
+                "energy_type": event.energy_type,
+                "source": event.source,
+            },
+            "reports": [
+                {
+                    "not_counted_id": r.id,
+                    "status": r.status,
+                    "quantity": r.quantity,
+                    "unit": r.unit,
+                    "source": r.source,
+                    "upload_id": r.upload_id,
+                }
+                for r in reports
+            ],
+            "window": (
+                {
+                    "start": window.open_day.isoformat(),
+                    "end": window.close_day.isoformat() if window.close_day else None,
+                    "state": window.state,
+                }
+                if window is not None
+                else None
+            ),
+        }
+        statuses = " and ".join(dict.fromkeys(r.status for r in reports))
+        text = (
+            f"{row['registration']}: a fill of {_num_text(event.quantity)} {event.unit} on "
+            f"{event.occurred_at.date().isoformat()} is counted, and a later file reported it {statuses}."
+        )
+        if window is not None and window.close_day is not None:
+            text += f" The window {row['window']['start']} to {row['window']['end']} uses it."
+        row["text"] = text + " Nothing was changed."
+        found.append(row)
+    return found
+
+
 WAITING_KINDS = (
     ("readings_held", "odometer_readings_held"),
+    ("odometer_steps", "odometer_steps"),
     ("fills_held", "fills_held"),
+    ("fills_reported_cancelled", "energy_reported_cancelled"),
     ("fill_time", "fill_inside_trip"),
     ("fill_odometer", "event_odometer"),
     ("registration_matches", "registration_matches_held"),
@@ -730,6 +871,8 @@ def _waiting_for_you(checks: dict) -> dict:
         rows = checks[key]
         if key == "fill_inside_trip":
             rows = [r for r in rows if r["state"] == "noted"]
+        if key == "odometer_steps":
+            rows = [r for r in rows if r["continues"] and r["state"] == "open"]
         if rows:
             items.append({"kind": kind, "count": len(rows)})
     return {"total": sum(i["count"] for i in items), "items": items}
@@ -747,7 +890,26 @@ def _since(as_of: date, day: date | None):
     return None if day is None else max(0, (as_of - day).days)
 
 
-def _freshness(session: Session, owner: Owner, as_of: date, stale_days: int) -> dict:
+def _rhythm(session: Session, owner: Owner, as_of: date, min_uploads: int, days_since_upload, stale_days: int):
+    uploaded = session.scalars(
+        select(Upload.uploaded_at).where(Upload.owner_id == owner.id, Upload.rows_loaded > 0)
+    )
+    days = sorted({u.date() for u in uploaded if u.date() <= as_of})[-12:]
+    if len(days) < min_uploads:
+        return None
+    gaps = sorted((b - a).days for a, b in zip(days, days[1:]))
+    middle = len(gaps) // 2
+    median = gaps[middle] if len(gaps) % 2 else (gaps[middle - 1] + gaps[middle]) / 2
+    every = max(1, int(median + 0.5))
+    text = f"You usually upload about every {every} days; the last upload was {days_since_upload} days ago."
+    if every > stale_days:
+        text += f" With {every} days between uploads, a leak can run that long before it is seen."
+    return {"days": every, "uploads": len(days), "text": text}
+
+
+def _freshness(
+    session: Session, owner: Owner, as_of: date, stale_days: int, rhythm_min_uploads: int = 4
+) -> dict:
     found = []
     for kind, model, column in (
         ("trips", GpsTrip, GpsTrip.started_at),
@@ -784,15 +946,20 @@ def _freshness(session: Session, owner: Owner, as_of: date, stale_days: int) -> 
             f"The latest data is {since_data} days old. "
             "Cars flagged 0 does not mean the fleet is clean."
         )
+    days_since_upload = _since(as_of, uploaded.date()) if uploaded else None
+    rhythm = (
+        _rhythm(session, owner, as_of, rhythm_min_uploads, days_since_upload, stale_days) if stale else None
+    )
     return {
         "as_of": as_of.isoformat(),
         "last_upload_at": uploaded.isoformat() if uploaded else None,
-        "days_since_upload": _since(as_of, uploaded.date()) if uploaded else None,
+        "days_since_upload": days_since_upload,
         "latest_data_day": latest_day.isoformat() if latest_day else None,
         "days_since_data": since_data,
         "stale_days": stale_days,
         "stale": stale,
         "message": message,
+        "rhythm": rhythm,
         "sources": [{**f, "latest_day": f["latest_day"].isoformat()} for f in found],
         "ignored": {
             "future_rows": future_rows,
@@ -888,7 +1055,11 @@ def fleet_report(
         end = report_end(session, owner)
     settings = load_settings(session, owner.id)
     freshness = _freshness(
-        session, owner, as_of if as_of is not None else now_ist().date(), int(settings.stale_days)
+        session,
+        owner,
+        as_of if as_of is not None else now_ist().date(),
+        int(settings.stale_days),
+        int(settings.rhythm_min_uploads),
     )
     items = [
         {"key": i["key"], "value": i["value"], "default": i["default"], "overridden": i["overridden"]}
@@ -920,9 +1091,11 @@ def fleet_report(
             "standby_notes": [],
             "implausible_trips": _implausible_trips(session, owner, vehicles),
             "fills_held": _fills_held(session, owner, vehicles),
+            "odometer_steps": _odometer_steps(session, owner, vehicles),
             "registration_matches_held": _registration_matches_held(session, owner),
             "recent_uploads": _recent_uploads(session, owner),
             "energy_status": _energy_status(session, owner, vehicles),
+            "energy_reported_cancelled": _energy_reported_cancelled(session, owner, vehicles),
             "odometer_resolution": _odometer_resolution(
                 session,
                 owner,

@@ -7,7 +7,9 @@ import type {
   FillInsideTrip,
   FlagRow,
   ImplausibleTrip,
+  OdometerStep,
   RegistrationMatchHeld,
+  ReportedCancelled,
 } from "./types";
 
 function show(value: number | string | null | undefined): string {
@@ -182,6 +184,115 @@ export function FillHeldRow({ row, token, reload }: { row: FillHeld; token: stri
               Save quantity
             </button>
           </div>
+        )}
+        {problem && <p className="error">{problem}</p>}
+      </td>
+    </tr>
+  );
+}
+
+export function ReportedCancelledRow({
+  row,
+  token,
+  reload,
+}: {
+  row: ReportedCancelled;
+  token: string;
+  reload: () => void;
+}) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [note, setNote] = useState("");
+  const path = `/energy-events/${row.energy_event_id}/review`;
+  return (
+    <tr>
+      <td>
+        {row.registration}
+        <Unchecked id={row.vehicle_id} />
+      </td>
+      <td>
+        {row.fill.occurred_at}: {row.fill.quantity} {row.fill.unit} from {row.fill.source}
+      </td>
+      <td>
+        {row.reports.map((r) => (
+          <p key={r.not_counted_id}>
+            {r.status}: {r.quantity} {r.unit} from {r.source}
+          </p>
+        ))}
+      </td>
+      <td>
+        <p>{row.text}</p>
+        <Waiting days={row.waiting_days} keeps={row.keeps} />
+        <NoteField note={note} setNote={setNote} label="Note (needed to leave it out)" />
+        <div className="actions">
+          <button
+            type="button"
+            disabled={busy || note.trim() === ""}
+            onClick={() => run(path, withNote({ status: "excluded" }, note))}
+          >
+            Leave it out
+          </button>
+          <button type="button" disabled={busy} onClick={() => run(path, withNote({ status: "confirmed" }, note))}>
+            Keep it counted
+          </button>
+        </div>
+        {problem && <p className="error">{problem}</p>}
+      </td>
+    </tr>
+  );
+}
+
+export function OdometerStepRow({
+  row,
+  token,
+  reload,
+}: {
+  row: OdometerStep;
+  token: string;
+  reload: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const path = `/odometer-readings/${row.odometer_reading_id}/reset`;
+  async function send(method: "POST" | "DELETE") {
+    setBusy(true);
+    setProblem(null);
+    const outcome = await postAction(token, path, { note: note.trim() }, method);
+    setBusy(false);
+    if (outcome.ok) {
+      reload();
+    } else {
+      setProblem(outcome.message);
+    }
+  }
+  return (
+    <tr>
+      <td>
+        {row.registration}
+        <Unchecked id={row.vehicle_id} />
+      </td>
+      <td>
+        {row.from_km} km to {row.to_km} km on {row.recorded_at}
+      </td>
+      <td>
+        <p>{row.text}</p>
+        {row.state === "open" && <Waiting days={row.waiting_days} keeps={row.keeps} />}
+        {row.recorded_text && <p className="note">{row.recorded_text}</p>}
+        {(row.state === "recorded" || row.continues) && (
+          <>
+            <NoteField note={note} setNote={setNote} label="Note (required)" />
+            <div className="actions">
+              {row.state === "open" ? (
+                <button type="button" disabled={busy || note.trim() === ""} onClick={() => send("POST")}>
+                  Record as reset
+                </button>
+              ) : (
+                <button type="button" disabled={busy || note.trim() === ""} onClick={() => send("DELETE")}>
+                  Remove
+                </button>
+              )}
+            </div>
+          </>
         )}
         {problem && <p className="error">{problem}</p>}
       </td>

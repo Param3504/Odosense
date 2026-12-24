@@ -48,11 +48,16 @@ export async function reviewReading(
   return { ok: false, message: `${response.status} ${detail}`.trim() };
 }
 
-export async function postAction(token: string, path: string, body: unknown): Promise<ReviewOutcome> {
+export async function postAction(
+  token: string,
+  path: string,
+  body: unknown,
+  method: "POST" | "DELETE" = "POST",
+): Promise<ReviewOutcome> {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
-      method: "POST",
+      method,
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });

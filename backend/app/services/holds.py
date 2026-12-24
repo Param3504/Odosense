@@ -9,9 +9,11 @@ from app.models import (
     EnergyEventResult,
     HoldMark,
     OdometerReadingResult,
+    OdometerStepResult,
     ReconciliationInterval,
     RegistrationMatch,
     TripResult,
+    Upload,
 )
 
 AGEING_KINDS = ("trip", "reading", "fill", "registration")
@@ -23,6 +25,12 @@ STANDING = (
         OdometerReadingResult,
         OdometerReadingResult.odometer_reading_id,
         (OdometerReadingResult.state == "held",),
+    ),
+    (
+        "odometer_step",
+        OdometerStepResult,
+        OdometerStepResult.odometer_reading_id,
+        (OdometerStepResult.continues.is_(True), OdometerStepResult.state == "open"),
     ),
     (
         "fill",
@@ -123,6 +131,7 @@ def add_waiting(session: Session, owner_id: int, checks: dict, as_of: date) -> N
     for key, kind, subject, keeps in (
         ("implausible_trips", "trip", "trip_id", lambda r: _trip_keeps(session, owner_id, r)),
         ("odometer_readings_held", "reading", "reading_id", _reading_keeps),
+        ("odometer_steps", "odometer_step", "odometer_reading_id", lambda r: None),
         ("fills_held", "fill", "event_id", lambda r: {"quantity": r["quantity"], "unit": r["unit"]}),
         ("fill_inside_trip", "fill_time", "event_id", lambda r: None),
         ("event_odometer", "fill_odometer", "event_id", lambda r: None),
@@ -130,6 +139,14 @@ def add_waiting(session: Session, owner_id: int, checks: dict, as_of: date) -> N
         for row in checks[key]:
             row["waiting_days"] = waiting_days(as_of, seen.get((kind, row[subject])))
             row["keeps"] = keeps(row)
+    uploaded = {
+        u.id: u.uploaded_at.date()
+        for u in session.scalars(select(Upload).where(Upload.owner_id == owner_id))
+    }
+    for row in checks["energy_reported_cancelled"]:
+        days = [uploaded[r["upload_id"]] for r in row["reports"] if r["upload_id"] in uploaded]
+        row["waiting_days"] = waiting_days(as_of, min(days) if days else None)
+        row["keeps"] = None
     created = {
         m.id: m.created_at.date()
         for m in session.scalars(select(RegistrationMatch).where(RegistrationMatch.owner_id == owner_id))
@@ -142,7 +159,15 @@ def add_waiting(session: Session, owner_id: int, checks: dict, as_of: date) -> N
 ITEM_ORDER = (
     ("trip", "implausible_trips", "vehicle_id", "trip", "trips"),
     ("odometer_reading", "odometer_readings_held", "vehicle_id", "odometer reading", "odometer readings"),
+    ("odometer_step", "odometer_steps", "vehicle_id", "odometer step", "odometer steps"),
     ("fill", "fills_held", "vehicle_id", "fill", "fills"),
+    (
+        "fill_reported_cancelled",
+        "energy_reported_cancelled",
+        "vehicle_id",
+        "fill reported cancelled after it was counted",
+        "fills reported cancelled after they were counted",
+    ),
     ("registration_match", "registration_matches_held", "candidate_vehicle_id", "registration match", "registration matches"),
 )
 
@@ -157,7 +182,14 @@ def not_fully_checked_text(items: list) -> str:
     for item in items:
         one, many = names[item["kind"]]
         noun = one if item["count"] == 1 else many
-        parts.append(f"{item['count']} {noun} held for {_days_text(item['oldest_waiting_days'])}")
+        lead = f"{item['count']} {noun}"
+        days = _days_text(item["oldest_waiting_days"])
+        if item["kind"] == "fill_reported_cancelled":
+            parts.append(f"{lead}, waiting {days}")
+        elif item["kind"] == "odometer_step":
+            parts.append(f"{lead} waiting for {days}")
+        else:
+            parts.append(f"{lead} held for {days}")
     return "not fully checked: " + "; ".join(parts)
 
 

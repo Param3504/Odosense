@@ -7,7 +7,11 @@ from sqlalchemy.orm import Session
 from app.models import DecisionLog
 from app.services.holds import _odometer_km
 
-FAMILY = {"ratio_removed": "ratio_confirmed", "baseline_removed": "baseline_confirmed"}
+FAMILY = {
+    "ratio_removed": "ratio_confirmed",
+    "baseline_removed": "baseline_confirmed",
+    "odometer_reset_removed": "odometer_reset_recorded",
+}
 ALSO_REVERSED = {"ratio_removed": ("ratio_reviewed",)}
 NEVER_REVERSES = ("ratio_reviewed",)
 
@@ -26,6 +30,8 @@ DECISION_ENDPOINTS = {
     ("POST", "/vehicles/{vehicle_id}/baseline/confirm"): ("baseline_confirmed",),
     ("DELETE", "/vehicles/{vehicle_id}/baseline"): ("baseline_removed",),
     ("PATCH", "/vehicles/{vehicle_id}"): ("resolution_recorded",),
+    ("POST", "/odometer-readings/{reading_id}/reset"): ("odometer_reset_recorded",),
+    ("DELETE", "/odometer-readings/{reading_id}/reset"): ("odometer_reset_removed",),
 }
 
 NOT_DECISIONS = {
@@ -134,6 +140,16 @@ def decision_text(entry) -> str:
             )
         else:
             body = f"Kept the odometer reading of {_num(e['reading_km'])} km recorded {e['recorded_at']}."
+    elif kind == "odometer_reset_recorded":
+        body = (
+            f"Recorded the odometer drop from {_num(e['from_km'])} km to {_num(e['to_km'])} km "
+            f"on {when} as a reset."
+        )
+    elif kind == "odometer_reset_removed":
+        body = (
+            f"Removed the recorded reset for the odometer drop from {_num(e['from_km'])} km "
+            f"to {_num(e['to_km'])} km on {when}."
+        )
     elif kind == "registration_match":
         same = "the same car as" if choice == "same_car" else "a different car from"
         body = (

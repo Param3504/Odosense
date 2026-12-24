@@ -29,6 +29,8 @@ DATA_TABLES = (
     "baseline_checks",
     "standby_notes",
     "energy_not_counted",
+    "odometer_step_resets",
+    "odometer_step_results",
     "trip_reviews",
     "trip_results",
     "energy_prices",

@@ -7,7 +7,15 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_owner
 from app.db import get_session
-from app.models import OdometerReading, OdometerReadingResult, OdometerReadingReview, Owner
+from app.models import (
+    OdometerReading,
+    OdometerReadingResult,
+    OdometerReadingReview,
+    OdometerStepReset,
+    OdometerStepResult,
+    Owner,
+)
+from app.notes import RequiredNote
 from app.services import decisions
 from app.services.rebuild import rebuild
 from app.timeutil import now_ist
@@ -83,3 +91,109 @@ def review_reading(
         "state": result.state if result is not None else review.status,
         "decided_at": review.decided_at.isoformat(),
     }
+
+
+class StepBody(BaseModel):
+    note: RequiredNote
+
+
+def _step_for(session, owner, reading_id):
+    reading = session.scalars(
+        select(OdometerReading).where(
+            OdometerReading.id == reading_id, OdometerReading.owner_id == owner.id
+        )
+    ).first()
+    if reading is None:
+        raise HTTPException(status_code=404, detail="odometer reading not found")
+    step = session.scalars(
+        select(OdometerStepResult).where(OdometerStepResult.odometer_reading_id == reading.id)
+    ).first()
+    return reading, step
+
+
+def _step_effect(step):
+    return {
+        "from_km": step.from_km,
+        "to_km": step.to_km,
+        "recorded_at": step.recorded_at.isoformat(),
+        "reversible": True,
+    }
+
+
+@router.post("/odometer-readings/{reading_id}/reset")
+def record_step_reset(
+    reading_id: int,
+    body: StepBody,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    reading, step = _step_for(session, owner, reading_id)
+    if step is None or not step.continues or step.state != "open":
+        raise HTTPException(
+            status_code=422, detail="this reading is not an odometer step that continues from the lower figure"
+        )
+    now = now_ist()
+    reset = session.scalars(
+        select(OdometerStepReset).where(OdometerStepReset.odometer_reading_id == reading.id)
+    ).first()
+    if reset is None:
+        reset = OdometerStepReset(
+            owner_id=owner.id, vehicle_id=reading.vehicle_id, odometer_reading_id=reading.id
+        )
+        session.add(reset)
+    reset.effective_at = reading.recorded_at
+    reset.note = body.note
+    reset.decided_at = now
+    reset.removed_at = None
+    decisions.record(
+        session,
+        owner.id,
+        reading.vehicle_id,
+        "odometer_reset_recorded",
+        ("reading", reading.id, reading.recorded_at.date()),
+        "recorded",
+        body.note,
+        _step_effect(step),
+        True,
+        now,
+    )
+    session.commit()
+    rebuild(session, owner.id, {reading.vehicle_id}, None, now, "data_changed")
+    return {
+        "odometer_reading_id": reading.id,
+        "state": "recorded",
+        "effective_at": reset.effective_at.isoformat(),
+        "decided_at": now.isoformat(),
+    }
+
+
+@router.delete("/odometer-readings/{reading_id}/reset")
+def remove_step_reset(
+    reading_id: int,
+    body: StepBody,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    reading, step = _step_for(session, owner, reading_id)
+    reset = session.scalars(
+        select(OdometerStepReset).where(OdometerStepReset.odometer_reading_id == reading.id)
+    ).first()
+    if reset is None or reset.removed_at is not None or step is None:
+        raise HTTPException(status_code=409, detail="no reset is recorded for this reading")
+    now = now_ist()
+    reset.removed_at = now
+    decisions.record(
+        session,
+        owner.id,
+        reading.vehicle_id,
+        "odometer_reset_removed",
+        ("reading", reading.id, reading.recorded_at.date()),
+        "removed",
+        body.note,
+        _step_effect(step),
+        False,
+        now,
+    )
+    session.commit()
+    rebuild(session, owner.id, {reading.vehicle_id}, None, now, "data_changed")
+    return {"odometer_reading_id": reading.id, "state": "open", "removed_at": now.isoformat()}

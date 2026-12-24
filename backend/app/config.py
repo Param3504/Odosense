@@ -64,6 +64,7 @@ class Settings:
     ev_level_tol: float = 5
     stale_days: float = 3
     learning_days: float = 28
+    rhythm_min_uploads: float = 4
     fill_trip_margin_min: float = 10
     standby_min_litre: float = 5
     standby_min_kg: float = 4
@@ -142,6 +143,7 @@ SETTING_RANGES = {
     "ev_level_tol": (1, 30, False),
     "stale_days": (1, 60, True),
     "learning_days": (7, 180, True),
+    "rhythm_min_uploads": (3, 50, True),
     "fill_trip_margin_min": (0, 120, True),
     "standby_min_litre": (0.5, 50, False),
     "standby_min_kg": (0.3, 40, False),
