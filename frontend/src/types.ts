@@ -230,12 +230,15 @@ export type FactChange = {
   note: string | null;
 };
 
+export type Formerly = { alias_id: number; registration: string; until: string };
+
 export type Car = {
   vehicle_id: number;
   registration: string;
   energy_type: string;
   retired_on: string | null;
   fact_changes: FactChange[];
+  formerly: Formerly[];
   flagged: boolean;
   flags: FlagRow[];
   held: FlagRow[];

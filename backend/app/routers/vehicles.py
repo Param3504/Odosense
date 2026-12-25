@@ -13,6 +13,7 @@ from app.models import (
     BaselineCheck,
     BaselineConfirmation,
     DailyReconciliation,
+    DecisionLog,
     DayRevision,
     EnergyEvent,
     EnergyEventResult,
@@ -23,9 +24,11 @@ from app.models import (
     SteadyRatio,
     SteadyRatioConfirmation,
     Vehicle,
+    VehicleAlias,
 )
 from app.notes import RequiredNote
-from app.services import car_facts, decisions
+from app.registration import registration_key
+from app.services import car_facts, decisions, registrations
 from app.services.rebuild import rebuild
 from app.services.resolution import resolution_effect
 from app.timeutil import now_ist
@@ -54,6 +57,20 @@ class RetireBody(BaseModel):
 
     retired_on: date
     note: str | None = Field(default=None, max_length=200)
+
+
+class RegistrationBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    registration: str = Field(min_length=1, max_length=32)
+    effective_on: date
+    note: RequiredNote
+
+
+class RegistrationRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: RequiredNote
 
 
 class SteadyConfirm(BaseModel):
@@ -112,6 +129,7 @@ def view(session: Session, owner_id: int, v: Vehicle) -> dict:
         session, v, load_settings(session, owner_id).resolution_cap_share
     )
     body["fact_changes"] = car_facts.fact_changes(session, v)
+    body["formerly"] = registrations.formerly(session, v)
     return body
 
 
@@ -387,6 +405,184 @@ def patch_vehicle(
     except Exception:
         session.rollback()
         raise HTTPException(status_code=500, detail="the edit could not be applied; nothing was changed")
+    return view(session, owner.id, vehicle)
+
+
+@router.post("/vehicles/{vehicle_id}/registration")
+def record_registration(
+    vehicle_id: int,
+    body: RegistrationBody,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    now = now_ist()
+    plate = body.registration.strip()
+    key = registration_key(plate)
+    if not key:
+        raise HTTPException(status_code=422, detail="registration has no letters or digits")
+    if body.effective_on > now.date():
+        raise HTTPException(status_code=422, detail="effective_on cannot be in the future")
+    first_day = session.scalar(
+        select(func.min(DailyReconciliation.day)).where(DailyReconciliation.vehicle_id == vehicle.id)
+    )
+    if first_day is not None and body.effective_on < first_day:
+        raise HTTPException(
+            status_code=422,
+            detail=f"effective_on cannot be before the car's first data day, {first_day.isoformat()}",
+        )
+    if key == vehicle.registration_key:
+        raise HTTPException(status_code=409, detail="that is already this car's registration")
+    taken = session.scalars(
+        select(Vehicle).where(Vehicle.owner_id == owner.id, Vehicle.registration_key == key)
+    ).first()
+    if taken is not None:
+        raise HTTPException(status_code=409, detail=f"{taken.registration} is another car of this fleet")
+    alias = session.scalars(
+        select(VehicleAlias).where(
+            VehicleAlias.owner_id == owner.id,
+            VehicleAlias.alias_key == key,
+            VehicleAlias.removed_at.is_(None),
+        )
+    ).first()
+    if alias is not None:
+        raise HTTPException(status_code=409, detail="that registration is already an alias of a car")
+    old_plate = vehicle.registration
+    old_key = vehicle.registration_key
+    record = session.scalars(
+        select(VehicleAlias).where(VehicleAlias.owner_id == owner.id, VehicleAlias.alias_key == old_key)
+    ).first()
+    if record is None:
+        record = VehicleAlias(owner_id=owner.id, alias_key=old_key, created_at=now)
+        session.add(record)
+    record.vehicle_id = vehicle.id
+    record.kind = "new_registration"
+    record.effective_on = body.effective_on
+    record.note = body.note
+    record.decided_at = now
+    record.removed_at = None
+    vehicle.registration = plate
+    vehicle.registration_key = key
+    try:
+        session.flush()
+        text = (
+            f"new registration {plate} for the car formerly {old_plate}, from {body.effective_on.isoformat()}"
+        )
+        decisions.record(
+            session,
+            owner.id,
+            vehicle.id,
+            "registration_recorded",
+            ("registration", record.id, body.effective_on),
+            "recorded",
+            body.note,
+            {
+                "old": old_plate,
+                "new": plate,
+                "effective_on": body.effective_on.isoformat(),
+                "text": text,
+            },
+            False,
+            now,
+        )
+        rebuild(session, owner.id, {vehicle.id}, None, now, "data_changed", commit=False)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise HTTPException(status_code=500, detail="the registration could not be recorded; nothing was changed")
+    return view(session, owner.id, vehicle)
+
+
+@router.delete("/vehicles/{vehicle_id}/registration/{alias_id}")
+def remove_registration(
+    vehicle_id: int,
+    alias_id: int,
+    body: RegistrationRemove,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    record = session.scalars(
+        select(VehicleAlias).where(
+            VehicleAlias.id == alias_id,
+            VehicleAlias.owner_id == owner.id,
+            VehicleAlias.vehicle_id == vehicle.id,
+            VehicleAlias.kind == "new_registration",
+        )
+    ).first()
+    if record is None:
+        raise HTTPException(status_code=404, detail="registration record not found")
+    if record.removed_at is not None:
+        raise HTTPException(status_code=409, detail="that registration record is already removed")
+    later = session.scalars(
+        select(VehicleAlias).where(
+            VehicleAlias.vehicle_id == vehicle.id,
+            VehicleAlias.kind == "new_registration",
+            VehicleAlias.removed_at.is_(None),
+            VehicleAlias.id != record.id,
+            VehicleAlias.decided_at > record.decided_at,
+        )
+    ).first()
+    if later is not None:
+        raise HTTPException(
+            status_code=409, detail="a later registration record depends on this one: remove that first"
+        )
+    taken = session.scalars(
+        select(Vehicle).where(
+            Vehicle.owner_id == owner.id,
+            Vehicle.registration_key == record.alias_key,
+            Vehicle.id != vehicle.id,
+        )
+    ).first()
+    other_alias = session.scalars(
+        select(VehicleAlias).where(
+            VehicleAlias.owner_id == owner.id,
+            VehicleAlias.alias_key == record.alias_key,
+            VehicleAlias.id != record.id,
+            VehicleAlias.removed_at.is_(None),
+        )
+    ).first()
+    if taken is not None or other_alias is not None:
+        raise HTTPException(status_code=409, detail="the old registration now belongs to another car")
+    now = now_ist()
+    recorded = session.scalars(
+        select(DecisionLog)
+        .where(
+            DecisionLog.owner_id == owner.id,
+            DecisionLog.kind == "registration_recorded",
+            DecisionLog.item_id == record.id,
+        )
+        .order_by(DecisionLog.id.desc())
+    ).first()
+    old_plate = recorded.effect["old"] if recorded is not None else record.alias_key
+    new_plate = vehicle.registration
+    record.removed_at = now
+    vehicle.registration = old_plate
+    vehicle.registration_key = record.alias_key
+    try:
+        session.flush()
+        decisions.record(
+            session,
+            owner.id,
+            vehicle.id,
+            "registration_removed",
+            ("registration", record.id, record.effective_on),
+            "removed",
+            body.note,
+            {
+                "old": old_plate,
+                "new": new_plate,
+                "effective_on": record.effective_on.isoformat(),
+                "text": f"removed the new registration {new_plate}; the car is {old_plate} again",
+            },
+            False,
+            now,
+        )
+        rebuild(session, owner.id, {vehicle.id}, None, now, "data_changed", commit=False)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise HTTPException(status_code=500, detail="the registration could not be removed; nothing was changed")
     return view(session, owner.id, vehicle)
 
 

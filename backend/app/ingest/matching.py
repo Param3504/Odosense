@@ -19,7 +19,11 @@ class Resolver:
             self.cars[vehicle.registration_key] = vehicle
             self.vehicles[vehicle.id] = vehicle
         self.aliases = {}
-        for alias in session.scalars(select(VehicleAlias).where(VehicleAlias.owner_id == owner_id)):
+        for alias in session.scalars(
+            select(VehicleAlias).where(
+                VehicleAlias.owner_id == owner_id, VehicleAlias.removed_at.is_(None)
+            )
+        ):
             self.aliases[alias.alias_key] = self.vehicles[alias.vehicle_id]
         self.matches = {}
         for match in session.scalars(

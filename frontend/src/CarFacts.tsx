@@ -81,6 +81,72 @@ export function CarFacts({ car, token, reload }: { car: Car; token: string; relo
         </button>
       </div>
       {problem && <p className="error">{problem}</p>}
+      <NewRegistration car={car} token={token} reload={reload} />
+    </div>
+  );
+}
+
+function NewRegistration({ car, token, reload }: { car: Car; token: string; reload: () => void }) {
+  const [plate, setPlate] = useState("");
+  const [day, setDay] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [removeNote, setRemoveNote] = useState("");
+  const newest = car.formerly[0];
+  async function send(path: string, body: unknown, method: "POST" | "DELETE") {
+    setBusy(true);
+    setProblem(null);
+    const outcome = await postAction(token, path, body, method);
+    setBusy(false);
+    if (outcome.ok) {
+      setPlate("");
+      setDay("");
+      setNote("");
+      setRemoveNote("");
+      reload();
+    } else {
+      setProblem(outcome.message);
+    }
+  }
+  return (
+    <div className="actions">
+      <label>
+        New registration <input type="text" maxLength={32} value={plate} onChange={(e) => setPlate(e.target.value)} />
+      </label>{" "}
+      <label>
+        From <input type="date" value={day} onChange={(e) => setDay(e.target.value)} />
+      </label>{" "}
+      <label>
+        Note <input type="text" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+      </label>{" "}
+      <button
+        type="button"
+        disabled={busy || plate.trim() === "" || day === "" || note.trim() === ""}
+        onClick={() =>
+          send(`/vehicles/${car.vehicle_id}/registration`, { registration: plate.trim(), effective_on: day, note: note.trim() }, "POST")
+        }
+      >
+        Record a new registration
+      </button>
+      {newest && (
+        <>
+          {" "}
+          <label>
+            Note <input type="text" maxLength={500} value={removeNote} onChange={(e) => setRemoveNote(e.target.value)} />
+          </label>{" "}
+          <button
+            type="button"
+            disabled={busy || removeNote.trim() === ""}
+            onClick={() =>
+              send(`/vehicles/${car.vehicle_id}/registration/${newest.alias_id}`, { note: removeNote.trim() }, "DELETE")
+            }
+          >
+            Remove (back to {newest.registration})
+          </button>
+        </>
+      )}
+      {problem && <p className="error">{problem}</p>}
     </div>
   );
 }

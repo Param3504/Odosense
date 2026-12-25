@@ -306,6 +306,12 @@ function Reg({ car }: { car: Car }) {
   return (
     <>
       {car.registration}
+      {car.formerly.length > 0 && (
+        <span className="note">
+          {" "}
+          (formerly {car.formerly.map((f) => `${f.registration} until ${f.until}`).join(", ")})
+        </span>
+      )}
       <Unchecked id={car.vehicle_id} />
       {car.retired_on && <span className="badge"> retired on {car.retired_on}</span>}
     </>

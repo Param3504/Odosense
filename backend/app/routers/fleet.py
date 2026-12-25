@@ -54,7 +54,7 @@ from app.models import (
 )
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
-from app.services import car_facts, decisions
+from app.services import car_facts, decisions, registrations
 from app.services.checked import (
     building_rows,
     checked_times,
@@ -1284,6 +1284,7 @@ def fleet_report(
                 "energy_type": vehicle.energy_type,
                 "retired_on": vehicle.retired_on.isoformat() if vehicle.retired_on else None,
                 "fact_changes": car_facts.fact_changes(session, vehicle),
+                "formerly": registrations.formerly(session, vehicle),
                 "flagged": bool(own),
                 "flags": [_flag_row(session, f, priced, settings) for f in own],
                 "held": [_flag_row(session, f, priced, settings) for f in held],

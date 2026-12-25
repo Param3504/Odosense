@@ -143,9 +143,13 @@ def decide(
         ).first()
         if taken is not None and taken.id != match.candidate_vehicle_id:
             raise HTTPException(status_code=409, detail="that registration is already another car")
-        if alias is not None and alias.vehicle_id != match.candidate_vehicle_id:
+        if alias is not None and alias.removed_at is not None:
+            alias.removed_at = None
+            alias.vehicle_id = match.candidate_vehicle_id
+            alias.kind = "match"
+        elif alias is not None and alias.vehicle_id != match.candidate_vehicle_id:
             raise HTTPException(status_code=409, detail="that registration is already an alias of another car")
-        if alias is None and taken is None:
+        elif alias is None and taken is None:
             session.add(
                 VehicleAlias(
                     owner_id=owner.id,
