@@ -892,6 +892,17 @@ export default function Report({
         {report.cars.map((c) => (
           <CarFacts key={c.vehicle_id} car={c} token={token} reload={reload} />
         ))}
+        <h3>A paid-only car beside the others</h3>
+        {report.checks.peer_empty_running.cars.length === 0 && <p className="note">No paid-only cars.</p>}
+        {report.checks.peer_empty_running.text && <p className="note">{report.checks.peer_empty_running.text}</p>}
+        {report.checks.peer_empty_running.cars
+          .filter((c) => c.text !== "")
+          .map((c) => (
+            <p key={c.vehicle_id}>
+              <Unchecked id={c.vehicle_id} />
+              {c.text}
+            </p>
+          ))}
         <h3>Recent uploads: dates and numbers read</h3>
         {report.checks.recent_uploads.length === 0 && <p className="note">No uploads yet.</p>}
         {report.checks.recent_uploads.map((u) => (

@@ -135,3 +135,88 @@ def build_fleet(rows, settings, latest_day):
             for vehicle_id in entry["vehicle_ids"]:
                 holds[(vehicle_id, entry["day"])] = GPS_LOSS
     return notices, holds
+
+
+PEER_COMPARED_STATES = ("ok", "gap", "calibrating")
+
+
+def peer_text(entry, registration):
+    percent = round(entry["ratio"] * 100, 1)
+    median = round(entry["peer_median_ratio"] * 100, 1)
+    floor = ""
+    if entry["floor_ratio"] is not None and entry["floor_ratio"] > entry["peer_median_ratio"]:
+        floor = f" (read as {round(entry['floor_ratio'] * 100, 1):g} percent, the usual tolerance)"
+    return (
+        f"{registration}: over {entry['days']} days from {entry['window_start']} to {entry['window_end']}, "
+        f"{round(entry['unexplained_km'], 1):g} km of {round(entry['paid_km'], 1):g} paid km ({percent:g} percent) "
+        f"were not explained by trips. The other {entry['peer_count']} paid-only cars are at {median:g} percent "
+        f"in the middle{floor}, so this car is {round(entry['multiple'], 1):g} times as high. Cars on different "
+        "work (airport, outstation, city) differ for honest reasons; nothing here says why."
+    )
+
+
+def peer_section_text(eligible, peer_min_cars):
+    return (
+        f"{eligible} paid-only cars have enough days; at least {peer_min_cars} are needed to compare them "
+        "with each other. Nothing was compared."
+    )
+
+
+def build_peers(rows, live_ids, settings, latest_day):
+    if latest_day is None:
+        return []
+    days = int(settings.peer_days)
+    window_start = latest_day - timedelta(days=days - 1)
+    need = days // 2
+    by_car = {}
+    for row in rows:
+        if row.vehicle_id not in live_ids or not (window_start <= row.day <= latest_day):
+            continue
+        if row.coverage != "paid_only":
+            continue
+        by_car.setdefault(row.vehicle_id, []).append(row)
+    entries = {}
+    for vehicle_id, mine in by_car.items():
+        compared = [
+            r
+            for r in mine
+            if r.unexplained_km is not None
+            and r.problem != "implausible_trip"
+            and r.state in PEER_COMPARED_STATES
+        ]
+        unexplained = sum(r.unexplained_km for r in compared)
+        paid = sum(r.gps_km or 0 for r in compared)
+        entry = {
+            "vehicle_id": vehicle_id,
+            "window_start": window_start,
+            "window_end": latest_day,
+            "days": len(compared),
+            "unexplained_km": round(unexplained, 2) if compared else None,
+            "paid_km": round(paid, 2) if compared and paid > 0 else None,
+            "ratio": None,
+            "peer_count": 0,
+            "peer_median_ratio": None,
+            "floor_ratio": None,
+            "multiple": None,
+            "state": "no_paid_km",
+        }
+        if paid > 0 and len(compared) >= need:
+            entry["ratio"] = unexplained / paid
+            entry["state"] = "eligible"
+        elif paid > 0:
+            entry["state"] = "too_few_days"
+        entries[vehicle_id] = entry
+    eligible = [e for e in entries.values() if e["state"] == "eligible"]
+    for entry in eligible:
+        if len(eligible) < int(settings.peer_min_cars):
+            entry["state"] = "too_few_cars"
+            continue
+        peers = [e["ratio"] for e in eligible if e is not entry]
+        median = statistics.median(peers)
+        floor = max(median, settings.tol_pct)
+        entry["peer_count"] = len(peers)
+        entry["peer_median_ratio"] = median
+        entry["floor_ratio"] = floor
+        entry["multiple"] = entry["ratio"] / floor
+        entry["state"] = "noted" if entry["ratio"] > settings.peer_multiple * floor + 1e-12 else "compared"
+    return sorted(entries.values(), key=lambda e: e["vehicle_id"])

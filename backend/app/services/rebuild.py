@@ -14,7 +14,7 @@ from app.engine.readings import check_readings, mark_joined_days
 from app.engine.steps import StepPoint, find_steps
 from app.engine.ratio import ignored_km_week, lapse_reason_for, propose_ratio, review_state
 from app.freshness import counted, latest_counted
-from app.services.flags import run_flag_pass, run_fleet_pass
+from app.services.flags import run_flag_pass, run_fleet_pass, run_peer_pass
 from app.services.holds import sync_hold_marks
 from app.models import (
     BaselineCheck,
@@ -612,6 +612,7 @@ def rebuild_with_summary(
         total += _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason)
     session.flush()
     fleet = run_fleet_pass(session, owner_id, settings, latest)
+    run_peer_pass(session, owner_id, settings, latest, now)
     notice_open = any(
         n["kind"] == "notice" and n["day"] == latest and latest is not None
         for n in fleet["notices"]

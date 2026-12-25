@@ -38,6 +38,7 @@ from app.routers.fleet import (
 from app.services import decisions, export
 from app.services.checked import checked_times, energy_status_message, open_checked_flags, since_check_row
 from app.services.holds import add_waiting, not_fully_checked, not_fully_checked_text
+from app.services.peers import peers_for_owner
 from app.services.rebuild import _distance_view
 from app.timeutil import ist_day, now_ist
 
@@ -571,6 +572,8 @@ def _caveat_lines(car, learning_days, hold_age_days, rhythm=None):
             + ", ".join(f"{k} {by[k]}" for k in sorted(by))
             + ")"
         )
+    if car["peer"] is not None and car["peer"]["state"] == "noted":
+        lines.append(car["peer"]["text"])
     if car["energy_status_message"]:
         lines.append(car["energy_status_message"])
     if car["not_fully_checked_items"]:
@@ -710,6 +713,7 @@ def build_summary(session: Session, owner: Owner, period, start, end):
     for f in open_checked_flags(session, owner.id):
         checked_open[f.vehicle_id].append(f)
     logged = decisions.by_car(decisions.entries_between(session, owner.id, first, last))
+    peers = {c["vehicle_id"]: c for c in peers_for_owner(session, owner.id, settings)["cars"]}
     for vehicle in vehicles:
         mine = rows.get(vehicle.id, [])
         if not (mine or vehicle.id in recorded) or (vehicle.retired_on is not None and vehicle.retired_on < first):
@@ -776,6 +780,7 @@ def build_summary(session: Session, owner: Owner, period, start, end):
                     session, owner.id, vehicle.id, date.fromisoformat(freshness["as_of"]), settings
                 ),
                 "watch": watch.get(vehicle.id, []),
+                "peer": peers.get(vehicle.id),
             }
         )
     hold_age_days = int(settings.hold_age_days)

@@ -139,6 +139,13 @@ NOTE_REGISTER = (
         "action": None,
     },
     {
+        "kind": "peer_empty_running",
+        "edge_case": "EC-085",
+        "checks_key": "peer_empty_running",
+        "section": "Checks, A paid-only car beside the others",
+        "action": None,
+    },
+    {
         "kind": "recent_uploads",
         "edge_case": "EC-073",
         "checks_key": "recent_uploads",

@@ -55,6 +55,7 @@ from app.models import (
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
 from app.services import car_facts, decisions, registrations
+from app.services.peers import peers_for_owner
 from app.services.checked import (
     building_rows,
     checked_times,
@@ -1104,6 +1105,7 @@ def fleet_report(
         "notices": [],
         "checks": {
             "capacity": [_capacity_check(v) for v in vehicles],
+            "peer_empty_running": peers_for_owner(session, owner.id, settings),
             "shared_meters": UNCHECKED,
             "ratio_reviews_due": [],
             "held_odometer_high": [],

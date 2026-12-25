@@ -488,7 +488,24 @@ export type EnergyStatus = {
   not_counted: EnergyNotCounted[];
 };
 
+export type PeerEntry = {
+  vehicle_id: number;
+  registration: string;
+  state: string;
+  days: number;
+  window_start: string;
+  window_end: string;
+  unexplained_km: number | null;
+  paid_km: number | null;
+  ratio: number | null;
+  peer_count: number;
+  peer_median_ratio: number | null;
+  multiple: number | null;
+  text: string;
+};
+
 export type Checks = {
+  peer_empty_running: { cars: PeerEntry[]; text: string };
   recent_uploads: RecentUpload[];
   energy_status: EnergyStatus;
   fills_held: FillHeld[];

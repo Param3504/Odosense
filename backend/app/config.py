@@ -80,6 +80,9 @@ class Settings:
     trip_meter_low_share: float = 0.5
     trip_meter_min_count: float = 3
     trip_meter_period_days: float = 30
+    peer_min_cars: float = 4
+    peer_multiple: float = 2.0
+    peer_days: float = 28
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -159,6 +162,9 @@ SETTING_RANGES = {
     "trip_meter_low_share": (0.05, 0.9, False),
     "trip_meter_min_count": (2, 20, True),
     "trip_meter_period_days": (7, 180, True),
+    "peer_min_cars": (3, 10, True),
+    "peer_multiple": (1.2, 10, False),
+    "peer_days": (14, 90, True),
 }
 
 READ_ONLY_KEYS = ("max_vehicles",)

@@ -1088,6 +1088,13 @@ def render(result):
         "not judged, and stays held.",
         f"- no_heartbeat_short: {cause['flags']} flags in S1, {cause['with_sentence']} carrying the cause-unknown sentence.",
         "",
+        "## Peer comparison of paid-only cars (EC-085)",
+        "",
+        "Not scored. The note beside a paid-only car compares its empty running with the median of the owner's "
+        "other paid-only cars. The minimum number of cars (peer_min_cars), the multiple (peer_multiple) and the "
+        "window (peer_days) are unverified placeholders with no data behind them; the synthetic fleet has one "
+        "paid-only car, so it cannot exercise the note. It is a note, never a flag, and says nothing about cause.",
+        "",
         "## What these numbers do not say",
         "",
         "They do not say that any default is right, that any placeholder is close to a real value, or that a rule "

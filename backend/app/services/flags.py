@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from sqlalchemy import delete, select
 
 from app.engine.explain import flag_text
-from app.engine.fleet import build_fleet
+from app.engine.fleet import build_fleet, build_peers
 from app.engine.eras import CHANGE_KIND, build_eras, era_on
 from app.engine.flagging import (
     HOLDABLE_KINDS,
@@ -29,6 +29,7 @@ from app.models import (
     Flag,
     FleetNotice,
     OdometerStepResult,
+    PeerComparison,
     ReconciliationInterval,
     StandbyNote,
     SteadyRatio,
@@ -83,6 +84,24 @@ def run_fleet_pass(session, owner_id, settings, latest_day):
     session.flush()
     new = {(n["day"], n["problem"], n["kind"], n["cars_key"]) for n in notices}
     return {"notices_added": len(new - old), "notices_removed": len(old - new), "notices": notices}
+
+
+def run_peer_pass(session, owner_id, settings, latest_day, now):
+    rows = list(
+        session.scalars(select(DailyReconciliation).where(DailyReconciliation.owner_id == owner_id))
+    )
+    live = {
+        v.id
+        for v in session.scalars(
+            select(Vehicle).where(Vehicle.owner_id == owner_id, Vehicle.retired_on.is_(None))
+        )
+    }
+    entries = build_peers(rows, live, settings, latest_day)
+    session.execute(delete(PeerComparison).where(PeerComparison.owner_id == owner_id))
+    for entry in entries:
+        values = {k: v for k, v in entry.items()}
+        session.add(PeerComparison(owner_id=owner_id, computed_on=now.date(), **values))
+    session.flush()
 
 
 def _overlaps(first_a, last_a, first_b, last_b, close_days):

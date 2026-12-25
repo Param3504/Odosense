@@ -730,6 +730,26 @@ class StandbyNote(Base):
     unit: Mapped[str] = mapped_column(String(8))
 
 
+class PeerComparison(Base):
+    __tablename__ = "peer_comparisons"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), unique=True)
+    computed_on: Mapped[date] = mapped_column(Date)
+    window_start: Mapped[date] = mapped_column(Date)
+    window_end: Mapped[date] = mapped_column(Date)
+    days: Mapped[int] = mapped_column()
+    unexplained_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    paid_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
+    peer_count: Mapped[int] = mapped_column(default=0)
+    peer_median_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
+    floor_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
+    multiple: Mapped[float | None] = mapped_column(Float, nullable=True)
+    state: Mapped[str] = mapped_column(String(16))
+
+
 class TripReview(Base):
     __tablename__ = "trip_reviews"
 
