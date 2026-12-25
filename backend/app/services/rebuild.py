@@ -588,6 +588,7 @@ def rebuild_with_summary(
     dry_run=False,
     change_note=None,
     upload_id=None,
+    commit=True,
 ) -> dict:
     settings = settings or load_settings(session, owner_id)
     largest_upload = session.scalar(
@@ -652,7 +653,7 @@ def rebuild_with_summary(
     }
     if dry_run:
         session.rollback()
-    else:
+    elif commit:
         session.commit()
     return {"vehicles": len(vehicles), "days": total, "summary": summary}
 
@@ -668,8 +669,19 @@ def rebuild(
     dry_run=False,
     change_note=None,
     upload_id=None,
+    commit=True,
 ) -> dict:
     result = rebuild_with_summary(
-        session, owner_id, vehicle_ids, from_day, now, reason, settings, dry_run, change_note, upload_id
+        session,
+        owner_id,
+        vehicle_ids,
+        from_day,
+        now,
+        reason,
+        settings,
+        dry_run,
+        change_note,
+        upload_id,
+        commit,
     )
     return {"vehicles": result["vehicles"], "days": result["days"]}

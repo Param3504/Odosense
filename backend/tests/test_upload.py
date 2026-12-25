@@ -34,7 +34,9 @@ def add_vehicles(client, auth, rows=("KA01AA0001,Dzire,petrol,18,km/l",)):
 
 
 def add_source(client, auth, name="platform", coverage="paid_only"):
-    return client.post("/sources", json={"name": name, "coverage": coverage}, headers=auth)
+    return client.post(
+        "/sources", json={"name": name, "coverage": coverage, "note": "paid trips only"}, headers=auth
+    )
 
 
 TRIP_HEADER = "registration,started_at,ended_at,distance_km,source\n"

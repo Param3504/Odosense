@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_owner
 from app.db import get_session
-from app.engine.explain import held_check_text
+from app.engine.explain import held_check_text, withdrawn_reason_text
 from app.models import DailyReconciliation, Flag, FleetNotice, Owner, Vehicle
 from app.config import load_settings
 from app.services import decisions
@@ -39,6 +39,7 @@ def shape_flag(flag: Flag, registration: str, detail: bool = False, settings=Non
         "held_state": flag.held_state,
         "withdrawn_at": flag.withdrawn_at.isoformat() if flag.withdrawn_at else None,
         "withdrawn_reason": flag.withdrawn_reason,
+        "withdrawn_reason_text": withdrawn_reason_text(flag.withdrawn_reason),
         "withdrawn_note": flag.withdrawn_note,
         "checked_at": flag.checked_at.isoformat() if flag.checked_at else None,
         "checked_note": flag.checked_note,

@@ -445,3 +445,16 @@ def registration_match_text(row):
         f"one edit from {row['candidate_registration']}. Say whether it is the same car or a "
         "different car, then upload the file again."
     )
+
+
+WITHDRAWN_REASONS = {
+    "car_facts_changed": "a fact about the car was edited",
+    "odometer_step_recorded": "an odometer step was recorded as a reset",
+    "odometer_step_removed": "a recorded odometer reset was removed",
+}
+
+
+def withdrawn_reason_text(reason):
+    if reason is None:
+        return None
+    return WITHDRAWN_REASONS.get(reason, reason)

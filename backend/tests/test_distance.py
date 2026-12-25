@@ -426,7 +426,9 @@ def test_patch_sets_capacity_and_rebuilds(client, auth):
     )
     days = client.get(f"/vehicles/{vid}/days", headers=auth).json()["days"]
     assert days[-1]["problem"] == "odometer_backward"
-    response = client.patch(f"/vehicles/{vid}", json={"odometer_max_km": 1000000}, headers=auth)
+    response = client.patch(
+        f"/vehicles/{vid}", json={"odometer_max_km": 1000000, "note": "wraps at a million"}, headers=auth
+    )
     assert response.status_code == 200 and response.json()["odometer_max_km"] == 1000000
     days = client.get(f"/vehicles/{vid}/days", headers=auth).json()["days"]
     assert days[-1]["odo_km"] == 160 and days[-1]["reason"] == "odometer_wrap"

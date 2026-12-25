@@ -52,7 +52,7 @@ export async function postAction(
   token: string,
   path: string,
   body: unknown,
-  method: "POST" | "DELETE" = "POST",
+  method: "POST" | "DELETE" | "PATCH" = "POST",
 ): Promise<ReviewOutcome> {
   let response: Response;
   try {

@@ -25,7 +25,7 @@ from app.models import (
     Vehicle,
 )
 from app.notes import RequiredNote
-from app.services import decisions
+from app.services import car_facts, decisions
 from app.services.rebuild import rebuild
 from app.services.resolution import resolution_effect
 from app.timeutil import now_ist
@@ -41,6 +41,9 @@ SETTLING_LABEL = "data may still arrive"
 
 
 class VehiclePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = Field(default=None, max_length=500)
     odometer_max_km: float | None = Field(default=None, gt=0)
     capacity_qty: float | None = Field(default=None, gt=0)
     odometer_resolution_km: float | None = Field(default=None, gt=0, le=1000)
@@ -108,6 +111,7 @@ def view(session: Session, owner_id: int, v: Vehicle) -> dict:
     body["resolution_effect"] = resolution_effect(
         session, v, load_settings(session, owner_id).resolution_cap_share
     )
+    body["fact_changes"] = car_facts.fact_changes(session, v)
     return body
 
 
@@ -310,36 +314,79 @@ def patch_vehicle(
     if "capacity_qty" in body.model_fields_set and body.capacity_qty is not None:
         if vehicle.energy_type == "hybrid":
             raise HTTPException(status_code=422, detail="capacity is not accepted for a hybrid car")
-    if "odometer_max_km" in body.model_fields_set:
-        vehicle.odometer_max_km = body.odometer_max_km
-    if "capacity_qty" in body.model_fields_set:
-        vehicle.capacity_qty = body.capacity_qty
+    changes = []
+    for fact, field, label in car_facts.FACTS:
+        if field not in body.model_fields_set:
+            continue
+        old, new = getattr(vehicle, field), getattr(body, field)
+        if old == new:
+            continue
+        changes.append((fact, field, label, old, new))
+    note = body.note.strip() if body.note and body.note.strip() else None
+    if note is None and any(car_facts.loosens(fact, old, new) for fact, _, _, old, new in changes):
+        raise HTTPException(status_code=422, detail="a note is required: say why")
+    if not changes:
+        return view(session, owner.id, vehicle)
     now = now_ist()
-    if (
-        "odometer_resolution_km" in body.model_fields_set
-        and body.odometer_resolution_km != vehicle.odometer_resolution_km
-    ):
-        share = load_settings(session, owner.id).resolution_cap_share
-        if body.odometer_resolution_km is None:
-            choice, effect = "cleared", resolution_effect(session, vehicle, share)
-            vehicle.odometer_resolution_km = None
-        else:
-            vehicle.odometer_resolution_km = body.odometer_resolution_km
-            choice, effect = "recorded", resolution_effect(session, vehicle, share)
-        decisions.record(
+    share = load_settings(session, owner.id).resolution_cap_share
+    before = car_facts.figures(session, vehicle)
+    for _, field, _, _, new in changes:
+        setattr(vehicle, field, new)
+    session.flush()
+    try:
+        rebuild(
             session,
             owner.id,
-            vehicle.id,
-            "resolution_recorded",
-            ("resolution", vehicle.id, None),
-            choice,
+            {vehicle.id},
             None,
-            effect,
-            choice == "recorded",
             now,
+            "car_facts_changed",
+            change_note=note,
+            commit=False,
         )
-    session.commit()
-    rebuild(session, owner.id, {vehicle.id}, None, now, "data_changed")
+        after = car_facts.figures(session, vehicle)
+        withdrawn = car_facts.withdrawn_by_edit(session, vehicle, now)
+        texts = []
+        for fact, field, label, old, new in changes:
+            if fact == "resolution":
+                choice = "cleared" if new is None else "recorded"
+                effect = resolution_effect(session, vehicle, share)
+                decisions.record(
+                    session,
+                    owner.id,
+                    vehicle.id,
+                    "resolution_recorded",
+                    ("resolution", vehicle.id, None),
+                    choice,
+                    note,
+                    effect,
+                    car_facts.loosens(fact, old, new),
+                    now,
+                )
+                continue
+            others = [c[2] for c in changes if c[0] != fact]
+            effect = car_facts.effect_for(
+                vehicle, fact, label, old, new, before, after, len(withdrawn), others
+            )
+            texts.append(effect["text"])
+            decisions.record(
+                session,
+                owner.id,
+                vehicle.id,
+                "car_fact_changed",
+                ("car_fact", vehicle.id, None),
+                fact,
+                note,
+                effect,
+                effect["loosens"],
+                now,
+            )
+        for flag in withdrawn:
+            flag.withdrawn_note = " ".join(texts) or note
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise HTTPException(status_code=500, detail="the edit could not be applied; nothing was changed")
     return view(session, owner.id, vehicle)
 
 

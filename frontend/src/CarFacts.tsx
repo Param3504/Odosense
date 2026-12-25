@@ -1,0 +1,86 @@
+import { useState } from "react";
+import { postAction } from "./api";
+import type { Car, FactChange } from "./types";
+
+const LABELS: Record<string, string> = {
+  capacity: "Tank or battery capacity",
+  odometer_max: "Odometer maximum",
+  resolution: "Odometer resolution",
+};
+
+const FIELDS: Record<string, string> = {
+  capacity: "capacity_qty",
+  odometer_max: "odometer_max_km",
+  resolution: "odometer_resolution_km",
+};
+
+function FactLine({ fact }: { fact: FactChange }) {
+  const value = fact.value === null ? "not recorded" : `${fact.value} ${fact.unit ?? ""}`.trim();
+  const when = fact.changed_on === null ? "set when loaded" : `changed on ${fact.changed_on}: ${fact.note ?? "no note given"}`;
+  return (
+    <li>
+      {LABELS[fact.fact] ?? fact.fact}: {value} ({when})
+    </li>
+  );
+}
+
+export function CarFacts({ car, token, reload }: { car: Car; token: string; reload: () => void }) {
+  const [fact, setFact] = useState("capacity");
+  const [figure, setFigure] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const valid = figure.trim() !== "" && Number.isFinite(Number(figure)) && Number(figure) > 0;
+  async function save(value: number | null) {
+    setBusy(true);
+    setProblem(null);
+    const body: Record<string, unknown> = { [FIELDS[fact]]: value };
+    if (note.trim() !== "") {
+      body.note = note.trim();
+    }
+    const outcome = await postAction(token, `/vehicles/${car.vehicle_id}`, body, "PATCH");
+    setBusy(false);
+    if (outcome.ok) {
+      setFigure("");
+      setNote("");
+      reload();
+    } else {
+      setProblem(outcome.message);
+    }
+  }
+  return (
+    <div className="car-facts">
+      <p>{car.registration}</p>
+      <ul>
+        {car.fact_changes.map((f) => (
+          <FactLine key={f.fact} fact={f} />
+        ))}
+      </ul>
+      <div className="actions">
+        <label>
+          Fact{" "}
+          <select value={fact} onChange={(e) => setFact(e.target.value)}>
+            {Object.keys(LABELS).map((k) => (
+              <option key={k} value={k}>
+                {LABELS[k]}
+              </option>
+            ))}
+          </select>
+        </label>{" "}
+        <label>
+          New figure <input type="number" min="0" value={figure} onChange={(e) => setFigure(e.target.value)} />
+        </label>{" "}
+        <label>
+          Note <input type="text" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+        </label>{" "}
+        <button type="button" disabled={busy || !valid} onClick={() => save(Number(figure))}>
+          Save
+        </button>{" "}
+        <button type="button" disabled={busy} onClick={() => save(null)}>
+          Clear
+        </button>
+      </div>
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}

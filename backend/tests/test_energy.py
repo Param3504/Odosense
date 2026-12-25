@@ -610,9 +610,11 @@ def test_capacity_patch_rules_and_vehicle_upload(client, auth):
     assert client.patch(f"/vehicles/{hybrid}", json={"capacity_qty": 30}, headers=auth).status_code == 422
     ok = client.patch(f"/vehicles/{petrol}", json={"capacity_qty": 35}, headers=auth).json()
     assert ok["capacity_qty"] == 35 and ok["odometer_max_km"] is None
-    kept = client.patch(f"/vehicles/{petrol}", json={"odometer_max_km": 900000}, headers=auth).json()
+    kept = client.patch(f"/vehicles/{petrol}", json={"odometer_max_km": 900000, "note": "wraps at 900000"}, headers=auth
+    ).json()
     assert kept["capacity_qty"] == 35 and kept["odometer_max_km"] == 900000
-    cleared = client.patch(f"/vehicles/{petrol}", json={"capacity_qty": None}, headers=auth).json()
+    cleared = client.patch(f"/vehicles/{petrol}", json={"capacity_qty": None, "note": "tank replaced"}, headers=auth
+    ).json()
     assert cleared["capacity_qty"] is None and cleared["odometer_max_km"] == 900000
     header = "registration,model,energy_type,baseline_efficiency,efficiency_unit,capacity\n"
     report = post(

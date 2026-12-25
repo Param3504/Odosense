@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { reviewReading } from "./api";
+import { CarFacts } from "./CarFacts";
 import Summary from "./Summary";
 import { NotFullyChecked, Unchecked, Waiting } from "./Waiting";
 import {
@@ -340,7 +341,7 @@ function WithdrawnView({ row }: { row: WithdrawnRow }) {
     <article className="flag withdrawn">
       <div className="meta">
         Withdrawn this week: {row.kind} from {row.first_as_of} to {row.last_as_of}. Reason:{" "}
-        {show(row.withdrawn_reason)}
+        {show(row.withdrawn_reason_text ?? row.withdrawn_reason)}
         {row.withdrawn_note ? `. ${row.withdrawn_note}` : ""}
       </div>
       <details>
@@ -880,6 +881,10 @@ export default function Report({
             <Unchecked id={o.vehicle_id} />: {o.text}
             {o.suggestion ? `. ${o.suggestion}` : ""}
           </p>
+        ))}
+        <h3>Car facts</h3>
+        {report.cars.map((c) => (
+          <CarFacts key={c.vehicle_id} car={c} token={token} reload={reload} />
         ))}
         <h3>Recent uploads: dates and numbers read</h3>
         {report.checks.recent_uploads.length === 0 && <p className="note">No uploads yet.</p>}

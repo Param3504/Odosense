@@ -17,7 +17,11 @@ def days_of(client, auth, car_id):
 
 
 def set_resolution(client, auth, car_id, value):
-    return client.patch(f"/vehicles/{car_id}", json={"odometer_resolution_km": value}, headers=auth)
+    return client.patch(
+        f"/vehicles/{car_id}",
+        json={"odometer_resolution_km": value, "note": "step read from the dashboard"},
+        headers=auth,
+    )
 
 
 def gap_car(gps):

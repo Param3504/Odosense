@@ -48,7 +48,11 @@ def clock(monkeypatch):
 
 def log(client):
     with client.session_factory() as s:
-        return list(s.scalars(select(DecisionLog).order_by(DecisionLog.id)))
+        return list(
+            s.scalars(
+                select(DecisionLog).where(DecisionLog.kind != "source_recorded").order_by(DecisionLog.id)
+            )
+        )
 
 
 def listing(client, auth, **params):
@@ -112,7 +116,6 @@ def exclude_a_trip(client, auth, clock, when=None):
 
 WRITE_ROUTES = {
     ("POST", "/uploads/{kind}"),
-    ("POST", "/sources"),
     ("POST", "/rebuild"),
     ("POST", "/settings/preview"),
     ("PUT", "/settings"),
@@ -229,14 +232,14 @@ def test_al3_baseline_endpoints_write_one_entry_each(client, auth):
 def test_al3_a_patch_that_changes_the_resolution_writes_one_entry_and_another_field_none(client, auth):
     ids = build(client, ["OOOOOO"])
     assert client.patch(f"/vehicles/{ids[0]}", json={"capacity_qty": 40}, headers=auth).status_code == 200
-    assert log(client) == []
+    assert [e.kind for e in log(client)] == ["car_fact_changed"]
     assert set_resolution(client, auth, ids[0], 10).status_code == 200
-    recorded = only_entry(client, "resolution_recorded")
+    recorded = only_entry(client, "resolution_recorded", 2)
     assert recorded.choice == "recorded" and recorded.leaves_evidence_out is True
     assert set_resolution(client, auth, ids[0], 10).status_code == 200
-    assert len(log(client)) == 1
+    assert len(log(client)) == 2
     assert set_resolution(client, auth, ids[0], None).status_code == 200
-    cleared = only_entry(client, "resolution_recorded", 2)
+    cleared = only_entry(client, "resolution_recorded", 3)
     assert cleared.choice == "cleared" and cleared.reverses_id == recorded.id and cleared.leaves_evidence_out is False
 
 

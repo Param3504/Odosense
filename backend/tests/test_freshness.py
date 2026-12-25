@@ -125,7 +125,9 @@ def test_t5_a_heartbeat_alone_is_no_data(client, auth):
 def test_t6_an_old_file_uploaded_today_is_still_stale_and_the_upload_is_this_owners_only(client, auth):
     other = make_owner(client, "B Cabs", "token-b")
     post(client, auth, "vehicles", VEHICLE_HEADER + "KA01AA0001,Dzire,petrol,18,km/l\n")
-    client.post("/sources", json={"name": "platform", "coverage": "paid_only"}, headers=auth)
+    client.post(
+        "/sources", json={"name": "platform", "coverage": "paid_only", "note": "paid trips only"}, headers=auth
+    )
     old = date(2026, 11, 1)
     text = "registration,started_at,ended_at,distance_km,source\nKA01AA0001,2026-11-01T08:00:00,2026-11-01T09:00:00,20,platform\n"
     assert post(client, auth, "trips", text).json()["loaded"] == 1

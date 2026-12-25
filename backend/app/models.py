@@ -754,7 +754,7 @@ class DecisionLog(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
-    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id"), nullable=True)
     kind: Mapped[str] = mapped_column(String(32))
     item_kind: Mapped[str] = mapped_column(String(16))
     item_id: Mapped[int | None] = mapped_column(nullable=True)

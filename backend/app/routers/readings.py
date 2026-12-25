@@ -158,7 +158,15 @@ def record_step_reset(
         now,
     )
     session.commit()
-    rebuild(session, owner.id, {reading.vehicle_id}, None, now, "data_changed")
+    rebuild(
+        session,
+        owner.id,
+        {reading.vehicle_id},
+        None,
+        now,
+        "odometer_step_recorded",
+        change_note=body.note,
+    )
     return {
         "odometer_reading_id": reading.id,
         "state": "recorded",
@@ -195,5 +203,13 @@ def remove_step_reset(
         now,
     )
     session.commit()
-    rebuild(session, owner.id, {reading.vehicle_id}, None, now, "data_changed")
+    rebuild(
+        session,
+        owner.id,
+        {reading.vehicle_id},
+        None,
+        now,
+        "odometer_step_removed",
+        change_note=body.note,
+    )
     return {"odometer_reading_id": reading.id, "state": "open", "removed_at": now.isoformat()}

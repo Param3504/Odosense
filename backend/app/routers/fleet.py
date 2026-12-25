@@ -24,6 +24,7 @@ from app.engine.explain import (
     registration_match_text,
     standby_note_text,
     steady_line,
+    withdrawn_reason_text,
 )
 from app.config import load_settings
 from app.freshness import counted, counted_by_source, ignored_counts
@@ -53,7 +54,7 @@ from app.models import (
 )
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
-from app.services import decisions
+from app.services import car_facts, decisions
 from app.services.checked import (
     building_rows,
     checked_times,
@@ -208,6 +209,7 @@ def _withdrawn_row(session: Session, flag: Flag) -> dict:
         "last_as_of": flag.last_as_of.isoformat(),
         "withdrawn_at": flag.withdrawn_at.isoformat() if flag.withdrawn_at else None,
         "withdrawn_reason": flag.withdrawn_reason,
+        "withdrawn_reason_text": withdrawn_reason_text(flag.withdrawn_reason),
         "withdrawn_note": flag.withdrawn_note,
         "evidence": _evidence(session, flag),
     }
@@ -1281,6 +1283,7 @@ def fleet_report(
                 "registration": vehicle.registration,
                 "energy_type": vehicle.energy_type,
                 "retired_on": vehicle.retired_on.isoformat() if vehicle.retired_on else None,
+                "fact_changes": car_facts.fact_changes(session, vehicle),
                 "flagged": bool(own),
                 "flags": [_flag_row(session, f, priced, settings) for f in own],
                 "held": [_flag_row(session, f, priced, settings) for f in held],

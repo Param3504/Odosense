@@ -204,6 +204,7 @@ export type WithdrawnRow = {
   last_as_of: string;
   withdrawn_at: string | null;
   withdrawn_reason: string | null;
+  withdrawn_reason_text: string | null;
   withdrawn_note: string | null;
   evidence: Evidence;
 };
@@ -221,11 +222,20 @@ export type SteadyRatio = {
 
 export type BaselineNote = { state: string; text: string } | null;
 
+export type FactChange = {
+  fact: string;
+  value: number | null;
+  unit: string | null;
+  changed_on: string | null;
+  note: string | null;
+};
+
 export type Car = {
   vehicle_id: number;
   registration: string;
   energy_type: string;
   retired_on: string | null;
+  fact_changes: FactChange[];
   flagged: boolean;
   flags: FlagRow[];
   held: FlagRow[];
