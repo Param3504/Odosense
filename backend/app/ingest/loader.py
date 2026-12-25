@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import io
+import json
 from datetime import date, datetime
 
 from sqlalchemy import select
@@ -11,7 +12,11 @@ from app.ingest.matching import Resolver
 from app.ingest.parsers import (
     DATE_ACCEPTED,
     DATE_COLUMNS,
+    CAPACITY_UNIT_FOR_EFFICIENCY,
     DATE_SHAPE,
+    NUMBER_ACCEPTED,
+    NUMBER_COLUMNS,
+    NUMBER_SHAPE,
     REQUIRED_COLUMNS,
     TIME_ACCEPTED,
     TIME_SHAPE,
@@ -120,6 +125,57 @@ def _scan_dates(kind: str, rows: list):
         "last": last.isoformat() if last else None,
         "rows": counted,
     }
+
+
+def _number_unit(rule, row):
+    if rule is None:
+        return None
+    if rule in ("km", "percent"):
+        return rule
+    if rule == "capacity":
+        return CAPACITY_UNIT_FOR_EFFICIENCY.get((row.get("efficiency_unit") or "").strip())
+    return (row.get(rule) or "").strip() or None
+
+
+def _scan_numbers(kind: str, rows: list, columns: list):
+    specs = [spec for spec in NUMBER_COLUMNS[kind] if spec[0] in columns]
+    if not specs:
+        return []
+    order = sorted(specs, key=lambda spec: columns.index(spec[0]))
+    seen = {}
+    for line, row in rows:
+        for column, rule in order:
+            raw = (row.get(column) or "").strip()
+            if not raw:
+                continue
+            if not NUMBER_SHAPE.fullmatch(raw):
+                raise UploadError(
+                    422,
+                    {
+                        "code": "number_format",
+                        "column": column,
+                        "line": line,
+                        "value": raw,
+                        "accepted": NUMBER_ACCEPTED,
+                        "message": (
+                            f"Line {line}, column {column}: '{raw}' is not a plain number. "
+                            f"Use {NUMBER_ACCEPTED}. In a spreadsheet, format the column as a "
+                            "plain number (no thousands separator) before saving as CSV. "
+                            "Nothing was loaded."
+                        ),
+                    },
+                )
+            value = float(raw)
+            key = (column, _number_unit(rule, row))
+            entry = seen.get(key)
+            if entry is None:
+                seen[key] = {"column": column, "unit": key[1], "min": value, "max": value, "rows": 1}
+            else:
+                entry["min"] = min(entry["min"], value)
+                entry["max"] = max(entry["max"], value)
+                entry["rows"] += 1
+    names = [spec[0] for spec in order]
+    return sorted(seen.values(), key=lambda entry: names.index(entry["column"]))
 
 
 def _read_day(raw, form):
@@ -475,6 +531,7 @@ def _load_vehicle_event(session, owner_id, parsed, tally, line):
 def load_file(session: Session, owner_id: int, kind: str, filename: str, content: bytes) -> dict:
     rows, columns = _read_rows(content, kind)
     dates_read = _scan_dates(kind, rows)
+    numbers_read = _scan_numbers(kind, rows, columns) if NUMBER_COLUMNS[kind] else None
     settings = load_settings(session, owner_id)
     existing = {
         v.registration: v
@@ -544,6 +601,7 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
         rows_not_counted=tally.not_counted,
         status_column=("status" in columns) if kind == "energy" else None,
         rebuild_state="pending" if tally.vehicle_ids else "none",
+        numbers_read=json.dumps(numbers_read) if numbers_read is not None else None,
         dates_first=date.fromisoformat(dates_read["first"]) if dates_read and dates_read["first"] else None,
         dates_last=date.fromisoformat(dates_read["last"]) if dates_read and dates_read["last"] else None,
     )
@@ -584,4 +642,4 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
             session.commit()
         else:
             session.refresh(upload)
-    return build_report(upload, kind, tally, dates_read)
+    return build_report(upload, kind, tally, dates_read, numbers_read)

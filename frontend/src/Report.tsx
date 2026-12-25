@@ -881,11 +881,12 @@ export default function Report({
             {o.suggestion ? `. ${o.suggestion}` : ""}
           </p>
         ))}
-        <h3>Recent uploads: dates read</h3>
+        <h3>Recent uploads: dates and numbers read</h3>
         {report.checks.recent_uploads.length === 0 && <p className="note">No uploads yet.</p>}
         {report.checks.recent_uploads.map((u) => (
           <p key={u.upload_id}>
             {u.text}, {u.rows_loaded} loaded, {u.rows_rejected} rejected
+            {u.numbers_text ? `. Numbers read: ${u.numbers_text}` : ""}
           </p>
         ))}
         <h3>Odometer looks like a trip meter</h3>

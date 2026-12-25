@@ -1,3 +1,4 @@
+import json
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends
@@ -834,6 +835,26 @@ def _energy_status(session: Session, owner: Owner, vehicles: list) -> dict:
     }
 
 
+def _plain(value) -> str:
+    return str(int(value)) if value == int(value) else str(value)
+
+
+def _numbers_text(entries) -> str | None:
+    if entries is None:
+        return None
+    if not entries:
+        return "no numbers read"
+    parts = []
+    for entry in entries:
+        unit = entry["unit"] if entry["unit"] else "unit not stated"
+        count = entry["rows"]
+        parts.append(
+            f"{entry['column']} {_plain(entry['min'])} to {_plain(entry['max'])} {unit} "
+            f"({count} {'value' if count == 1 else 'values'})"
+        )
+    return "; ".join(parts)
+
+
 def _recent_uploads(session: Session, owner: Owner) -> list:
     rows = session.scalars(
         select(Upload)
@@ -849,6 +870,7 @@ def _recent_uploads(session: Session, owner: Owner) -> list:
             text = f"{upload.filename} ({upload.kind}) has no dates"
         else:
             text = f"{upload.filename} ({upload.kind}) read {first} to {last}"
+        numbers = json.loads(upload.numbers_read) if upload.numbers_read is not None else None
         out.append(
             {
                 "upload_id": upload.id,
@@ -860,6 +882,8 @@ def _recent_uploads(session: Session, owner: Owner) -> list:
                 "dates_first": first,
                 "dates_last": last,
                 "text": text,
+                "numbers_read": numbers,
+                "numbers_text": _numbers_text(numbers),
             }
         )
     return out

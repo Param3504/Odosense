@@ -176,7 +176,7 @@ def test_row_error_reports_file_line_number(client, auth):
     text = TRIP_HEADER + (
         "KA01AA0001,2026-11-01T08:00:00,2026-11-01T09:00:00,5,platform\n"
         "\n"
-        "KA01AA0001,2026-11-01T10:00:00,2026-11-01T11:00:00,abc,platform\n"
+        "KA01AA0001,2026-11-01T10:00:00,2026-11-01T11:00:00,-5,platform\n"
     )
     report = post(client, auth, "trips", text).json()
     assert report["issues"][0]["row"] == 4
@@ -426,7 +426,7 @@ def test_l7_charge_level_is_checked_and_stored_and_idempotent(client, auth):
         "KA02EV0002,2026-11-01T09:00:00,charge,ev,30,kWh,101\n"
         "KA02EV0002,2026-11-01T10:00:00,charge,ev,30,kWh,-1\n"
         "KA01AA0001,2026-11-01T11:00:00,refuel,petrol,20,litre,80\n"
-        "KA02EV0002,2026-11-01T12:00:00,charge,ev,30,kWh,abc\n"
+        "KA02EV0002,2026-11-01T12:00:00,charge,ev,30,kWh,100.5\n"
         "KA02EV0002,2026-11-01T13:00:00,charge,ev,30,kWh,80\n"
         "KA02EV0002,2026-11-02T13:00:00,charge,ev,30,kWh,0\n"
         "KA02EV0002,2026-11-03T13:00:00,charge,ev,30,kWh,\n"
@@ -436,7 +436,7 @@ def test_l7_charge_level_is_checked_and_stored_and_idempotent(client, auth):
     rejected = {i["row"]: i["reason"] for i in first["issues"] if i["category"] == "rejected"}
     assert set(rejected) == {2, 3, 4, 5}
     assert "0 to 100" in rejected[2] and "0 to 100" in rejected[3]
-    assert "ev only" in rejected[4] and "not a number" in rejected[5]
+    assert "ev only" in rejected[4] and "0 to 100" in rejected[5]
     with client.session_factory() as s:
         levels = [e.charge_level_pct for e in s.scalars(select(EnergyEvent).order_by(EnergyEvent.occurred_at))]
     assert levels == [80.0, 0.0, None]

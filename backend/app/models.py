@@ -227,6 +227,7 @@ class Upload(Base):
     status_column: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     dates_first: Mapped[date | None] = mapped_column(Date, nullable=True)
     dates_last: Mapped[date | None] = mapped_column(Date, nullable=True)
+    numbers_read: Mapped[str | None] = mapped_column(Text, nullable=True)
     rebuild_state: Mapped[str] = mapped_column(String(8), default="done")
     rebuilt_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     rebuild_error: Mapped[str | None] = mapped_column(String(80), nullable=True)

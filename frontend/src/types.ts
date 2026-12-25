@@ -443,6 +443,8 @@ export type RecentUpload = {
   dates_first: string | null;
   dates_last: string | null;
   text: string;
+  numbers_read: { column: string; unit: string | null; min: number; max: number; rows: number }[] | null;
+  numbers_text: string | null;
 };
 
 export type ResolutionEffect = {

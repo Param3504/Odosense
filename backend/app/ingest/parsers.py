@@ -38,6 +38,32 @@ DATE_COLUMNS = {
     "vehicle_events": (("effective_at", "time"),),
 }
 
+NUMBER_SHAPE = re.compile(r"-?[0-9]+(\.[0-9]+)?")
+NUMBER_ACCEPTED = (
+    "digits with an optional dot and decimals, for example 150000 or 40.5: no commas, "
+    "no spaces, no letters, no exponent"
+)
+
+CAPACITY_UNIT_FOR_EFFICIENCY = {"km/l": "litre", "km/kg": "kg", "km/kWh": "kWh"}
+
+NUMBER_COLUMNS = {
+    "vehicles": (
+        ("baseline_efficiency", "efficiency_unit"),
+        ("odometer_max_km", "km"),
+        ("capacity", "capacity"),
+    ),
+    "odometer": (("reading_km", "km"),),
+    "trips": (("distance_km", "km"),),
+    "energy": (
+        ("quantity", "unit"),
+        ("amount", None),
+        ("odometer_km", "km"),
+        ("charge_level", "percent"),
+    ),
+    "device_seen": (),
+    "vehicle_events": (("new_baseline_efficiency", "new_efficiency_unit"),),
+}
+
 EVENT_KINDS = ("odometer_reset", "tracker_swap", "ownership_change", "energy_type_change")
 
 EFFICIENCY_UNITS_FOR_TYPE = {
