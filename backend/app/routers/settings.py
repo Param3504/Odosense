@@ -1,6 +1,6 @@
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,13 +12,17 @@ from app.config import (
     SETTING_KEYS,
     Settings,
     _plain,
+    loosens,
     effective_settings,
     stored_overrides,
     validate_settings,
 )
 from app.db import get_session
+from app.notes import NOTE_MAX
 from app.models import Owner, OwnerSetting, Vehicle
+from app.services import decisions
 from app.services.rebuild import rebuild_with_summary
+from app.services.settings_log import build_effect, choice_for, last_changes, stale_car_count, updated_dates
 from app.timeutil import now_ist
 
 router = APIRouter()
@@ -28,6 +32,8 @@ def settings_in_force(session, owner_id):
     overrides = stored_overrides(session, owner_id)
     defaults = Settings()
     items = []
+    dates = updated_dates(session, owner_id)
+    last = last_changes(session, owner_id)
     for key in SETTING_KEYS:
         default = getattr(defaults, key)
         low, high, integer = SETTING_RANGES.get(key, (None, None, None))
@@ -41,6 +47,8 @@ def settings_in_force(session, owner_id):
                 "max": high,
                 "integer": integer,
                 "read_only": key in READ_ONLY_KEYS,
+                "changed_on": dates.get(key) if key in overrides else None,
+                "last_change": last.get(key),
             }
         )
     return items
@@ -78,6 +86,7 @@ def preview_settings(
     owner: Owner = Depends(current_owner),
     session: Session = Depends(get_session),
 ):
+    body = {k: v for k, v in body.items() if k != "note"}
     current, errors, merged = _validated(session, owner, body)
     if errors:
         return JSONResponse(status_code=422, content={"errors": errors})
@@ -101,36 +110,126 @@ def put_settings(
     owner: Owner = Depends(current_owner),
     session: Session = Depends(get_session),
 ):
+    body = dict(body)
+    has_note = "note" in body
+    raw_note = body.pop("note", None)
+    if has_note and raw_note is not None and not isinstance(raw_note, str):
+        return JSONResponse(
+            status_code=422,
+            content={"errors": [{"key": "note", "message": "note must be text", "min": None, "max": None, "got": raw_note}]},
+        )
+    note = raw_note.strip() if isinstance(raw_note, str) and raw_note.strip() else None
+    if has_note and not body:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "errors": [
+                    {"key": "note", "message": "no setting in the request", "min": None, "max": None, "got": raw_note}
+                ]
+            },
+        )
+    if note is not None and len(note) > NOTE_MAX:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "errors": [
+                    {
+                        "key": "note",
+                        "message": f"the note must be at most {NOTE_MAX} characters",
+                        "min": None,
+                        "max": NOTE_MAX,
+                        "got": None,
+                    }
+                ]
+            },
+        )
     current, errors, merged = _validated(session, owner, body)
     if errors:
         return JSONResponse(status_code=422, content={"errors": errors})
+    defaults = Settings()
+    for key in list(merged):
+        if key in body and merged[key] == getattr(defaults, key):
+            del merged[key]
+    changed = []
+    for key in body:
+        before = current.get(key, getattr(defaults, key))
+        after = merged.get(key, getattr(defaults, key))
+        if before != after:
+            changed.append((key, before, after))
+    needing = [key for key, before, after in changed if loosens(key, before, after)]
+    if needing and note is None:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "errors": [
+                    {"key": key, "message": "a note is required: say why", "min": None, "max": None, "got": None}
+                    for key in needing
+                ]
+            },
+        )
     now = now_ist()
-    note = _change_note(current, merged, body)
+    as_of = now.date()
+    stale_before = stale_car_count(session, owner.id, as_of, int(current.get("stale_days", defaults.stale_days)))
+    withdrawn_note = _change_note(current, merged, body)
+    if note is not None:
+        withdrawn_note = f"{', '.join(k for k, _, _ in changed)}: {note}" if changed else note
     stored = {
         row.key: row
         for row in session.scalars(select(OwnerSetting).where(OwnerSetting.owner_id == owner.id))
     }
-    for key in body:
-        row = stored.get(key)
-        if key in merged:
-            if row is None:
-                session.add(
-                    OwnerSetting(owner_id=owner.id, key=key, value=float(merged[key]), updated_at=now)
-                )
-            else:
-                row.value = float(merged[key])
-                row.updated_at = now
-        elif row is not None:
-            session.delete(row)
-    session.flush()
-    result = rebuild_with_summary(
-        session,
-        owner.id,
-        _vehicle_ids(session, owner),
-        None,
-        now,
-        "settings_changed",
-        settings=effective_settings(merged),
-        change_note=note,
-    )
+    try:
+        for key in body:
+            row = stored.get(key)
+            if key in merged:
+                if row is None:
+                    session.add(
+                        OwnerSetting(owner_id=owner.id, key=key, value=float(merged[key]), updated_at=now)
+                    )
+                elif row.value != float(merged[key]):
+                    row.value = float(merged[key])
+                    row.updated_at = now
+            elif row is not None:
+                session.delete(row)
+        session.flush()
+        result = rebuild_with_summary(
+            session,
+            owner.id,
+            _vehicle_ids(session, owner),
+            None,
+            now,
+            "settings_changed",
+            settings=effective_settings(merged),
+            change_note=withdrawn_note,
+            commit=False,
+        )
+        stale_after = stale_car_count(
+            session, owner.id, as_of, int(merged.get("stale_days", defaults.stale_days))
+        )
+        for key, before, after in changed:
+            effect = build_effect(
+                key,
+                before,
+                after,
+                getattr(defaults, key),
+                result["summary"],
+                stale_before,
+                stale_after,
+                len(changed) - 1,
+            )
+            decisions.record(
+                session,
+                owner.id,
+                None,
+                "setting_changed",
+                ("setting", None, as_of),
+                choice_for(before, after, getattr(defaults, key)),
+                note,
+                effect,
+                effect["loosens"],
+                now,
+            )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise HTTPException(status_code=500, detail="the settings could not be changed; nothing was changed")
     return {**result["summary"], "settings": settings_in_force(session, owner.id)}

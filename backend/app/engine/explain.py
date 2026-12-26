@@ -449,6 +449,7 @@ def registration_match_text(row):
 
 WITHDRAWN_REASONS = {
     "car_facts_changed": "a fact about the car was edited",
+    "settings_changed": "a setting was changed",
     "odometer_step_recorded": "an odometer step was recorded as a reset",
     "odometer_step_removed": "a recorded odometer reset was removed",
 }

@@ -1,4 +1,4 @@
-import type { DecisionEntry, DecisionsResult, FleetReport, FleetSummary, ReportResult, SummaryResult } from "./types";
+import type { DecisionsResult, FleetDecisionGroup, FleetReport, FleetSummary, ReportResult, SummaryResult } from "./types";
 
 export async function fetchReport(token: string): Promise<ReportResult> {
   let response: Response;
@@ -111,8 +111,17 @@ export async function fetchDecisions(token: string, query: string): Promise<Deci
   if (!response.ok) {
     return { kind: "error", message: `HTTP ${response.status}` };
   }
-  const data = (await response.json()) as { note: string; cars: { decisions: DecisionEntry[] }[] };
-  return { kind: "ok", note: data.note, decisions: data.cars.flatMap((c) => c.decisions) };
+  const data = (await response.json()) as {
+    note: string;
+    cars: ({ vehicle_id: number | null } & FleetDecisionGroup)[];
+  };
+  const fleet = data.cars.find((c) => c.vehicle_id === null) ?? null;
+  return {
+    kind: "ok",
+    note: data.note,
+    decisions: data.cars.filter((c) => c.vehicle_id !== null).flatMap((c) => c.decisions),
+    fleet,
+  };
 }
 
 export type DownloadOutcome = { ok: true; blob: Blob; filename: string } | { ok: false; message: string };

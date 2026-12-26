@@ -53,7 +53,7 @@ def test_ac1_a_corrected_fill_leaves_the_list(client, auth):
     build(client, [("OOOO", big_fill)])
     event = report(client, auth)["checks"]["fills_held"][0]["event_id"]
     ok = client.post(
-        f"/energy-events/{event}/review", json={"status": "corrected", "corrected_quantity": 35}, headers=auth
+        f"/energy-events/{event}/review", json={"status": "corrected", "corrected_quantity": 35, "note": "checked"}, headers=auth
     )
     assert ok.status_code == 200
     assert report(client, auth)["checks"]["fills_held"] == []
@@ -161,7 +161,7 @@ def test_ac4_fill_odometer_conflict_is_counted(client, auth):
     counts = {i["kind"]: i["count"] for i in body["headline"]["waiting_for_you"]["items"]}
     assert counts == {"fill_odometer": 1}
     event = body["checks"]["event_odometer"][0]["event_id"]
-    done = client.post(f"/energy-events/{event}/odometer", json={"status": "corrected", "reading_km": 50060}, headers=auth)
+    done = client.post(f"/energy-events/{event}/odometer", json={"status": "corrected", "reading_km": 50060, "note": "checked"}, headers=auth)
     assert done.status_code == 200
 
 
@@ -197,6 +197,7 @@ def capacity_car(client, auth, corrected=None, status="corrected"):
     body = {"status": status}
     if corrected is not None:
         body["corrected_quantity"] = corrected
+        body["note"] = "checked"
     assert client.post(f"/energy-events/{event}/review", json=body, headers=auth).status_code == 200
     return event
 

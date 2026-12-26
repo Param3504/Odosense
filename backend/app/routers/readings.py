@@ -1,3 +1,4 @@
+from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -15,8 +16,10 @@ from app.models import (
     OdometerStepResult,
     Owner,
 )
+from app.config import load_settings
 from app.notes import RequiredNote
-from app.services import decisions
+from app.services import corrections, decisions
+from app.services.car_facts import plain
 from app.services.rebuild import rebuild
 from app.timeutil import now_ist
 
@@ -53,34 +56,71 @@ def review_reading(
     ).first()
     if review is None and (result is None or result.state != "held"):
         raise HTTPException(status_code=409, detail="this odometer reading is not held for review")
+    held_before = review is None and result is not None and result.state == "held"
+    uploaded = reading.reading_km
+    if body.status == "corrected":
+        tolerance = load_settings(session, owner.id).tol_abs_km
+        note = corrections.clean_note(body.note, held_before or abs(body.corrected_km - uploaded) > tolerance)
+    else:
+        note = corrections.clean_note(body.note, False)
     now = now_ist()
-    if review is None:
-        review = OdometerReadingReview(
-            owner_id=owner.id, vehicle_id=reading.vehicle_id, odometer_reading_id=reading.id
-        )
-        session.add(review)
-    review.status = body.status
-    review.corrected_km = body.corrected_km if body.status == "corrected" else None
-    review.note = body.note
-    review.decided_at = now
-    decisions.record(
-        session,
-        owner.id,
-        reading.vehicle_id,
-        "reading_review",
-        ("reading", reading.id, reading.recorded_at.date()),
-        body.status,
-        body.note,
-        {
+    days = [reading.recorded_at.date(), reading.recorded_at.date() + timedelta(days=1)]
+    before = corrections.snapshot(session, reading.vehicle_id, days)
+    try:
+        if review is None:
+            review = OdometerReadingReview(
+                owner_id=owner.id, vehicle_id=reading.vehicle_id, odometer_reading_id=reading.id
+            )
+            session.add(review)
+        review.status = body.status
+        review.corrected_km = body.corrected_km if body.status == "corrected" else None
+        review.note = note
+        review.decided_at = now
+        session.flush()
+        rebuild(session, owner.id, {reading.vehicle_id}, None, now, "data_changed", commit=False)
+        after_result = session.scalars(
+            select(OdometerReadingResult).where(OdometerReadingResult.odometer_reading_id == reading.id)
+        ).first()
+        effect = {
             "reading_km": reading.reading_km,
             "corrected_km": review.corrected_km,
             "recorded_at": reading.recorded_at.isoformat(),
-        },
-        False,
-        now,
-    )
-    session.commit()
-    rebuild(session, owner.id, {reading.vehicle_id}, None, now, "data_changed")
+        }
+        leaves_out = False
+        if body.status == "corrected":
+            after = corrections.snapshot(session, reading.vehicle_id, days)
+            detail = corrections.build_effect(
+                f"Corrected the odometer reading of {reading.recorded_at.isoformat()} from "
+                f"{plain(uploaded)} km to {plain(body.corrected_km)} km",
+                uploaded,
+                body.corrected_km,
+                "km",
+                abs(body.corrected_km - uploaded),
+                held_before,
+                after_result is not None and after_result.state == "held",
+                before,
+                after,
+                corrections.withdrawn_now(session, reading.vehicle_id, now),
+                effect,
+            )
+            leaves_out = detail.pop("leaves_evidence_out")
+            effect = detail
+        decisions.record(
+            session,
+            owner.id,
+            reading.vehicle_id,
+            "reading_review",
+            ("reading", reading.id, reading.recorded_at.date()),
+            body.status,
+            note,
+            effect,
+            leaves_out,
+            now,
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise HTTPException(status_code=500, detail="the review could not be applied; nothing was changed")
     result = session.scalars(
         select(OdometerReadingResult).where(OdometerReadingResult.odometer_reading_id == reading.id)
     ).first()
@@ -145,28 +185,34 @@ def record_step_reset(
     reset.note = body.note
     reset.decided_at = now
     reset.removed_at = None
-    decisions.record(
-        session,
-        owner.id,
-        reading.vehicle_id,
-        "odometer_reset_recorded",
-        ("reading", reading.id, reading.recorded_at.date()),
-        "recorded",
-        body.note,
-        _step_effect(step),
-        True,
-        now,
-    )
-    session.commit()
-    rebuild(
-        session,
-        owner.id,
-        {reading.vehicle_id},
-        None,
-        now,
-        "odometer_step_recorded",
-        change_note=body.note,
-    )
+    try:
+        session.flush()
+        decisions.record(
+            session,
+            owner.id,
+            reading.vehicle_id,
+            "odometer_reset_recorded",
+            ("reading", reading.id, reading.recorded_at.date()),
+            "recorded",
+            body.note,
+            _step_effect(step),
+            True,
+            now,
+        )
+        rebuild(
+            session,
+            owner.id,
+            {reading.vehicle_id},
+            None,
+            now,
+            "odometer_step_recorded",
+            change_note=body.note,
+            commit=False,
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise HTTPException(status_code=500, detail="the reset could not be recorded; nothing was changed")
     return {
         "odometer_reading_id": reading.id,
         "state": "recorded",
@@ -190,26 +236,32 @@ def remove_step_reset(
         raise HTTPException(status_code=409, detail="no reset is recorded for this reading")
     now = now_ist()
     reset.removed_at = now
-    decisions.record(
-        session,
-        owner.id,
-        reading.vehicle_id,
-        "odometer_reset_removed",
-        ("reading", reading.id, reading.recorded_at.date()),
-        "removed",
-        body.note,
-        _step_effect(step),
-        False,
-        now,
-    )
-    session.commit()
-    rebuild(
-        session,
-        owner.id,
-        {reading.vehicle_id},
-        None,
-        now,
-        "odometer_step_removed",
-        change_note=body.note,
-    )
+    try:
+        session.flush()
+        decisions.record(
+            session,
+            owner.id,
+            reading.vehicle_id,
+            "odometer_reset_removed",
+            ("reading", reading.id, reading.recorded_at.date()),
+            "removed",
+            body.note,
+            _step_effect(step),
+            False,
+            now,
+        )
+        rebuild(
+            session,
+            owner.id,
+            {reading.vehicle_id},
+            None,
+            now,
+            "odometer_step_removed",
+            change_note=body.note,
+            commit=False,
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise HTTPException(status_code=500, detail="the reset could not be removed; nothing was changed")
     return {"odometer_reading_id": reading.id, "state": "open", "removed_at": now.isoformat()}

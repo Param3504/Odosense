@@ -1,5 +1,5 @@
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import and_, case, func, or_, select
@@ -54,7 +54,8 @@ from app.models import (
 )
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
-from app.services import car_facts, decisions, registrations
+from app.services.rebuild import _owner_latest_day
+from app.services import car_facts, corrections, decisions, registrations, settings_log
 from app.services.peers import peers_for_owner
 from app.services.checked import (
     building_rows,
@@ -858,6 +859,59 @@ def _numbers_text(entries) -> str | None:
     return "; ".join(parts)
 
 
+def _fills_text(fills):
+    if fills is None:
+        return None
+    return f"{fills['full']} full, {fills['partial']} partial, {fills['not_stated']} not stated"
+
+
+def _fills_no_full(session: Session, owner: Owner, vehicles: list, settings) -> dict:
+    latest = _owner_latest_day(session, owner.id, now_ist().date())
+    cars = []
+    if latest is not None:
+        days = int(settings.energy_open_days)
+        start = datetime.combine(latest - timedelta(days=days), datetime.min.time())
+        stop = datetime.combine(latest + timedelta(days=1), datetime.min.time())
+        for vehicle in vehicles:
+            if vehicle.retired_on is not None:
+                continue
+            events = list(
+                session.scalars(
+                    select(EnergyEvent).where(
+                        EnergyEvent.owner_id == owner.id,
+                        EnergyEvent.vehicle_id == vehicle.id,
+                        EnergyEvent.occurred_at >= start,
+                        EnergyEvent.occurred_at < stop,
+                    )
+                )
+            )
+            for unit in sorted({e.unit for e in events}):
+                mine = [e for e in events if e.unit == unit]
+                if any(e.is_full for e in mine):
+                    continue
+                quantity = round(sum(e.quantity for e in mine), 2)
+                cars.append(
+                    {
+                        "vehicle_id": vehicle.id,
+                        "registration": vehicle.registration,
+                        "fills": len(mine),
+                        "quantity": quantity,
+                        "unit": unit,
+                        "days": days,
+                        "text": (
+                            f"{vehicle.registration}: {len(mine)} fills in the last {days} days "
+                            f"({_plain_number(quantity)} {unit}) and none is marked full, so energy "
+                            "cannot be judged until one is."
+                        ),
+                    }
+                )
+    return {"cars": cars, "text": " ".join(c["text"] for c in cars)}
+
+
+def _plain_number(value):
+    return str(int(value)) if value == int(value) else str(value)
+
+
 def _recent_uploads(session: Session, owner: Owner) -> list:
     rows = session.scalars(
         select(Upload)
@@ -887,6 +941,7 @@ def _recent_uploads(session: Session, owner: Owner) -> list:
                 "text": text,
                 "numbers_read": numbers,
                 "numbers_text": _numbers_text(numbers),
+                "fills_text": _fills_text(upload.fills_read),
             }
         )
     return out
@@ -1106,6 +1161,8 @@ def fleet_report(
         "checks": {
             "capacity": [_capacity_check(v) for v in vehicles],
             "peer_empty_running": peers_for_owner(session, owner.id, settings),
+            "settings_changed": settings_log.checks_block(session, owner.id),
+            "fills_no_full": _fills_no_full(session, owner, vehicles, settings),
             "shared_meters": UNCHECKED,
             "ratio_reviews_due": [],
             "held_odometer_high": [],
@@ -1287,6 +1344,7 @@ def fleet_report(
                 "retired_on": vehicle.retired_on.isoformat() if vehicle.retired_on else None,
                 "fact_changes": car_facts.fact_changes(session, vehicle),
                 "formerly": registrations.formerly(session, vehicle),
+                "corrections": corrections.corrections_for_car(session, vehicle.id),
                 "flagged": bool(own),
                 "flags": [_flag_row(session, f, priced, settings) for f in own],
                 "held": [_flag_row(session, f, priced, settings) for f in held],

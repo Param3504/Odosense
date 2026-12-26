@@ -115,12 +115,12 @@ def test_ab7_settings_ranges_and_lowering_turns_a_note_into_a_flag(client, auth)
         assert "from 1 to 150" in refused.json()["errors"][0]["message"]
     for low, high in (("standby_min_litre", 0.4), ("standby_min_kg", 0.2)):
         assert client.put("/settings", json={low: high}, headers=auth).status_code == 422
-    assert client.put("/settings", json={"standby_min_kwh": 150}, headers=auth).status_code == 200
+    assert client.put("/settings", json={"standby_min_kwh": 150, "note": "checked"}, headers=auth).status_code == 200
     assert client.put("/settings", json={"standby_min_kwh": 1}, headers=auth).status_code == 200
     body = report(client, auth)
     assert len(energy_flags(body)) == 1
     assert body["checks"]["standby_notes"] == []
-    assert client.put("/settings", json={"standby_min_kwh": 15}, headers=auth).status_code == 200
+    assert client.put("/settings", json={"standby_min_kwh": 15, "note": "checked"}, headers=auth).status_code == 200
     body = report(client, auth)
     assert energy_flags(body) == []
     assert len(body["checks"]["standby_notes"]) == 1

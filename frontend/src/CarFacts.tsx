@@ -1,6 +1,25 @@
 import { useState } from "react";
 import { postAction } from "./api";
-import type { Car, FactChange } from "./types";
+import type { Car, Correction, FactChange } from "./types";
+
+const CORRECTION_LABELS: Record<string, string> = {
+  reading: "Odometer reading",
+  fill_quantity: "Fill quantity",
+  fill_odometer: "Odometer on a fill",
+  fill_time: "Fill time",
+};
+
+function CorrectionLine({ row }: { row: Correction }) {
+  const unit = row.unit && row.unit !== "minutes" ? ` ${row.unit}` : "";
+  return (
+    <li>
+      {CORRECTION_LABELS[row.kind] ?? row.kind} on {row.day}: uploaded {row.uploaded}
+      {unit}, corrected to {row.corrected}
+      {unit}
+      {row.note ? `: ${row.note}` : ""}
+    </li>
+  );
+}
 
 const LABELS: Record<string, string> = {
   capacity: "Tank or battery capacity",
@@ -81,6 +100,13 @@ export function CarFacts({ car, token, reload }: { car: Car; token: string; relo
         </button>
       </div>
       {problem && <p className="error">{problem}</p>}
+      {car.corrections.length > 0 && (
+        <ul>
+          {car.corrections.map((c) => (
+            <CorrectionLine key={`${c.kind}-${c.item_id}`} row={c} />
+          ))}
+        </ul>
+      )}
       <NewRegistration car={car} token={token} reload={reload} />
     </div>
   );

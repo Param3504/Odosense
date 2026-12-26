@@ -141,7 +141,7 @@ def test_watch_wording_says_days_building_and_what_was_not_counted():
 def test_the_setting_has_the_range_0_to_1_and_defaults_to_the_scored_rule(client, auth):
     for bad in (2, -1, 0.5):
         assert client.put("/settings", json={"episode_pause": bad}, headers=auth).status_code == 422
-    assert client.put("/settings", json={"episode_pause": 1}, headers=auth).status_code == 200
+    assert client.put("/settings", json={"episode_pause": 1, "note": "checked"}, headers=auth).status_code == 200
     items = {i["key"]: i for i in client.get("/settings", headers=auth).json()}
     assert items["episode_pause"]["value"] == 1 and items["episode_pause"]["default"] == Settings().episode_pause
 

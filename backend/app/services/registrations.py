@@ -14,4 +14,4 @@ def formerly(session: Session, vehicle) -> list:
         )
         .order_by(VehicleAlias.decided_at.desc(), VehicleAlias.id.desc())
     )
-    return [{"alias_id": a.id, "registration": a.alias_key, "until": a.effective_on.isoformat()} for a in rows]
+    return [{"alias_id": a.id, "registration": a.typed or a.alias_key, "until": a.effective_on.isoformat()} for a in rows]

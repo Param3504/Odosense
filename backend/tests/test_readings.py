@@ -146,7 +146,7 @@ def test_w10_confirmed_reading_is_used_as_typed_and_never_held_again(client, aut
 
 def test_w10_a_corrected_figure_is_used_and_the_stored_reading_is_unchanged(client, auth):
     car_id, ids = scene(client, [1000, 1020, 1200], [100, 100])
-    response = review(client, auth, ids[1], status="corrected", corrected_km=1100)
+    response = review(client, auth, ids[1], status="corrected", corrected_km=1100, note="checked")
     assert response.status_code == 200 and response.json()["corrected_km"] == 1100
     days = days_of(client, car_id)
     assert days[2].odo_km == 100 and days[3].odo_km == 100 and days[2].state == "ok"
@@ -250,7 +250,7 @@ def test_y2_the_count_names_the_car_and_a_confirmed_review_clears_it(client, aut
 
 def test_y3_a_corrected_figure_clears_the_row_and_the_series_uses_it(client, auth):
     car_id, ids = scene(client, [1000, 1020, 1200], [100, 100])
-    assert review(client, auth, ids[1], status="corrected", corrected_km=1100).status_code == 200
+    assert review(client, auth, ids[1], status="corrected", corrected_km=1100, note="checked").status_code == 200
     body = report(client, auth)
     assert body["checks"]["odometer_readings_held"] == []
     days = days_of(client, car_id)

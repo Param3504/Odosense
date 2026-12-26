@@ -182,6 +182,64 @@ def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+LOOSENING = {
+    **{
+        key: "up"
+        for key in (
+            "tol_abs_km",
+            "tol_pct",
+            "persistence_days",
+            "cum_pct",
+            "cum_min_km",
+            "cum_min_units",
+            "offline_flag_days",
+            "calibration_days",
+            "baseline_lag_days",
+            "energy_tol_pct",
+            "energy_min_litre",
+            "energy_min_kg",
+            "energy_min_kwh",
+            "energy_persistence_windows",
+            "energy_zero_km",
+            "energy_open_days",
+            "energy_net_pct",
+            "ev_wall_loss",
+            "gps_lost_share",
+            "settling_days",
+            "watch_promote_days",
+            "watch_ratio_factor",
+            "watch_growth_mult",
+            "checked_growth_pct",
+            "own_worse_pct",
+            "stale_days",
+            "hold_age_days",
+            "window_min_km",
+            "window_max_round_share",
+            "round_litre",
+            "round_kg",
+            "round_kwh",
+            "ev_level_tol",
+            "standby_min_litre",
+            "standby_min_kg",
+            "standby_min_kwh",
+            "resolution_cap_share",
+            "peer_min_cars",
+            "peer_multiple",
+            "episode_pause",
+        )
+    },
+    "fleet_notice_share": "down",
+    "fleet_notice_min_cars": "down",
+}
+
+
+def loosens(key, before, after) -> bool:
+    direction = LOOSENING.get(key)
+    if direction is None or before == after:
+        return False
+    return after > before if direction == "up" else after < before
+
+
 def _plain(value):
     if isinstance(value, float) and value.is_integer():
         return int(value)

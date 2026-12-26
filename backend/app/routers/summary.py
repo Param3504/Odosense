@@ -35,7 +35,7 @@ from app.routers.fleet import (
     _registration_matches_held,
     _report_lag,
 )
-from app.services import decisions, export
+from app.services import decisions, export, settings_log
 from app.services.checked import checked_times, energy_status_message, open_checked_flags, since_check_row
 from app.services.holds import add_waiting, not_fully_checked, not_fully_checked_text
 from app.services.peers import peers_for_owner
@@ -523,7 +523,7 @@ def _not_counted(rows):
     return {"count": len(rows), "by_status": by_status}
 
 
-def _caveat_lines(car, learning_days, hold_age_days, rhythm=None):
+def _caveat_lines(car, learning_days, hold_age_days, rhythm=None, settings_lines=()):
     lines = []
     days = car["days"]
     if days["caveat"]:
@@ -561,6 +561,7 @@ def _caveat_lines(car, learning_days, hold_age_days, rhythm=None):
         )
     if rhythm is not None:
         lines.append(rhythm["text"])
+    lines.extend(settings_lines)
     for row in car["since_check"]:
         lines.append(row["text"])
     if car["checked_times"] is not None:
@@ -784,8 +785,9 @@ def build_summary(session: Session, owner: Owner, period, start, end):
             }
         )
     hold_age_days = int(settings.hold_age_days)
+    settings_lines = settings_log.caveat_lines(session, owner.id)
     for car in cars:
-        car["caveat_lines"] = _caveat_lines(car, learning_days, hold_age_days, freshness["rhythm"])
+        car["caveat_lines"] = _caveat_lines(car, learning_days, hold_age_days, freshness["rhythm"], settings_lines)
     base["cars"] = cars
     base["totals"] = {
         "cars": len(cars),

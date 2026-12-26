@@ -320,6 +320,7 @@ def _energy_row(row, context):
     is_full, error = _flag(_text(row, "is_full"))
     if error:
         return Rejection(error)
+    is_full_stated = None if _text(row, "is_full") is None else is_full
     measure_point = (_text(row, "measure_point") or "").lower() or None
     if measure_point is not None:
         if energy_type != "ev":
@@ -356,6 +357,7 @@ def _energy_row(row, context):
         "quantity": quantity,
         "unit": unit,
         "is_full": is_full,
+        "is_full_stated": is_full_stated,
         "measure_point": measure_point,
         "amount": amount,
         "odometer_km": odometer_km,

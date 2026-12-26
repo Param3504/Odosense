@@ -14,7 +14,9 @@ FAMILY = {
     "registration_removed": "registration_recorded",
 }
 ALSO_REVERSED = {"ratio_removed": ("ratio_reviewed",)}
-NEVER_REVERSES = ("ratio_reviewed", "car_fact_changed", "source_recorded")
+NEVER_REVERSES = ("ratio_reviewed", "car_fact_changed", "source_recorded", "setting_changed")
+
+CORRECTION_KINDS = ("fill_review", "fill_odometer_review", "fill_time_review", "reading_review")
 
 DECISION_ENDPOINTS = {
     ("POST", "/trips/{trip_id}/review"): ("trip_review",),
@@ -32,6 +34,7 @@ DECISION_ENDPOINTS = {
     ("DELETE", "/vehicles/{vehicle_id}/baseline"): ("baseline_removed",),
     ("PATCH", "/vehicles/{vehicle_id}"): ("resolution_recorded", "car_fact_changed"),
     ("POST", "/sources"): ("source_recorded",),
+    ("PUT", "/settings"): ("setting_changed",),
     ("POST", "/vehicles/{vehicle_id}/registration"): ("registration_recorded",),
     ("DELETE", "/vehicles/{vehicle_id}/registration/{alias_id}"): ("registration_removed",),
     ("POST", "/odometer-readings/{reading_id}/reset"): ("odometer_reset_recorded",),
@@ -113,6 +116,8 @@ def decision_text(entry) -> str:
             body = f"Left out {_num(e['distance_km'])} km of trips on {when} ({_times(e)})."
         else:
             body = f"Kept a {_num(e['distance_km'])} km trip on {when} ({_times(e)})."
+    elif choice == "corrected" and e.get("text") and kind in CORRECTION_KINDS:
+        body = e["text"]
     elif kind == "fill_review":
         if choice == "excluded":
             body = f"Left out a fill of {_num(e['quantity'])} {e['unit']} on {when} from the energy check."
@@ -183,7 +188,7 @@ def decision_text(entry) -> str:
             body = f"Recorded an odometer step of {_num(e['step_km'])} km. {e['text']}"
         else:
             body = f"Cleared the recorded odometer step of {_num(e['step_km'])} km."
-    elif kind in ("car_fact_changed", "source_recorded", "registration_recorded", "registration_removed"):
+    elif kind in ("car_fact_changed", "source_recorded", "setting_changed", "registration_recorded", "registration_removed"):
         body = e["text"]
     else:
         body = "Decision recorded."

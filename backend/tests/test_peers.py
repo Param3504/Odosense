@@ -104,26 +104,78 @@ def test_ay4_a_car_above_the_floor_multiple_is_noted(client, auth):
     assert "read as 10 percent, the usual tolerance" in odd["text"]
 
 
+def mixed_text(plate, switch_day, days=30):
+    odo = ODO
+    chip = TRIPS
+    app = TRIPS
+    reading = 1000
+    for index in range(days):
+        day = FIRST + timedelta(days=index)
+        paid = index >= switch_day
+        reading += 135 if paid else 100
+        odo += f"{plate},{day.isoformat()}T20:00:00,{reading}\n"
+        line = f"{plate},{day.isoformat()}T10:00:00,{day.isoformat()}T10:30:00,100,{'app' if paid else 'chip'}\n"
+        if paid:
+            app += line
+        else:
+            chip += line
+    return odo, chip, app
+
+
 def test_ay5_only_the_paid_only_days_of_a_mixed_car_count(client, auth):
-    fleet(client, auth, (0.15,) * 4, days=30, plates=PLATES[:4])
+    fleet(client, auth, (0.05,) * 4, days=30, plates=PLATES[:4])
     add_vehicles(client, auth, ("GJ05EE7878,Dzire,petrol,18,km/l",))
     source(client, auth, name="chip", coverage="all_movement", priority=1)
-    load(client, auth, "GJ05EE7878", [100] * 10, name="chip")
-    load(client, auth, "GJ05EE7878", [100] * 20, start=FIRST + timedelta(days=10), empty=0.15)
+    odo, chip, app = mixed_text("GJ05EE7878", 16)
+    assert post(client, auth, "odometer", odo).status_code == 200
+    assert post(client, auth, "trips", chip).status_code == 200
+    assert post(client, auth, "trips", app).status_code == 200
     car = by_plate(client, auth)["GJ05EE7878"]
-    assert car["days"] <= 20
+    assert car["state"] == "noted"
+    assert car["days"] == 14
+    assert car["paid_km"] == 1400
+    assert car["unexplained_km"] == 14 * 35
+    assert abs(car["ratio"] - 0.35) < 1e-9
+    assert abs(car["peer_median_ratio"] - 0.05) < 0.01 and car["peer_count"] == 4
+    assert abs(car["floor_ratio"] - 0.10) < 1e-9
+    assert abs(car["multiple"] - 3.5) < 1e-6
 
 
-def test_ay6_a_retired_car_is_left_out_and_a_car_with_no_paid_km_shows_no_zero(client, auth):
+def test_ay6_a_paid_only_car_with_no_paid_km_shows_no_zero_and_changes_no_other_figure(client, auth):
+    fleet(client, auth, (0.15,) * 4, plates=PLATES[:4])
+    before = {c["registration"]: c for c in section(client, auth)["cars"]}
+    add_vehicles(client, auth, ("TS08XX1212,Dzire,petrol,18,km/l",))
+    odo = ODO
+    trips = TRIPS
+    for index in range(30):
+        day = FIRST + timedelta(days=index)
+        odo += f"TS08XX1212,{day.isoformat()}T20:00:00,{1000 + 100 * index}\n"
+        trips += f"TS08XX1212,{day.isoformat()}T10:00:00,{day.isoformat()}T10:30:00,0,app\n"
+    assert post(client, auth, "odometer", odo).status_code == 200
+    assert post(client, auth, "trips", trips).status_code == 200
+    body = section(client, auth)
+    silent = next(c for c in body["cars"] if c["registration"] == "TS08XX1212")
+    assert silent["state"] == "no_paid_km"
+    assert silent["ratio"] is None and silent["paid_km"] is None and silent["text"] == ""
+    assert silent["peer_median_ratio"] is None and silent["multiple"] is None
+    after = {c["registration"]: c for c in body["cars"]}
+    for plate in PLATES[:4]:
+        assert after[plate]["peer_median_ratio"] == before[plate]["peer_median_ratio"]
+        assert after[plate]["peer_count"] == before[plate]["peer_count"] == 3
+    assert body["text"] == ""
+    car = next(c for c in summary(client, auth)["cars"] if c["registration"] == "TS08XX1212")
+    assert car["peer"]["state"] == "no_paid_km" and car["peer"]["ratio"] is None and car["peer"]["text"] == ""
+    with client.session_factory() as s:
+        assert s.scalar(select(func.count()).select_from(Flag).where(Flag.kind.like("%peer%"))) == 0
+    assert report(client, auth)["headline"]["waiting_for_you"]["total"] == 0
+
+
+def test_ay6_a_retired_car_is_left_out_of_the_comparison(client, auth):
     fleet(client, auth, (0.15,) * 5)
     retired = next(c["id"] for c in client.get("/vehicles", headers=auth).json() if c["registration"] == PLATES[0])
     assert client.post(f"/vehicles/{retired}/retire", json={"retired_on": "2026-11-30"}, headers=auth).status_code == 200
     cars = by_plate(client, auth)
     assert PLATES[0] not in cars and len(cars) == 4
-    add_vehicles(client, auth, ("TS08XX1212,Dzire,petrol,18,km/l",))
-    load(client, auth, "TS08XX1212", [0] * 30)
-    silent = by_plate(client, auth).get("TS08XX1212")
-    assert silent is None or (silent["ratio"] is None and silent["paid_km"] is None)
 
 
 def test_ay7_another_owners_cars_never_enter_the_median(client, auth):
@@ -155,9 +207,9 @@ def test_ay9_settings_are_ranged_and_a_larger_multiple_removes_the_note(client, 
     assert by_plate(client, auth)["GJ05EE7878"]["state"] == "noted"
     for key, value in (("peer_min_cars", 2), ("peer_min_cars", 11), ("peer_multiple", 1.0), ("peer_days", 10), ("peer_days", 91)):
         assert client.put("/settings", json={key: value}, headers=auth).status_code == 422
-    assert client.put("/settings", json={"peer_multiple": 3.0}, headers=auth).status_code == 200
+    assert client.put("/settings", json={"peer_multiple": 3.0, "note": "checked"}, headers=auth).status_code == 200
     assert by_plate(client, auth)["GJ05EE7878"]["state"] == "compared"
-    assert client.put("/settings", json={"peer_min_cars": 6}, headers=auth).status_code == 200
+    assert client.put("/settings", json={"peer_min_cars": 6, "note": "checked"}, headers=auth).status_code == 200
     assert all(c["state"] == "too_few_cars" for c in section(client, auth)["cars"])
 
 
@@ -191,7 +243,7 @@ def test_ay11_the_note_is_in_the_car_summary_and_the_csv_only_while_it_exists(cl
     assert cars[PLATES[0]]["peer"]["state"] == "compared" and cars[PLATES[0]]["peer"]["text"] not in cars[PLATES[0]]["caveat_lines"]
     csv_text = client.get("/fleet/summary.csv", headers=auth).content.decode("utf-8-sig")
     assert odd["peer"]["text"].split(":")[0] in csv_text and "nothing here says why" in csv_text.lower()
-    client.put("/settings", json={"peer_multiple": 3.0}, headers=auth)
+    client.put("/settings", json={"peer_multiple": 3.0, "note": "checked"}, headers=auth)
     again = client.get("/fleet/summary.csv", headers=auth).content.decode("utf-8-sig")
     assert "nothing here says why" not in again.lower()
     assert json.dumps(summary(client, auth)).lower().count("driver") == 0

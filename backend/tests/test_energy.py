@@ -578,11 +578,11 @@ def test_review_releases_corrects_and_keeps_raw_event(client, auth):
     assert response.status_code == 200 and response.json()["status"] == "confirmed"
     data = client.get(f"/vehicles/{vid}/days", headers=auth).json()
     assert data["held_events"] == [] and data["energy_windows"][0]["used_qty"] == 67
-    response = client.post(url, json={"status": "corrected", "corrected_quantity": 5.5}, headers=auth)
+    response = client.post(url, json={"status": "corrected", "corrected_quantity": 5.5, "note": "checked"}, headers=auth)
     assert response.json()["corrected_quantity"] == 5.5
     data = client.get(f"/vehicles/{vid}/days", headers=auth).json()
     assert data["energy_windows"][0]["used_qty"] == 17.5
-    client.post(url, json={"status": "corrected", "corrected_quantity": 50}, headers=auth)
+    client.post(url, json={"status": "corrected", "corrected_quantity": 50, "note": "checked"}, headers=auth)
     data = client.get(f"/vehicles/{vid}/days", headers=auth).json()
     assert data["held_events"][0]["quantity"] == 50
     with client.session_factory() as s:

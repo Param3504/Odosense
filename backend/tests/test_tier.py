@@ -14,7 +14,7 @@ FIRST = 1000.0
 
 
 def use_settings(client, auth, **values):
-    response = client.put("/settings", json=values, headers=auth)
+    response = client.put("/settings", json={**values, "note": "checked"}, headers=auth)
     assert response.status_code == 200
     return response
 
@@ -217,7 +217,7 @@ def test_flags_can_be_filtered_by_tier_and_every_row_carries_it(client, auth):
         ("watch_ratio_factor", 5, "1 to 4"),
         ("watch_growth_mult", 1.0, "1.2 to 5"),
     ):
-        response = client.put("/settings", json={key: value}, headers=auth)
+        response = client.put("/settings", json={key: value, "note": "checked"}, headers=auth)
         assert response.status_code == 422 and rng in response.json()["errors"][0]["message"]
     cross = client.put("/settings", json={"watch_promote_days": 7, "window_days": 10}, headers=auth)
     assert cross.status_code == 422

@@ -158,7 +158,7 @@ def test_t8_stale_days_range_and_effect(client, auth):
         assert "from 1 to 60" in response.json()["errors"][0]["message"]
     seed(client, trips=[("platform", AS_OF - timedelta(days=5))])
     assert fresh(client, auth)["stale"] is True
-    assert client.put("/settings", json={"stale_days": 60}, headers=auth).status_code == 200
+    assert client.put("/settings", json={"stale_days": 60, "note": "checked"}, headers=auth).status_code == 200
     f = fresh(client, auth)
     assert f["stale"] is False and f["stale_days"] == 60
     assert client.put("/settings", json={"stale_days": 3}, headers=auth).status_code == 200

@@ -230,6 +230,17 @@ export type FactChange = {
   note: string | null;
 };
 
+export type Correction = {
+  kind: string;
+  item_id: number;
+  day: string;
+  uploaded: number | string | null;
+  corrected: number | string | null;
+  unit: string | null;
+  note: string | null;
+  decided_at: string;
+};
+
 export type Formerly = { alias_id: number; registration: string; until: string };
 
 export type Car = {
@@ -239,6 +250,7 @@ export type Car = {
   retired_on: string | null;
   fact_changes: FactChange[];
   formerly: Formerly[];
+  corrections: Correction[];
   flagged: boolean;
   flags: FlagRow[];
   held: FlagRow[];
@@ -458,6 +470,7 @@ export type RecentUpload = {
   text: string;
   numbers_read: { column: string; unit: string | null; min: number; max: number; rows: number }[] | null;
   numbers_text: string | null;
+  fills_text: string | null;
 };
 
 export type ResolutionEffect = {
@@ -504,8 +517,19 @@ export type PeerEntry = {
   text: string;
 };
 
+export type SettingDiffers = {
+  key: string;
+  value: number;
+  default: number;
+  changed_on: string | null;
+  note: string | null;
+  loosens: boolean;
+};
+
 export type Checks = {
   peer_empty_running: { cars: PeerEntry[]; text: string };
+  settings_changed: { items: SettingDiffers[]; text: string };
+  fills_no_full: { cars: { vehicle_id: number; registration: string; text: string }[]; text: string };
   recent_uploads: RecentUpload[];
   energy_status: EnergyStatus;
   fills_held: FillHeld[];
@@ -682,6 +706,14 @@ export type DecisionEntry = {
   reversed_on: string | null;
 };
 
+export type FleetDecisionGroup = {
+  registration: string;
+  count: number;
+  leaving_evidence_out: number;
+  without_note: number;
+  decisions: DecisionEntry[];
+};
+
 export type DecisionsResult =
-  | { kind: "ok"; note: string; decisions: DecisionEntry[] }
+  | { kind: "ok"; note: string; decisions: DecisionEntry[]; fleet: FleetDecisionGroup | null }
   | { kind: "error"; message: string };

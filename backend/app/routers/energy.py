@@ -18,12 +18,67 @@ from app.models import (
     EnergyNotCounted,
     Owner,
 )
+from app.config import load_settings
 from app.notes import require_note
-from app.services import decisions
+from app.services import corrections, decisions
+from app.services.car_facts import plain
 from app.services.rebuild import rebuild
 from app.timeutil import now_ist, to_ist
 
 router = APIRouter()
+
+
+def _held_after(session, event_id, field):
+    result = session.scalars(
+        select(EnergyEventResult).where(EnergyEventResult.energy_event_id == event_id)
+    ).first()
+    if result is None:
+        return False
+    if field == "held":
+        return bool(result.held)
+    return result.odometer_state == "conflict"
+
+
+def _apply(session, owner, event, now, days, write, kind, choice, note, effect, leaves_out, detail=None):
+    before = corrections.snapshot(session, event.vehicle_id, days, event.id) if detail else None
+    try:
+        write()
+        session.flush()
+        rebuild(session, owner.id, {event.vehicle_id}, None, now, "data_changed", commit=False)
+        if detail:
+            after = corrections.snapshot(session, event.vehicle_id, days, event.id)
+            figures = corrections.build_effect(
+                detail["head"],
+                detail["uploaded"],
+                detail["corrected"],
+                detail["unit"],
+                detail["moved"],
+                detail["held_before"],
+                _held_after(session, event.id, detail["held_field"]),
+                before,
+                after,
+                corrections.withdrawn_now(session, event.vehicle_id, now),
+                effect,
+            )
+            leaves_out = figures.pop("leaves_evidence_out")
+            effect = figures
+        decisions.record(
+            session,
+            owner.id,
+            event.vehicle_id,
+            kind,
+            ("fill", event.id, event.occurred_at.date()),
+            choice,
+            note,
+            effect,
+            leaves_out,
+            now,
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise HTTPException(status_code=500, detail="the review could not be applied; nothing was changed")
+
 
 
 class ReviewBody(BaseModel):
@@ -70,40 +125,66 @@ def review_event(
     review = session.scalars(
         select(EnergyEventReview).where(EnergyEventReview.energy_event_id == event.id)
     ).first()
-    if review is None:
-        review = EnergyEventReview(
-            owner_id=owner.id, vehicle_id=event.vehicle_id, energy_event_id=event.id
-        )
-        session.add(review)
-    review.status = body.status
-    review.corrected_quantity = quantity
-    review.note = body.note
-    review.decided_at = now
-    decisions.record(
+    result = session.scalars(
+        select(EnergyEventResult).where(EnergyEventResult.energy_event_id == event.id)
+    ).first()
+    held_before = review is None and result is not None and result.held_reason is not None
+    detail = None
+    if body.status == "corrected":
+        share = load_settings(session, owner.id).energy_tol_pct
+        needed = held_before or abs(quantity - event.quantity) > share * event.quantity
+        note = corrections.clean_note(body.note, needed)
+        detail = {
+            "head": f"Corrected a fill of {plain(event.quantity)} {event.unit} on {event.occurred_at.date().isoformat()} "
+            f"to {plain(quantity)} {event.unit}",
+            "uploaded": event.quantity,
+            "corrected": quantity,
+            "unit": event.unit,
+            "moved": abs(quantity - event.quantity),
+            "held_before": held_before,
+            "held_field": "held",
+        }
+    else:
+        note = corrections.clean_note(body.note, body.status == "excluded")
+    holder = {}
+
+    def write():
+        row = review
+        if row is None:
+            row = EnergyEventReview(owner_id=owner.id, vehicle_id=event.vehicle_id, energy_event_id=event.id)
+            session.add(row)
+        row.status = body.status
+        row.corrected_quantity = quantity
+        row.note = note
+        row.decided_at = now
+        holder["row"] = row
+
+    _apply(
         session,
-        owner.id,
-        event.vehicle_id,
+        owner,
+        event,
+        now,
+        [event.occurred_at.date()],
+        write,
         "fill_review",
-        ("fill", event.id, event.occurred_at.date()),
         body.status,
-        body.note,
+        note,
         {
             "quantity": event.quantity,
-            "corrected_quantity": review.corrected_quantity,
+            "corrected_quantity": quantity,
             "unit": event.unit,
             "energy_type": event.energy_type,
             "occurred_at": event.occurred_at.isoformat(),
         },
         body.status == "excluded",
-        now,
+        detail,
     )
-    session.commit()
-    rebuild(session, owner.id, {event.vehicle_id}, None, now, "data_changed")
+    row = holder["row"]
     return {
         "energy_event_id": event.id,
-        "status": review.status,
-        "corrected_quantity": review.corrected_quantity,
-        "decided_at": review.decided_at.isoformat(),
+        "status": row.status,
+        "corrected_quantity": row.corrected_quantity,
+        "decided_at": row.decided_at.isoformat(),
     }
 
 
@@ -136,43 +217,68 @@ def review_event_odometer(
     review = session.scalars(
         select(EnergyEventOdometerReview).where(EnergyEventOdometerReview.energy_event_id == event.id)
     ).first()
-    if review is None:
-        review = EnergyEventOdometerReview(
-            owner_id=owner.id, vehicle_id=event.vehicle_id, energy_event_id=event.id
-        )
-        session.add(review)
-    review.status = body.status
-    review.corrected_km = body.reading_km if body.status == "corrected" else None
-    review.note = body.note
-    review.decided_at = now
-    decisions.record(
+    detail = None
+    if body.status == "corrected":
+        tolerance = load_settings(session, owner.id).tol_abs_km
+        stated = event.odometer_km
+        needed = stated is None or abs(body.reading_km - stated) > tolerance
+        note = corrections.clean_note(body.note, needed)
+        detail = {
+            "head": f"Corrected the odometer figure on the fill of {event.occurred_at.date().isoformat()} "
+            f"from {plain(stated)} km to {plain(body.reading_km)} km",
+            "uploaded": stated,
+            "corrected": body.reading_km,
+            "unit": "km",
+            "moved": abs(body.reading_km - stated) if stated is not None else None,
+            "held_before": True,
+            "held_field": "odometer",
+        }
+    else:
+        note = corrections.clean_note(body.note, False)
+    holder = {}
+
+    def write():
+        row = review
+        if row is None:
+            row = EnergyEventOdometerReview(
+                owner_id=owner.id, vehicle_id=event.vehicle_id, energy_event_id=event.id
+            )
+            session.add(row)
+        row.status = body.status
+        row.corrected_km = body.reading_km if body.status == "corrected" else None
+        row.note = note
+        row.decided_at = now
+        holder["row"] = row
+
+    _apply(
         session,
-        owner.id,
-        event.vehicle_id,
+        owner,
+        event,
+        now,
+        [event.occurred_at.date()],
+        write,
         "fill_odometer_review",
-        ("fill", event.id, event.occurred_at.date()),
         body.status,
-        body.note,
+        note,
         {
             "stated_km": event.odometer_km,
-            "corrected_km": review.corrected_km,
+            "corrected_km": body.reading_km if body.status == "corrected" else None,
             "occurred_at": event.occurred_at.isoformat(),
         },
         False,
-        now,
+        detail,
     )
-    session.commit()
-    rebuild(session, owner.id, {event.vehicle_id}, None, now, "data_changed")
+    row = holder["row"]
     result = session.scalars(
         select(EnergyEventResult).where(EnergyEventResult.energy_event_id == event.id)
     ).first()
     return {
         "energy_event_id": event.id,
-        "status": review.status,
-        "reading_km": review.corrected_km,
+        "status": row.status,
+        "reading_km": row.corrected_km,
         "odometer_state": result.odometer_state,
         "odometer_used_km": result.odometer_used_km,
-        "decided_at": review.decided_at.isoformat(),
+        "decided_at": row.decided_at.isoformat(),
     }
 
 
@@ -205,40 +311,69 @@ def review_event_time(
     review = session.scalars(
         select(EnergyEventTimeReview).where(EnergyEventTimeReview.energy_event_id == event.id)
     ).first()
-    if review is None:
-        review = EnergyEventTimeReview(
-            owner_id=owner.id, vehicle_id=event.vehicle_id, energy_event_id=event.id
-        )
-        session.add(review)
-    review.status = body.status
-    review.corrected_at = to_ist(body.corrected_at) if body.status == "corrected" else None
-    review.note = body.note
-    review.decided_at = now
-    decisions.record(
+    held_before = review is None and result.held_reason is not None
+    detail = None
+    days = [event.occurred_at.date()]
+    corrected_at = to_ist(body.corrected_at) if body.status == "corrected" else None
+    if body.status == "corrected":
+        other_day = corrected_at.date() != event.occurred_at.date()
+        note = corrections.clean_note(body.note, held_before or other_day)
+        if other_day:
+            days.append(corrected_at.date())
+        days.sort()
+        detail = {
+            "head": f"Corrected the time of a fill from {event.occurred_at.isoformat()} "
+            f"to {corrected_at.isoformat()}",
+            "uploaded": event.occurred_at.isoformat(),
+            "corrected": corrected_at.isoformat(),
+            "unit": "minutes",
+            "moved": round(abs((corrected_at - event.occurred_at).total_seconds()) / 60, 2),
+            "held_before": held_before,
+            "held_field": "held",
+        }
+    else:
+        note = corrections.clean_note(body.note, False)
+    holder = {}
+
+    def write():
+        row = review
+        if row is None:
+            row = EnergyEventTimeReview(
+                owner_id=owner.id, vehicle_id=event.vehicle_id, energy_event_id=event.id
+            )
+            session.add(row)
+        row.status = body.status
+        row.corrected_at = corrected_at
+        row.note = note
+        row.decided_at = now
+        holder["row"] = row
+
+    _apply(
         session,
-        owner.id,
-        event.vehicle_id,
+        owner,
+        event,
+        now,
+        days,
+        write,
         "fill_time_review",
-        ("fill", event.id, event.occurred_at.date()),
         body.status,
-        body.note,
+        note,
         {
             "occurred_at": event.occurred_at.isoformat(),
-            "corrected_at": review.corrected_at.isoformat() if review.corrected_at else None,
+            "corrected_at": corrected_at.isoformat() if corrected_at else None,
         },
         False,
-        now,
+        detail,
     )
-    session.commit()
-    rebuild(session, owner.id, {event.vehicle_id}, None, now, "data_changed")
+    row = holder["row"]
     result = session.scalars(
         select(EnergyEventResult).where(EnergyEventResult.energy_event_id == event.id)
     ).first()
     return {
         "energy_event_id": event.id,
-        "status": review.status,
-        "corrected_at": review.corrected_at.isoformat() if review.corrected_at else None,
+        "status": row.status,
+        "corrected_at": row.corrected_at.isoformat() if row.corrected_at else None,
         "time_note": result.time_note,
         "time_state": result.time_state,
-        "decided_at": review.decided_at.isoformat(),
+        "decided_at": row.decided_at.isoformat(),
     }

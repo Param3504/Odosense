@@ -66,6 +66,7 @@ class VehicleAlias(Base):
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     removed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    typed: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
 
 class RegistrationMatch(Base):
@@ -233,6 +234,7 @@ class Upload(Base):
     dates_first: Mapped[date | None] = mapped_column(Date, nullable=True)
     dates_last: Mapped[date | None] = mapped_column(Date, nullable=True)
     numbers_read: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fills_read: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     rebuild_state: Mapped[str] = mapped_column(String(8), default="done")
     rebuilt_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     rebuild_error: Mapped[str | None] = mapped_column(String(80), nullable=True)

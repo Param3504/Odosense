@@ -25,7 +25,7 @@ from app.ingest.parsers import (
     Rejection,
     parse_row,
 )
-from app.ingest.report import UploadError, UploadTally, build_report
+from app.ingest.report import UploadError, UploadTally, build_report, fills_summary
 from app.models import (
     Device,
     DeviceSeen,
@@ -439,7 +439,7 @@ def _load_energy(session, owner_id, parsed, tally, line):
             tally.issue(line, "conflict", "energy event exists with different values")
         return
     device_id = _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"])
-    values = {k: v for k, v in parsed.items() if k not in ("vehicle", "device_serial", "status")}
+    values = {k: v for k, v in parsed.items() if k not in ("vehicle", "device_serial", "status", "is_full_stated")}
     session.add(
         EnergyEvent(owner_id=owner_id, vehicle_id=vehicle.id, device_id=device_id, **values)
     )
@@ -580,6 +580,7 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
         elif kind == "energy" and parsed["status"] in STATUS_NOT_COUNTED:
             _load_not_counted(session, owner_id, parsed, tally, line)
         elif kind == "energy":
+            tally.count_fill(parsed["vehicle"], parsed["is_full_stated"])
             _load_energy(session, owner_id, parsed, tally, line)
         elif kind == "device_seen":
             _load_device_seen(session, owner_id, parsed, tally, line)
@@ -600,6 +601,7 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
         rows_held=tally.held,
         rows_not_counted=tally.not_counted,
         status_column=("status" in columns) if kind == "energy" else None,
+        fills_read=fills_summary(tally, "is_full" in columns) if kind == "energy" else None,
         rebuild_state="pending" if tally.vehicle_ids else "none",
         numbers_read=json.dumps(numbers_read) if numbers_read is not None else None,
         dates_first=date.fromisoformat(dates_read["first"]) if dates_read and dates_read["first"] else None,

@@ -212,6 +212,56 @@ function Decisions({
   );
 }
 
+function FleetDecisions({
+  token,
+  start,
+  end,
+  version,
+}: {
+  token: string;
+  start: string;
+  end: string;
+  version: FleetReport;
+}) {
+  const [open, setOpen] = useState(false);
+  const [result, setResult] = useState<DecisionsResult | null>(null);
+
+  useEffect(() => {
+    const query = `?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
+    void fetchDecisions(token, query).then(setResult);
+  }, [token, start, end, version]);
+
+  if (result?.kind !== "ok" || result.fleet === null) {
+    return null;
+  }
+  const group = result.fleet;
+  return (
+    <div>
+      <h3>{group.registration}</h3>
+      <button type="button" onClick={() => setOpen(!open)}>
+        Decisions ({group.count})
+      </button>
+      <span className="note">
+        {" "}
+        {group.leaving_evidence_out} left evidence out, {group.without_note} with no note given
+      </span>
+      {open && (
+        <>
+          <ul>
+            {group.decisions.map((d) => (
+              <li key={d.id}>
+                {d.decided_at}: {d.text}
+                {d.reversed_on && <span className="badge"> reversed on {d.reversed_on}</span>}
+              </li>
+            ))}
+          </ul>
+          <p className="note">{result.note}</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 function CarRow({
   car,
   token,
@@ -403,6 +453,7 @@ export default function Summary({ token, version }: { token: string; version: Fl
               </tbody>
             </table>
           )}
+          {data.start && data.end && <FleetDecisions token={token} start={data.start} end={data.end} version={version} />}
         </>
       )}
     </section>

@@ -37,6 +37,14 @@ class UploadTally:
     issues: list = field(default_factory=list)
     vehicle_ids: set = field(default_factory=set)
     earliest: object = None
+    fills: dict = field(default_factory=dict)
+
+    def count_fill(self, vehicle, stated):
+        entry = self.fills.setdefault(
+            vehicle.id,
+            {"vehicle_id": vehicle.id, "registration": vehicle.registration, "full": 0, "partial": 0, "not_stated": 0},
+        )
+        entry["not_stated" if stated is None else ("full" if stated else "partial")] += 1
 
     def issue(self, row_number: int, category: str, reason: str):
         self.issues.append((row_number, category, reason))
@@ -60,6 +68,39 @@ class UploadTally:
         day = moment.date() if hasattr(moment, "date") else moment
         if self.earliest is None or day < self.earliest:
             self.earliest = day
+
+
+FILLS_NO_COLUMN = (
+    "This file has no is_full values. Every fill was read as a full fill, which is how a missing "
+    "value is read. If some of these fills were partial, add an is_full column (true or false); "
+    "energy gaps are judged between full fills."
+)
+FILLS_NONE_FULL = (
+    "No row in this file is marked as a full fill; energy cannot be judged from it until at least one is."
+)
+
+
+def fills_summary(tally: UploadTally, column_present: bool) -> dict:
+    cars = sorted(tally.fills.values(), key=lambda e: (e["registration"], e["vehicle_id"]))
+    full = sum(c["full"] for c in cars)
+    partial = sum(c["partial"] for c in cars)
+    not_stated = sum(c["not_stated"] for c in cars)
+    total = full + partial + not_stated
+    message = ""
+    if not_stated and not full and not partial:
+        message = FILLS_NO_COLUMN
+    elif partial and not full and not not_stated:
+        message = FILLS_NONE_FULL
+    elif not_stated and (full or partial):
+        message = f"{not_stated} of {total} rows have no is_full value and were read as full."
+    return {
+        "column_present": column_present,
+        "full": full,
+        "partial": partial,
+        "not_stated": not_stated,
+        "by_car": cars,
+        "message": message,
+    }
 
 
 def build_report(upload, kind: str, tally: UploadTally, dates_read=None, numbers_read=None) -> dict:
@@ -88,4 +129,5 @@ def build_report(upload, kind: str, tally: UploadTally, dates_read=None, numbers
     if kind == "energy":
         report["rows_not_counted"] = tally.not_counted
         report["status_column"] = upload.status_column
+        report["fills_read"] = upload.fills_read
     return report

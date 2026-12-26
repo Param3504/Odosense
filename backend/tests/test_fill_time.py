@@ -123,7 +123,7 @@ def test_r4_a_corrected_time_outside_the_trip_clears_the_note_and_moves_the_even
 
 def test_r4_a_corrected_time_across_midnight_reorders_the_event_in_the_walk(client, auth):
     event = scene(client, auth, "10:30:00")
-    time_review(client, auth, event, status="corrected", corrected_at="2026-11-05T08:00:00")
+    time_review(client, auth, event, status="corrected", note="checked", corrected_at="2026-11-05T08:00:00")
     with client.session_factory() as s:
         window = s.scalars(select(EnergyWindow).where(EnergyWindow.closed_at == datetime(2026, 11, 5, 8))).first()
     assert window is not None

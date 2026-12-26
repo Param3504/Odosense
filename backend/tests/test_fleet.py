@@ -467,7 +467,7 @@ def test_e1_share_boundary_and_the_setting_moves_the_notice(client, auth):
     response = client.put("/settings", json={"gps_lost_share": 0.1}, headers=auth)
     assert response.status_code == 200
     assert client.get("/fleet/notices", headers=auth).json() == []
-    assert client.put("/settings", json={"gps_lost_share": 0.2}, headers=auth).status_code == 200
+    assert client.put("/settings", json={"gps_lost_share": 0.2, "note": "checked"}, headers=auth).status_code == 200
     assert len(client.get("/fleet/notices", headers=auth).json()) == 3
     bad = client.put("/settings", json={"gps_lost_share": 0.6}, headers=auth)
     assert bad.status_code == 422 and "0.05 to 0.5" in bad.json()["errors"][0]["message"]

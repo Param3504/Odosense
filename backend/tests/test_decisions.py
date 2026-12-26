@@ -118,7 +118,6 @@ WRITE_ROUTES = {
     ("POST", "/uploads/{kind}"),
     ("POST", "/rebuild"),
     ("POST", "/settings/preview"),
-    ("PUT", "/settings"),
     ("POST", "/prices"),
     ("DELETE", "/prices/{price_id}"),
     ("POST", "/vehicles/{vehicle_id}/retire"),
@@ -157,12 +156,12 @@ def test_al3_fill_review_writes_one_entry(client, auth):
     capacity_car(client, auth, corrected=35)
     entry = only_entry(client, "fill_review")
     assert entry.choice == "corrected" and entry.effect["quantity"] == 60 and entry.effect["corrected_quantity"] == 35
-    assert entry.effect["unit"] == "litre" and entry.leaves_evidence_out is False
+    assert entry.effect["unit"] == "litre" and entry.leaves_evidence_out is True
 
 
 def test_al3_fill_odometer_and_time_endpoints_write_one_entry_each(client, auth):
     car_id, event_id = typo_car(client)
-    assert client.post(f"/energy-events/{event_id}/odometer", json={"status": "corrected", "reading_km": 50060}, headers=auth).status_code == 200
+    assert client.post(f"/energy-events/{event_id}/odometer", json={"status": "corrected", "reading_km": 50060, "note": "checked"}, headers=auth).status_code == 200
     entry = only_entry(client, "fill_odometer_review")
     assert entry.effect["stated_km"] == 5060 and entry.effect["corrected_km"] == 50060
 

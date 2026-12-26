@@ -13,6 +13,7 @@ from app.services import decisions
 
 router = APIRouter()
 
+FLEET_GROUP = "Fleet and sources"
 SIGNED_LINE = "Decisions are recorded with the token that made them; the product cannot tell who used it."
 
 
@@ -47,12 +48,22 @@ def fleet_decisions(
     reversed_map = decisions.reversed_by(session, owner.id)
     grouped = decisions.by_car(entries)
     registrations = {v.id: v.registration for v in vehicles}
-    for car_id in sorted(grouped, key=lambda i: (registrations.get(i, ""), i)):
+    for car_id in sorted((i for i in grouped if i is not None), key=lambda i: (registrations.get(i, ""), i)):
         rows = grouped[car_id]
         body["cars"].append(
             {
                 "vehicle_id": car_id,
                 "registration": registrations.get(car_id, ""),
+                **decisions.counts(rows),
+                "decisions": [decisions.shape(e, reversed_map) for e in rows],
+            }
+        )
+    if grouped.get(None):
+        rows = grouped[None]
+        body["cars"].append(
+            {
+                "vehicle_id": None,
+                "registration": FLEET_GROUP,
                 **decisions.counts(rows),
                 "decisions": [decisions.shape(e, reversed_map) for e in rows],
             }

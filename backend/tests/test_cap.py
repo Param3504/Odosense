@@ -125,7 +125,7 @@ def test_aj6_a_cap_share_of_zero_is_the_behaviour_before_the_allowance(client, a
     assert client.post("/rebuild", headers=auth).status_code == 200
     assert [r.state for r in stored(client, ids[0])] == ["gap"] * 5
     assert client.put("/settings", json={"resolution_cap_share": 0.06}, headers=auth).status_code == 422
-    assert client.put("/settings", json={"resolution_cap_share": 0.05}, headers=auth).status_code == 200
+    assert client.put("/settings", json={"resolution_cap_share": 0.05, "note": "checked"}, headers=auth).status_code == 200
 
 
 def test_aj6_the_default_is_one_percent():

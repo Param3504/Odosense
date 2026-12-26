@@ -111,14 +111,14 @@ def held_ids(client, car_id):
 def test_ar5_a_corrected_reading_joins_the_series_and_the_note_count_drops(client, auth):
     car_id, ids = run(client, lows(*THREE))
     first, second, third = ids[3], ids[6], ids[9]
-    done = review(client, auth, first, status="corrected", corrected_km=100420.0)
+    done = review(client, auth, first, status="corrected", corrected_km=100420.0, note="checked")
     assert done.status_code == 200
     assert set(held_ids(client, car_id)) == {second, third}
     notes = note_rows(client, auth)
     assert len(notes) == 1 and notes[0]["count"] == 2
-    assert review(client, auth, second, status="corrected", corrected_km=100620.0).status_code == 200
+    assert review(client, auth, second, status="corrected", corrected_km=100620.0, note="checked").status_code == 200
     assert note_rows(client, auth)[0]["count"] == 1
-    assert review(client, auth, third, status="corrected", corrected_km=100920.0).status_code == 200
+    assert review(client, auth, third, status="corrected", corrected_km=100920.0, note="checked").status_code == 200
     assert note_rows(client, auth) == []
     assert report(client, auth)["headline"]["odometer_trip_meter"]["count"] == 0
 
@@ -136,7 +136,7 @@ def test_ar6_confirming_one_puts_it_back_and_the_day_shows_backward(client, auth
 def test_ar7_stored_readings_are_never_changed(client, auth):
     figures = lows(*THREE)
     car_id, ids = run(client, figures)
-    review(client, auth, ids[3], status="corrected", corrected_km=100300.0)
+    review(client, auth, ids[3], status="corrected", corrected_km=100300.0, note="checked")
     with client.session_factory() as s:
         stored = {r.id: r.reading_km for r in s.scalars(select(OdometerReading))}
     assert [stored[i] for i in ids] == figures

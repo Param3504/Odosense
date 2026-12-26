@@ -229,4 +229,32 @@ NOTE_REGISTER = (
         "section": "Cars flagged, Held, Watch list (checked on)",
         "action": "mark as checked",
     },
+    {
+        "kind": "fills_no_full",
+        "edge_case": "EC-090",
+        "checks_key": "fills_no_full",
+        "section": "Checks, Fills with none marked full",
+        "action": None,
+    },
+    {
+        "kind": "settings_differ",
+        "edge_case": "EC-087",
+        "checks_key": "settings_changed",
+        "section": "Checks, Settings that differ from the defaults",
+        "action": None,
+    },
+    {
+        "kind": "setting_changed",
+        "edge_case": "EC-087",
+        "checks_key": None,
+        "section": "Decisions, Fleet and sources",
+        "action": None,
+    },
+    {
+        "kind": "source_recorded",
+        "edge_case": "EC-083",
+        "checks_key": None,
+        "section": "Decisions, Fleet and sources",
+        "action": None,
+    },
 )

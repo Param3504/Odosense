@@ -903,12 +903,31 @@ export default function Report({
               {c.text}
             </p>
           ))}
+        <h3>Fills with none marked full</h3>
+        {report.checks.fills_no_full.cars.length === 0 && <p className="note">No cars.</p>}
+        {report.checks.fills_no_full.cars.map((c) => (
+          <p key={`${c.vehicle_id}-${c.text}`}>
+            <Unchecked id={c.vehicle_id} />
+            {c.text}
+          </p>
+        ))}
+        <h3>Settings that differ from the defaults</h3>
+        {report.checks.settings_changed.items.length === 0 && <p className="note">No settings differ.</p>}
+        {report.checks.settings_changed.text && <p className="note">{report.checks.settings_changed.text}</p>}
+        {report.checks.settings_changed.items.map((i) => (
+          <p key={i.key}>
+            {i.key}: {i.value} (default {i.default})
+            {i.changed_on ? `, changed on ${i.changed_on}` : ""}
+            {i.note ? `: ${i.note}` : ""}
+          </p>
+        ))}
         <h3>Recent uploads: dates and numbers read</h3>
         {report.checks.recent_uploads.length === 0 && <p className="note">No uploads yet.</p>}
         {report.checks.recent_uploads.map((u) => (
           <p key={u.upload_id}>
             {u.text}, {u.rows_loaded} loaded, {u.rows_rejected} rejected
             {u.numbers_text ? `. Numbers read: ${u.numbers_text}` : ""}
+            {u.fills_text ? `. Fills read: ${u.fills_text}` : ""}
           </p>
         ))}
         <h3>Odometer looks like a trip meter</h3>

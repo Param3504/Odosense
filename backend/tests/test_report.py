@@ -143,7 +143,7 @@ def test_report_carries_settings_rebuild_time_withdrawn_flags_and_settling(clien
             "steady_ratio_days", "steady_ratio_min", "steady_ratio_max", "steady_ratio_band",
             "steady_ratio_stable"} <= keys
     assert all(i["overridden"] is False for i in body["settings_in_force"])
-    client.put("/settings", json={"tol_abs_km": 7}, headers=auth)
+    client.put("/settings", json={"tol_abs_km": 7, "note": "checked"}, headers=auth)
     items = {i["key"]: i for i in report(client, auth)["settings_in_force"]}
     assert items["tol_abs_km"]["value"] == 7 and items["tol_abs_km"]["overridden"] is True
 

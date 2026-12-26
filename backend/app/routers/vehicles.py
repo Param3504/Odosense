@@ -461,6 +461,7 @@ def record_registration(
     record.note = body.note
     record.decided_at = now
     record.removed_at = None
+    record.typed = old_plate
     vehicle.registration = plate
     vehicle.registration_key = key
     try:

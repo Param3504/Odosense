@@ -109,12 +109,12 @@ def test_preview_changes_nothing_and_put_gives_the_same_counts(client, auth):
 def test_raising_the_setting_back_withdraws_with_a_note(client, auth):
     seed(client, "GGOGG")
     client.put("/settings", json={"persistence_days": 2}, headers=auth)
-    summary = client.put("/settings", json={"persistence_days": 3}, headers=auth).json()
+    summary = client.put("/settings", json={"persistence_days": 3, "note": "too many flags"}, headers=auth).json()
     assert summary["flags_withdrawn"] == 1 and summary["withdrawn"][0]["reason"] == "settings_changed"
     flags = client.get("/flags", headers=auth).json()
     assert len(flags) == 1 and flags[0]["status"] == "withdrawn"
     assert flags[0]["withdrawn_reason"] == "settings_changed"
-    assert "persistence_days 2 to 3" in flags[0]["withdrawn_note"]
+    assert flags[0]["withdrawn_note"] == "persistence_days: too many flags"
 
 
 def test_loosening_the_tolerance_revises_days_and_withdraws_flags(client, auth):
@@ -122,7 +122,7 @@ def test_loosening_the_tolerance_revises_days_and_withdraws_flags(client, auth):
     assert len(client.get("/flags", params={"kind": "distance_persistent"}, headers=auth).json()) == 1
     preview = client.post("/settings/preview", json={"tol_pct": 0.2}, headers=auth).json()
     assert preview["days_changed"] == 5 and preview["flags_withdrawn"] >= 1
-    client.put("/settings", json={"tol_pct": 0.2}, headers=auth)
+    client.put("/settings", json={"tol_pct": 0.2, "note": "checked"}, headers=auth)
     with client.session_factory() as s:
         revisions = s.scalars(select(DayRevision)).all()
         assert len(revisions) == 5 and {r.reason for r in revisions} == {"settings_changed"}
@@ -132,8 +132,8 @@ def test_loosening_the_tolerance_revises_days_and_withdraws_flags(client, auth):
 
 def test_null_clears_an_override(client, auth):
     seed(client, "GGG")
-    client.put("/settings", json={"persistence_days": 2, "tol_pct": 0.15}, headers=auth)
-    client.put("/settings", json={"persistence_days": None}, headers=auth)
+    client.put("/settings", json={"persistence_days": 2, "tol_pct": 0.15, "note": "checked"}, headers=auth)
+    client.put("/settings", json={"persistence_days": None, "note": "back to the default"}, headers=auth)
     items = {i["key"]: i for i in client.get("/settings", headers=auth).json()}
     assert items["persistence_days"]["overridden"] is False and items["persistence_days"]["value"] == 3
     assert items["tol_pct"]["overridden"] is True and items["tol_pct"]["value"] == 0.15
@@ -174,7 +174,7 @@ def test_ev_wall_loss_changes_expected_energy(client, auth):
             return s.scalars(select(EnergyWindow).where(EnergyWindow.closed_at.is_not(None))).one().expected_qty
 
     assert round(expected(), 2) == round(200 / 6 * 1.12, 2)
-    assert client.put("/settings", json={"ev_wall_loss": 0.2}, headers=auth).status_code == 200
+    assert client.put("/settings", json={"ev_wall_loss": 0.2, "note": "checked"}, headers=auth).status_code == 200
     assert round(expected(), 2) == round(200 / 6 * 1.2, 2)
 
 
@@ -212,12 +212,12 @@ def test_l8_new_short_window_and_level_settings_have_ranges_and_messages(client,
         "round_kg": (-0.1, "round_kg must be a number from 0 to 1, got -0.1"),
     }
     for key, (value, message) in cases.items():
-        response = client.put("/settings", json={key: value}, headers=auth)
+        response = client.put("/settings", json={key: value, "note": "checked"}, headers=auth)
         assert response.status_code == 422, key
         assert response.json()["errors"][0]["message"] == message
     ok = client.put(
         "/settings",
-        json={"round_kwh": 5, "ev_level_tol": 30, "window_max_round_share": 1.0, "window_min_km": 0, "round_litre": 0},
+        json={"round_kwh": 5, "ev_level_tol": 30, "window_max_round_share": 1.0, "window_min_km": 0, "round_litre": 0, "note": "checked"},
         headers=auth,
     )
     assert ok.status_code == 200
