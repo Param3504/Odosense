@@ -38,6 +38,11 @@ function Result({ body }: { body: UploadResponse }) {
         </p>
       )}
       {body.fills_read?.message && <p className="note">{body.fills_read.message}</p>}
+      {(body.car_refusals ?? []).map((c) => (
+        <p key={c.vehicle_id} className="error">
+          {c.text}
+        </p>
+      ))}
       {body.message && <p className="note">{body.message}</p>}
       {body.rebuild_message && <p className="error">{body.rebuild_message}</p>}
     </div>

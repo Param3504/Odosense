@@ -318,6 +318,7 @@ const WAITING_LABELS: Record<string, string> = {
   fill_odometer: "fill odometer figures",
   registration_matches: "registration matches",
   trips_undecided: "trips",
+  car_type_refused: "cars whose fills were refused",
 };
 
 function Reg({ car }: { car: Car }) {
@@ -945,6 +946,14 @@ export default function Report({
         {report.checks.fills_no_full.cars.length === 0 && <p className="note">No cars.</p>}
         {report.checks.fills_no_full.cars.map((c) => (
           <p key={`${c.vehicle_id}-${c.text}`}>
+            <Unchecked id={c.vehicle_id} />
+            {c.text}
+          </p>
+        ))}
+        <h3>Fills refused because of the car's fuel type</h3>
+        {report.checks.car_type_refused.cars.length === 0 && <p className="note">No cars.</p>}
+        {report.checks.car_type_refused.cars.map((c) => (
+          <p key={c.vehicle_id}>
             <Unchecked id={c.vehicle_id} />
             {c.text}
           </p>

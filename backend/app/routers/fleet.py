@@ -810,6 +810,7 @@ WAITING_KINDS = (
     ("fill_odometer", "event_odometer"),
     ("registration_matches", "registration_matches_held"),
     ("trips_undecided", "implausible_trips"),
+    ("car_type_refused", "car_type_refused"),
 )
 
 
@@ -960,6 +961,35 @@ def _full_assumed(session: Session, owner: Owner, vehicles: list, settings) -> d
     return {"cars": cars, "text": " ".join(c["text"] for c in cars)}
 
 
+def _car_type_refused(session: Session, owner: Owner, vehicles: list) -> dict:
+    loaded = set(
+        session.scalars(select(EnergyEvent.vehicle_id).where(EnergyEvent.owner_id == owner.id).distinct())
+    )
+    known = {v.id: v for v in vehicles}
+    cars = {}
+    uploads = session.scalars(
+        select(Upload)
+        .where(Upload.owner_id == owner.id, Upload.kind == "energy")
+        .order_by(Upload.id.desc())
+        .limit(20)
+    )
+    for upload in uploads:
+        for entry in upload.car_refusals or []:
+            vehicle_id = entry["vehicle_id"]
+            if vehicle_id in cars or vehicle_id in loaded or vehicle_id not in known:
+                continue
+            cars[vehicle_id] = {
+                "vehicle_id": vehicle_id,
+                "registration": known[vehicle_id].registration,
+                "rows": entry["rows"],
+                "upload_id": upload.id,
+                "uploaded_at": upload.uploaded_at.isoformat(),
+                "text": entry["text"],
+            }
+    rows = sorted(cars.values(), key=lambda c: (c["registration"], c["vehicle_id"]))
+    return {"cars": rows, "text": " ".join(c["text"] for c in rows)}
+
+
 def _plain_number(value):
     return str(int(value)) if value == int(value) else str(value)
 
@@ -1035,6 +1065,8 @@ def _waiting_for_you(checks: dict) -> dict:
     items = []
     for kind, key in WAITING_KINDS:
         rows = checks[key]
+        if key == "car_type_refused":
+            rows = rows["cars"]
         if key == "fill_inside_trip":
             rows = [r for r in rows if r["state"] == "noted"]
         if key == "odometer_steps":
@@ -1249,6 +1281,7 @@ def fleet_report(
             "source_unit": units.source_unit_block(session, owner.id, {v.id: v.registration for v in vehicles}),
             "fills_no_full": _fills_no_full(session, owner, vehicles, settings),
             "full_assumed": _full_assumed(session, owner, vehicles, settings),
+            "car_type_refused": _car_type_refused(session, owner, vehicles),
             "shared_meters": UNCHECKED,
             "ratio_reviews_due": [],
             "held_odometer_high": [],
@@ -1310,6 +1343,9 @@ def fleet_report(
     age_days = int(settings.hold_age_days)
     base["headline"]["source_unit"] = base["checks"]["source_unit"]
     withheld_ids = units.withheld_vehicle_ids(session, owner.id)
+    fills_loaded = set(
+        session.scalars(select(EnergyEvent.vehicle_id).where(EnergyEvent.owner_id == owner.id).distinct())
+    )
     base["headline"]["decisions"] = _decisions_headline(session, owner, vehicles, today)
     building = building_rows(
         open_checked_flags(session, owner.id), {v.id: v.registration for v in vehicles}, settings
@@ -1432,6 +1468,7 @@ def fleet_report(
                 "vehicle_id": vehicle.id,
                 "registration": vehicle.registration,
                 "energy_type": vehicle.energy_type,
+                "fills_loaded": vehicle.id in fills_loaded,
                 "retired_on": vehicle.retired_on.isoformat() if vehicle.retired_on else None,
                 "fact_changes": car_facts.fact_changes(session, vehicle),
                 "formerly": registrations.formerly(session, vehicle),

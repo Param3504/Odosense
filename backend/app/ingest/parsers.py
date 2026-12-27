@@ -78,6 +78,8 @@ EFFICIENCY_UNITS_FOR_TYPE = {
 @dataclass
 class Rejection:
     reason: str
+    code: str | None = None
+    says: str | None = None
 
 
 @dataclass
@@ -276,24 +278,32 @@ def _energy_row(row, context):
     energy_type = (_text(row, "energy_type") or "").lower() or None
     type_stated = energy_type is not None
     era_type = _era_type(vehicle, context, occurred_at)
+    unit_text = _text(row, "unit")
     if energy_type is None:
         if vehicle.energy_type == "hybrid":
             return Rejection("energy_type is required for a hybrid vehicle")
         energy_type = era_type
     if energy_type not in UNIT_FOR_ENERGY_TYPE:
         return Rejection(f"energy_type {energy_type} is not valid for an energy event")
+    says = f"{energy_type} in {unit_text}" if unit_text else energy_type
     if vehicle.energy_type == "hybrid":
         if energy_type not in ("petrol", "cng"):
-            return Rejection(f"energy type {energy_type} does not fit a hybrid vehicle")
+            return Rejection(
+                f"energy type {energy_type} does not fit a hybrid vehicle", "type_mismatch", says
+            )
     elif energy_type != era_type:
         if era_type != vehicle.energy_type:
             return Rejection(
                 f"energy type {energy_type} does not fit vehicle energy type {era_type} "
-                "after the energy_type_change event"
+                "after the energy_type_change event",
+                "type_mismatch",
+                says,
             )
         return Rejection(
             f"energy type {energy_type} does not fit vehicle energy type {era_type}; "
-            "if the car was converted, record an energy type change"
+            "if the car was converted, record an energy type change",
+            "type_mismatch",
+            says,
         )
     status = None
     if "status" in row:
@@ -315,7 +325,9 @@ def _energy_row(row, context):
     expected_unit = UNIT_FOR_ENERGY_TYPE[energy_type]
     if unit != expected_unit:
         return Rejection(
-            f"unit {unit} does not fit energy type {energy_type}; use {expected_unit}"
+            f"unit {unit} does not fit energy type {energy_type}; use {expected_unit}",
+            "unit_mismatch",
+            says,
         )
     is_full, error = _flag(_text(row, "is_full"))
     if error:

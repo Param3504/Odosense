@@ -14,7 +14,13 @@ FAMILY = {
     "registration_removed": "registration_recorded",
 }
 ALSO_REVERSED = {"ratio_removed": ("ratio_reviewed",)}
-NEVER_REVERSES = ("ratio_reviewed", "car_fact_changed", "source_recorded", "setting_changed")
+NEVER_REVERSES = (
+    "ratio_reviewed",
+    "car_fact_changed",
+    "source_recorded",
+    "setting_changed",
+    "car_type_corrected",
+)
 
 CORRECTION_KINDS = ("fill_review", "fill_odometer_review", "fill_time_review", "reading_review", "fill_full_review")
 
@@ -37,6 +43,7 @@ DECISION_ENDPOINTS = {
     ("POST", "/sources"): ("source_recorded",),
     ("PUT", "/settings"): ("setting_changed",),
     ("POST", "/vehicles/{vehicle_id}/registration"): ("registration_recorded",),
+    ("POST", "/vehicles/{vehicle_id}/type-correction"): ("car_type_corrected",),
     ("DELETE", "/vehicles/{vehicle_id}/registration/{alias_id}"): ("registration_removed",),
     ("POST", "/odometer-readings/{reading_id}/reset"): ("odometer_reset_recorded",),
     ("DELETE", "/odometer-readings/{reading_id}/reset"): ("odometer_reset_removed",),
@@ -191,7 +198,14 @@ def decision_text(entry) -> str:
             body = f"Recorded an odometer step of {_num(e['step_km'])} km. {e['text']}"
         else:
             body = f"Cleared the recorded odometer step of {_num(e['step_km'])} km."
-    elif kind in ("car_fact_changed", "source_recorded", "setting_changed", "registration_recorded", "registration_removed"):
+    elif kind in (
+        "car_fact_changed",
+        "source_recorded",
+        "setting_changed",
+        "registration_recorded",
+        "registration_removed",
+        "car_type_corrected",
+    ):
         body = e["text"]
     else:
         body = "Decision recorded."

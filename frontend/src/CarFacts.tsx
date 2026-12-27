@@ -43,6 +43,79 @@ function FactLine({ fact }: { fact: FactChange }) {
   );
 }
 
+const TYPE_UNITS: Record<string, string> = {
+  petrol: "km/l",
+  diesel: "km/l",
+  cng: "km/kg",
+  ev: "km/kWh",
+};
+
+function TypeCorrection({ car, token, reload }: { car: Car; token: string; reload: () => void }) {
+  const [type, setType] = useState("petrol");
+  const [baseline, setBaseline] = useState("");
+  const [capacity, setCapacity] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const valid =
+    baseline.trim() !== "" &&
+    Number(baseline) > 0 &&
+    note.trim() !== "" &&
+    (capacity.trim() === "" || Number(capacity) > 0);
+  async function save() {
+    setBusy(true);
+    setProblem(null);
+    const body: Record<string, unknown> = {
+      energy_type: type,
+      efficiency_unit: TYPE_UNITS[type],
+      baseline_efficiency: Number(baseline),
+      note: note.trim(),
+    };
+    if (capacity.trim() !== "") {
+      body.capacity_qty = Number(capacity);
+    }
+    const outcome = await postAction(token, `/vehicles/${car.vehicle_id}/type-correction`, body);
+    setBusy(false);
+    if (outcome.ok) {
+      setBaseline("");
+      setCapacity("");
+      setNote("");
+      reload();
+    } else {
+      setProblem(outcome.message);
+    }
+  }
+  return (
+    <div className="actions">
+      <strong>Correct the fuel type</strong>{" "}
+      <label>
+        Type{" "}
+        <select value={type} onChange={(e) => setType(e.target.value)}>
+          {Object.keys(TYPE_UNITS).map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+      </label>{" "}
+      <span>{TYPE_UNITS[type]}</span>{" "}
+      <label>
+        Baseline <input type="number" min="0" value={baseline} onChange={(e) => setBaseline(e.target.value)} />
+      </label>{" "}
+      <label>
+        Capacity (optional) <input type="number" min="0" value={capacity} onChange={(e) => setCapacity(e.target.value)} />
+      </label>{" "}
+      <label>
+        Note <input type="text" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+      </label>{" "}
+      <button type="button" disabled={busy || !valid} onClick={save}>
+        Correct the fuel type
+      </button>
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
 export function CarFacts({ car, token, reload }: { car: Car; token: string; reload: () => void }) {
   const [fact, setFact] = useState("capacity");
   const [figure, setFigure] = useState("");
@@ -100,6 +173,7 @@ export function CarFacts({ car, token, reload }: { car: Car; token: string; relo
         </button>
       </div>
       {problem && <p className="error">{problem}</p>}
+      {!car.fills_loaded && car.energy_type !== "hybrid" && <TypeCorrection car={car} token={token} reload={reload} />}
       {car.corrections.length > 0 && (
         <ul>
           {car.corrections.map((c) => (

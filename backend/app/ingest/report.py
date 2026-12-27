@@ -75,6 +75,22 @@ class UploadTally:
     vehicle_ids: set = field(default_factory=set)
     earliest: object = None
     fills: dict = field(default_factory=dict)
+    car_rows: dict = field(default_factory=dict)
+
+    def count_car_row(self, vehicle, line, rejection):
+        entry = self.car_rows.setdefault(
+            vehicle.id,
+            {"vehicle": vehicle, "rows": 0, "refused": 0, "first_line": None, "says": []},
+        )
+        entry["rows"] += 1
+        code = getattr(rejection, "code", None)
+        if code is None:
+            return
+        entry["refused"] += 1
+        if entry["first_line"] is None:
+            entry["first_line"] = line
+        if rejection.says not in entry["says"]:
+            entry["says"].append(rejection.says)
 
     def count_fill(self, vehicle, stated):
         entry = self.fills.setdefault(
@@ -140,6 +156,32 @@ def fills_summary(tally: UploadTally, column_present: bool) -> dict:
     }
 
 
+def car_refusals(tally) -> list:
+    items = []
+    for entry in sorted(tally.car_rows.values(), key=lambda e: e["vehicle"].id):
+        if entry["rows"] < 2 or entry["refused"] != entry["rows"]:
+            continue
+        vehicle = entry["vehicle"]
+        says = " and ".join(entry["says"])
+        items.append(
+            {
+                "vehicle_id": vehicle.id,
+                "registration": vehicle.registration,
+                "rows": entry["rows"],
+                "first_line": entry["first_line"],
+                "file_says": says,
+                "car_is": vehicle.energy_type,
+                "text": (
+                    f"All {entry['rows']} fills for {vehicle.registration} were refused: the file says "
+                    f"{says}, the car is recorded as {vehicle.energy_type}. If the car record is wrong, "
+                    f"correct it (POST /vehicles/{vehicle.id}/type-correction) and upload again. "
+                    f"First refused line: {entry['first_line']}."
+                ),
+            }
+        )
+    return items
+
+
 def build_report(upload, kind: str, tally: UploadTally, dates_read=None, numbers_read=None) -> dict:
     report = {
         "upload_id": upload.id,
@@ -169,4 +211,5 @@ def build_report(upload, kind: str, tally: UploadTally, dates_read=None, numbers
         report["rows_not_counted"] = tally.not_counted
         report["status_column"] = upload.status_column
         report["fills_read"] = upload.fills_read
+        report["car_refusals"] = upload.car_refusals or []
     return report

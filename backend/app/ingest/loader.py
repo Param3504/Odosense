@@ -25,7 +25,7 @@ from app.ingest.parsers import (
     Rejection,
     parse_row,
 )
-from app.ingest.report import UploadError, UploadTally, build_report, fills_summary
+from app.ingest.report import UploadError, UploadTally, build_report, car_refusals, fills_summary
 from app.models import (
     Device,
     DeviceSeen,
@@ -562,8 +562,11 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
     resolver = Resolver(session, owner_id, settings.reg_match_min_len, tally)
     for line, row in rows:
         raw = (row.get("registration") or "").strip()
+        energy_car = None
         if raw:
             outcome, car = resolver.resolve(raw)
+            if outcome == "car":
+                energy_car = car
             if outcome == "invalid":
                 tally.issue(line, "rejected", "registration has no letters or digits")
                 continue
@@ -575,6 +578,8 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
                     tally.issue(line, "matched", f"matched to car {car.registration}")
                     row["registration"] = car.registration
         parsed = parse_row(kind, row, context)
+        if kind == "energy" and energy_car is not None:
+            tally.count_car_row(energy_car, line, parsed if isinstance(parsed, Rejection) else None)
         if isinstance(parsed, Rejection):
             tally.issue(line, "rejected", parsed.reason)
         elif kind == "vehicles":
@@ -608,6 +613,7 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
         rows_not_counted=tally.not_counted,
         status_column=("status" in columns) if kind == "energy" else None,
         fills_read=fills_summary(tally, "is_full" in columns) if kind == "energy" else None,
+        car_refusals=car_refusals(tally) if kind == "energy" else None,
         rebuild_state="pending" if tally.vehicle_ids else "none",
         numbers_read=json.dumps(numbers_read) if numbers_read is not None else None,
         dates_first=date.fromisoformat(dates_read["first"]) if dates_read and dates_read["first"] else None,

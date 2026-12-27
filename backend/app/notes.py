@@ -278,4 +278,11 @@ NOTE_REGISTER = (
         "section": "Checks, Windows resting on a full fill the file did not state",
         "action": "state the flag",
     },
+    {
+        "kind": "car_type_refused",
+        "edge_case": "EC-093",
+        "checks_key": "car_type_refused",
+        "section": "Checks, Fills refused because of the car's fuel type; Car facts, Correct the fuel type",
+        "action": "correct the car type",
+    },
 )

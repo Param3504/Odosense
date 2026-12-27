@@ -124,6 +124,7 @@ export type UploadResponse = {
   rebuild_state: string;
   rebuild_message: string | null;
   fills_read?: { message: string | null } | null;
+  car_refusals?: { vehicle_id: number; text: string }[];
 };
 
 export type Headline = {
@@ -307,6 +308,7 @@ export type Car = {
   registration: string;
   energy_type: string;
   retired_on: string | null;
+  fills_loaded: boolean;
   fact_changes: FactChange[];
   formerly: Formerly[];
   corrections: Correction[];
@@ -599,6 +601,10 @@ export type Checks = {
   settings_changed: { items: SettingDiffers[]; text: string };
   source_unit: SourceUnit;
   full_assumed: { cars: FullAssumedCar[]; text: string };
+  car_type_refused: {
+    cars: { vehicle_id: number; registration: string; rows: number; upload_id: number; uploaded_at: string; text: string }[];
+    text: string;
+  };
   fills_no_full: { cars: { vehicle_id: number; registration: string; text: string }[]; text: string };
   recent_uploads: RecentUpload[];
   energy_status: EnergyStatus;

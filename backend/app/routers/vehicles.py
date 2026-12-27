@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -29,8 +30,8 @@ from app.models import (
 )
 from app.notes import RequiredNote
 from app.registration import registration_key
-from app.services import car_facts, decisions, registrations
-from app.services.rebuild import rebuild
+from app.services import car_facts, decisions, registrations, type_correction
+from app.services.rebuild import rebuild, rebuild_with_summary
 from app.services.resolution import resolution_effect
 from app.timeutil import now_ist
 
@@ -415,6 +416,58 @@ def patch_vehicle(
     except Exception:
         session.rollback()
         raise HTTPException(status_code=500, detail="the edit could not be applied; nothing was changed")
+    return view(session, owner.id, vehicle)
+
+
+class TypeCorrection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    energy_type: Literal["petrol", "diesel", "cng", "ev"]
+    efficiency_unit: Literal["km/l", "km/kg", "km/kWh"]
+    baseline_efficiency: float = Field(gt=0)
+    capacity_qty: float | None = Field(default=None, gt=0)
+    note: RequiredNote
+
+
+@router.post("/vehicles/{vehicle_id}/type-correction")
+def correct_type(
+    vehicle_id: int,
+    body: TypeCorrection,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    type_correction.refuse(session, vehicle, body.energy_type, body.efficiency_unit)
+    now = now_ist()
+    before = type_correction.snapshot(vehicle)
+    try:
+        vehicle.energy_type = body.energy_type
+        vehicle.efficiency_unit = body.efficiency_unit
+        vehicle.baseline_efficiency = body.baseline_efficiency
+        vehicle.capacity_qty = body.capacity_qty
+        session.flush()
+        result = rebuild_with_summary(
+            session, owner.id, {vehicle.id}, None, now, "car_facts_changed", change_note=body.note, commit=False
+        )
+        figures = type_correction.effect(
+            before, type_correction.snapshot(vehicle), result["summary"], body.capacity_qty is not None
+        )
+        decisions.record(
+            session,
+            owner.id,
+            vehicle.id,
+            "car_type_corrected",
+            ("car_type", vehicle.id, None),
+            "corrected",
+            body.note,
+            figures,
+            False,
+            now,
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise HTTPException(status_code=500, detail="the correction could not be applied; nothing was changed")
     return view(session, owner.id, vehicle)
 
 
