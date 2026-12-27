@@ -25,6 +25,7 @@ DATA_TABLES = (
     "trip_sources",
     "uploads",
     "upload_issues",
+    "upload_refusals",
     "device_seen",
     "baseline_checks",
     "standby_notes",
