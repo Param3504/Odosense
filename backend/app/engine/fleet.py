@@ -1,9 +1,11 @@
 import statistics
 from datetime import timedelta
 
-from app.engine.explain import notice_text
+from app.engine.explain import notice_text, source_unit_text
 
 GPS_LOSS = "gps_loss"
+SOURCE_UNIT = "source_unit"
+UNIT_FACTORS = ((0.6214, "miles"),)
 
 
 def lost_gps(row, settings):
@@ -135,6 +137,120 @@ def build_fleet(rows, settings, latest_day):
             for vehicle_id in entry["vehicle_ids"]:
                 holds[(vehicle_id, entry["day"])] = GPS_LOSS
     return notices, holds
+
+
+def _plain(value):
+    return f"{round(value, 1):g}"
+
+
+def _unit_compared(row, settings):
+    if not row.counts_for_persistence or getattr(row, "settling", False):
+        return False
+    if not row.gps_km or not row.odo_km or row.gps_km <= 0 or row.odo_km <= 0:
+        return False
+    if row.state == "ok" and row.problem == "none":
+        return True
+    return row.state == "gap" and row.problem == "gps_shortfall" and not lost_gps(row, settings)
+
+
+def _near(ratio, factor, band):
+    return abs(ratio - factor) / factor <= band + 1e-9
+
+
+def _unit_notice(day, source, cars, factor, label, window, per_car, settings):
+    gps = sum(c["gps_km"] for c in cars)
+    odo = sum(c["odo_km"] for c in cars)
+    ratio = gps / odo
+    percent = round(ratio * 100)
+    entries = [
+        {
+            "vehicle_id": c["vehicle_id"],
+            "gps_km": round(c["gps_km"], 1),
+            "odo_km": round(c["odo_km"], 1),
+            "ratio": round(c["gps_km"] / c["odo_km"], 4),
+            "days": c["days"],
+        }
+        for c in cars
+    ]
+    entries[0].update(
+        source=source,
+        factor=factor,
+        label=label,
+        window_days=window,
+        source_gps_km=round(gps, 1),
+        source_odo_km=round(odo, 1),
+        source_ratio=round(ratio, 4),
+        percent=percent,
+        per_car=per_car,
+    )
+    ids = sorted(c["vehicle_id"] for c in cars)
+    message = source_unit_text(
+        per_car,
+        len(cars),
+        source,
+        percent,
+        window,
+        _plain(gps),
+        _plain(odo),
+        label,
+    )
+    return {
+        "day": day,
+        "problem": SOURCE_UNIT,
+        "kind": "note",
+        "vehicle_ids": ids,
+        "cars_key": (",".join(str(i) for i in ids) + "|" + source)[:120],
+        "cars_affected": len(cars),
+        "cars_assessed": len(cars),
+        "run_start": day,
+        "run_days": 1,
+        "standing": False,
+        "code": SOURCE_UNIT,
+        "car_checks": entries,
+        "message": message,
+    }
+
+
+def build_source_units(rows, live_ids, settings, latest_day):
+    if latest_day is None:
+        return []
+    window = int(settings.unit_days)
+    first = latest_day - timedelta(days=window - 1)
+    sums = {}
+    for row in rows:
+        if row.vehicle_id not in live_ids or row.trip_source is None:
+            continue
+        if not (first <= row.day <= latest_day) or not _unit_compared(row, settings):
+            continue
+        entry = sums.setdefault(
+            (row.trip_source, row.vehicle_id),
+            {"vehicle_id": row.vehicle_id, "gps_km": 0.0, "odo_km": 0.0, "days": 0},
+        )
+        entry["gps_km"] += row.gps_km
+        entry["odo_km"] += row.odo_km
+        entry["days"] += 1
+    by_source = {}
+    for (source, _), entry in sums.items():
+        if entry["days"] >= int(settings.unit_min_days):
+            by_source.setdefault(source, []).append(entry)
+    notices = []
+    for source in sorted(by_source):
+        cars = sorted(by_source[source], key=lambda c: c["vehicle_id"])
+        for factor, label in UNIT_FACTORS:
+            near = [c for c in cars if _near(c["gps_km"] / c["odo_km"], factor, settings.unit_band)]
+            if len(cars) >= int(settings.unit_min_cars):
+                if len(near) == len(cars):
+                    notices.append(
+                        _unit_notice(latest_day, source, cars, factor, label, window, False, settings)
+                    )
+                    break
+            elif near:
+                for car in near:
+                    notices.append(
+                        _unit_notice(latest_day, source, [car], factor, label, window, True, settings)
+                    )
+                break
+    return notices
 
 
 PEER_COMPARED_STATES = ("ok", "gap", "calibrating")

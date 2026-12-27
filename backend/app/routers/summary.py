@@ -35,7 +35,7 @@ from app.routers.fleet import (
     _registration_matches_held,
     _report_lag,
 )
-from app.services import decisions, export, refusals, settings_log
+from app.services import decisions, export, refusals, settings_log, units
 from app.services.checked import checked_times, energy_status_message, open_checked_flags, since_check_row
 from app.services.holds import add_waiting, not_fully_checked, not_fully_checked_text
 from app.services.peers import peers_for_owner
@@ -523,7 +523,7 @@ def _not_counted(rows):
     return {"count": len(rows), "by_status": by_status}
 
 
-def _caveat_lines(car, learning_days, hold_age_days, rhythm=None, settings_lines=()):
+def _caveat_lines(car, learning_days, hold_age_days, rhythm=None, settings_lines=(), unit_lines=()):
     lines = []
     days = car["days"]
     if days["caveat"]:
@@ -562,6 +562,7 @@ def _caveat_lines(car, learning_days, hold_age_days, rhythm=None, settings_lines
     if rhythm is not None:
         lines.append(rhythm["text"])
     lines.extend(settings_lines)
+    lines.extend(unit_lines)
     for row in car["since_check"]:
         lines.append(row["text"])
     if car["checked_times"] is not None:
@@ -595,6 +596,18 @@ def _caveat_lines(car, learning_days, hold_age_days, rhythm=None, settings_lines
     return lines
 
 
+def _value_not_estimated(session: Session, owner: Owner) -> dict:
+    ids = units.withheld_vehicle_ids(session, owner.id)
+    cars = sorted(
+        (
+            {"vehicle_id": v.id, "registration": v.registration}
+            for v in session.scalars(select(Vehicle).where(Vehicle.owner_id == owner.id, Vehicle.id.in_(ids)))
+        ),
+        key=lambda c: c["registration"],
+    )
+    return units.value_not_estimated(cars)
+
+
 def build_summary(session: Session, owner: Owner, period, start, end):
     name, first, last = _resolve(session, owner, period, start, end)
     settings = load_settings(session, owner.id)
@@ -612,6 +625,7 @@ def build_summary(session: Session, owner: Owner, period, start, end):
         "freshness": freshness,
         "report_lag": lag,
         "upload_refused": refusals.refused_files(session, owner.id, settings.upload_reject_share),
+        "value_not_estimated": _value_not_estimated(session, owner),
         "cars": [],
         "totals": {"cars": 0, **_total_distance([]), "energy": [], "recorded": []},
     }
@@ -787,8 +801,19 @@ def build_summary(session: Session, owner: Owner, period, start, end):
         )
     hold_age_days = int(settings.hold_age_days)
     settings_lines = settings_log.caveat_lines(session, owner.id)
+    unit_lines = {}
+    for item in units.source_unit_block(session, owner.id, {})["items"]:
+        for vehicle_id in item["vehicle_ids"]:
+            unit_lines.setdefault(vehicle_id, []).append(item["text"])
     for car in cars:
-        car["caveat_lines"] = _caveat_lines(car, learning_days, hold_age_days, freshness["rhythm"], settings_lines)
+        car["caveat_lines"] = _caveat_lines(
+            car,
+            learning_days,
+            hold_age_days,
+            freshness["rhythm"],
+            settings_lines,
+            unit_lines.get(car["vehicle_id"], ()),
+        )
     base["cars"] = cars
     base["totals"] = {
         "cars": len(cars),

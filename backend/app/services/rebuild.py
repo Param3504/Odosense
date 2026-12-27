@@ -598,6 +598,13 @@ def rebuild_with_summary(
     latest = _owner_latest_day(session, owner_id, now.date())
     ids = set(vehicle_ids)
     ids |= _stale_vehicle_ids(session, owner_id, latest, ids)
+    ids |= set(
+        session.scalars(
+            select(SteadyRatio.vehicle_id).where(
+                SteadyRatio.owner_id == owner_id, SteadyRatio.status == "withheld_unit"
+            )
+        )
+    )
     vehicles = list(
         session.scalars(
             select(Vehicle)

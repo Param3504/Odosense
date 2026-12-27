@@ -197,7 +197,7 @@ def _car_checks(notice: FleetNotice, registrations: dict) -> list:
 
 
 def notice_rows(session: Session, owner: Owner, from_: date | None, to: date | None) -> list:
-    query = select(FleetNotice).where(FleetNotice.owner_id == owner.id)
+    query = select(FleetNotice).where(FleetNotice.owner_id == owner.id, FleetNotice.problem != "source_unit")
     if from_ is not None:
         query = query.where(FleetNotice.day >= from_)
     if to is not None:
@@ -207,7 +207,9 @@ def notice_rows(session: Session, owner: Owner, from_: date | None, to: date | N
         select(func.max(DailyReconciliation.day)).where(DailyReconciliation.owner_id == owner.id)
     )
     all_notices = list(
-        session.scalars(select(FleetNotice).where(FleetNotice.owner_id == owner.id))
+        session.scalars(
+            select(FleetNotice).where(FleetNotice.owner_id == owner.id, FleetNotice.problem != "source_unit")
+        )
     )
     run_end = {}
     for n in all_notices:

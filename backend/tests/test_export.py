@@ -77,6 +77,7 @@ def hand_summary():
         "freshness": {"message": None},
         "report_lag": {"message": None},
         "upload_refused": {"items": [], "text": ""},
+        "value_not_estimated": {"cars": [], "text": ""},
         "cars": [],
         "totals": {
             "cars": 0,

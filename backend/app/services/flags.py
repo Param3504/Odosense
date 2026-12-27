@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from sqlalchemy import delete, select
 
 from app.engine.explain import flag_text
-from app.engine.fleet import build_fleet, build_peers
+from app.engine.fleet import SOURCE_UNIT, build_fleet, build_peers, build_source_units
 from app.engine.eras import CHANGE_KIND, build_eras, era_on
 from app.engine.flagging import (
     HOLDABLE_KINDS,
@@ -37,6 +37,8 @@ from app.models import (
     VehicleEvent,
 )
 from app.services.checked import checked_figure, figure_unit
+
+WITHHELD_UNIT = "withheld_unit"
 
 FROZEN_TEXT = (
     " This flag was checked and has since grown, so it is frozen as it was:"
@@ -74,16 +76,45 @@ def run_fleet_pass(session, owner_id, settings, latest_day):
     old = {
         (n.day, n.problem, n.kind, n.cars_key)
         for n in session.scalars(select(FleetNotice).where(FleetNotice.owner_id == owner_id))
+        if n.problem != SOURCE_UNIT
     }
     notices, holds = build_fleet(rows, settings, latest_day)
     for row in rows:
         row.fleet_hold = holds.get((row.vehicle_id, row.day))
+    live = {
+        v.id
+        for v in session.scalars(
+            select(Vehicle).where(Vehicle.owner_id == owner_id, Vehicle.retired_on.is_(None))
+        )
+    }
+    units = build_source_units(rows, live, settings, latest_day)
     session.execute(delete(FleetNotice).where(FleetNotice.owner_id == owner_id))
-    for notice in notices:
+    for notice in notices + units:
         session.add(FleetNotice(owner_id=owner_id, **notice))
+    withheld = {
+        vehicle_id
+        for notice in units
+        if not notice["car_checks"][0]["per_car"]
+        for vehicle_id in notice["vehicle_ids"]
+    }
+    if withheld:
+        for stored in session.scalars(
+            select(SteadyRatio).where(
+                SteadyRatio.owner_id == owner_id,
+                SteadyRatio.vehicle_id.in_(withheld),
+                SteadyRatio.confirmed_ratio.is_(None),
+            )
+        ):
+            stored.status = WITHHELD_UNIT
+            stored.proposed_ratio = None
+            stored.proposed_ignored_km_week = None
     session.flush()
     new = {(n["day"], n["problem"], n["kind"], n["cars_key"]) for n in notices}
-    return {"notices_added": len(new - old), "notices_removed": len(old - new), "notices": notices}
+    return {
+        "notices_added": len(new - old),
+        "notices_removed": len(old - new),
+        "notices": notices + units,
+    }
 
 
 def run_peer_pass(session, owner_id, settings, latest_day, now):
@@ -211,7 +242,7 @@ def _vehicle_inputs(session, vehicle):
 def held_checks(notices):
     result = {}
     for notice in notices:
-        if notice["kind"] != "notice":
+        if notice["kind"] != "notice" or notice["problem"] == SOURCE_UNIT:
             continue
         for entry in notice["car_checks"]:
             result.setdefault(entry["vehicle_id"], {})[notice["day"]] = entry
@@ -498,6 +529,8 @@ def _valuer(session, vehicle, settings, prices):
     eras = build_eras(vehicle, changes)
 
     def value(episode):
+        if episode["facts"].get("value_withheld"):
+            return None
         era = era_on(eras, episode["last_as_of"])
         efficiency = efficiency_for(era, check if era is eras[-1] else None, settings)
         price = price_in_force(prices, era.energy_type, episode["last_as_of"])
@@ -506,10 +539,47 @@ def _valuer(session, vehicle, settings, prices):
     return value
 
 
+UNIT_KINDS = ("distance_persistent", "distance_cumulative")
+
+
+def unit_stamps(notices):
+    stamps = {}
+    for notice in notices or []:
+        if notice["problem"] != SOURCE_UNIT:
+            continue
+        first = notice["car_checks"][0]
+        for entry in notice["car_checks"]:
+            ratio = entry["ratio"] if first["per_car"] else first["source_ratio"]
+            stamps[entry["vehicle_id"]] = {
+                "source_unit": {
+                    "text": notice["message"],
+                    "source": first["source"],
+                    "label": first["label"],
+                    "ratio": ratio,
+                    "percent": round(entry["ratio"] * 100) if first["per_car"] else first["percent"],
+                    "per_car": first["per_car"],
+                },
+                "withhold": not first["per_car"],
+            }
+    return stamps
+
+
+def stamp_unit(episodes, stamp):
+    if stamp is None:
+        return
+    for episode in episodes:
+        if episode["kind"] not in UNIT_KINDS:
+            continue
+        episode["facts"]["source_unit"] = stamp["source_unit"]
+        if stamp["withhold"]:
+            episode["facts"]["value_withheld"] = SOURCE_UNIT
+
+
 def run_flag_pass(
     session, owner_id, settings, latest_day, now, reason, change_note, notice_open, notices=None
 ):
     checks = held_checks(notices or [])
+    stamps = unit_stamps(notices)
     vehicles = list(
         session.scalars(select(Vehicle).where(Vehicle.owner_id == owner_id).order_by(Vehicle.id))
     )
@@ -539,6 +609,7 @@ def run_flag_pass(
         episodes, results = _episodes_for(
             vehicle, inputs, settings, latest_day, notice_open, checks, step_days
         )
+        stamp_unit(episodes, stamps.get(vehicle.id))
         session.execute(delete(StandbyNote).where(StandbyNote.vehicle_id == vehicle.id))
         if vehicle.energy_type != "hybrid":
             for note in standby_notes(results, settings):

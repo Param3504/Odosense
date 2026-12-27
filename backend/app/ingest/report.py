@@ -163,6 +163,8 @@ def build_report(upload, kind: str, tally: UploadTally, dates_read=None, numbers
         "rebuild_state": upload.rebuild_state,
         "rebuild_message": REBUILD_FAILED_MESSAGE if upload.rebuild_state == "failed" else None,
     }
+    if kind == "trips":
+        report["distance_unit"] = "km"
     if kind == "energy":
         report["rows_not_counted"] = tally.not_counted
         report["status_column"] = upload.status_column

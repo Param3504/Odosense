@@ -1095,6 +1095,14 @@ def render(result):
         "window (peer_days) are unverified placeholders with no data behind them; the synthetic fleet has one "
         "paid-only car, so it cannot exercise the note. It is a note, never a flag, and says nothing about cause.",
         "",
+        "## A whole source in another distance unit (EC-088)",
+        "",
+        "Not scored. A source gets a note when the cars on it read about the same fraction of the odometer and "
+        "that fraction is close to a known conversion. The factor list holds one entry, 0.6214 (GPS read as miles), "
+        "and it is a guess, not a measured value. The four settings unit_days, unit_min_days, unit_min_cars and "
+        "unit_band are unverified placeholders with no data behind them. Only a ratio below 1 can be seen; nothing "
+        "was converted and no real feed was tested.",
+        "",
         "## What these numbers do not say",
         "",
         "They do not say that any default is right, that any placeholder is close to a real value, or that a rule "

@@ -72,6 +72,25 @@ export type ReportLag = {
   uploads: ReportLagUpload[];
 };
 
+export type SourceUnit = {
+  items: {
+    source: string;
+    vehicle_ids: number[];
+    registrations: string[];
+    factor: number;
+    label: string;
+    days: number;
+    gps_km: number;
+    odo_km: number;
+    ratio: number;
+    per_car: boolean;
+    text: string;
+  }[];
+  text: string;
+};
+
+export type ValueNotEstimated = { cars: { vehicle_id: number; registration: string }[]; text: string };
+
 export type RefusedFiles = {
   items: { kind: string; filename: string; at: string; reason: string; text: string; refused: boolean }[];
   text: string;
@@ -105,6 +124,8 @@ export type Headline = {
   freshness: Freshness;
   report_lag: ReportLag;
   refused_files: RefusedFiles;
+  source_unit: SourceUnit;
+  value_not_estimated: ValueNotEstimated;
   cars_flagged: CarList;
   cars_watched: CarList;
   cars_held: CarList;
@@ -222,6 +243,7 @@ export type FlagRow = {
   long_running?: boolean;
   estimated_value?: number | null;
   value_currency?: string | null;
+  value_withheld: boolean;
 };
 
 export type WithdrawnRow = {
@@ -298,6 +320,7 @@ export type Car = {
   checked_times: CheckedTimes | null;
   estimated_value?: number | null;
   value_partial?: boolean;
+  value_withheld: boolean;
 };
 
 export type CarCheck = {
@@ -564,6 +587,7 @@ export type SettingDiffers = {
 export type Checks = {
   peer_empty_running: { cars: PeerEntry[]; text: string };
   settings_changed: { items: SettingDiffers[]; text: string };
+  source_unit: SourceUnit;
   fills_no_full: { cars: { vehicle_id: number; registration: string; text: string }[]; text: string };
   recent_uploads: RecentUpload[];
   energy_status: EnergyStatus;
@@ -716,6 +740,7 @@ export type FleetSummary = {
   freshness: Freshness;
   report_lag: ReportLag;
   upload_refused: RefusedFiles;
+  value_not_estimated: ValueNotEstimated;
   cars: SummaryCar[];
   totals: SummaryDistance & {
     cars: number;

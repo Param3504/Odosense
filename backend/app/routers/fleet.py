@@ -55,7 +55,7 @@ from app.models import (
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
 from app.services.rebuild import _owner_latest_day
-from app.services import car_facts, corrections, decisions, refusals, registrations, settings_log
+from app.services import car_facts, corrections, decisions, refusals, registrations, settings_log, units
 from app.services.peers import peers_for_owner
 from app.services.checked import (
     building_rows,
@@ -190,6 +190,7 @@ def _flag_row(session: Session, flag: Flag, priced: bool = False, settings=None)
         "checked_through": flag.checked_through.isoformat() if flag.checked_through else None,
     }
     row["since_check"] = since_check_row(flag, settings) if flag.checked_at is not None else None
+    row["value_withheld"] = bool((flag.facts or {}).get("value_withheld"))
     if priced:
         row["estimated_value"] = flag.estimated_value
         row["value_currency"] = flag.value_currency
@@ -994,7 +995,7 @@ def _waiting_for_you(checks: dict) -> dict:
 
 def _priced_order(c):
     if c["flagged"]:
-        valued = c["estimated_value"] is not None
+        valued = c["estimated_value"] is not None and not c["value_withheld"]
         figure = c["estimated_value"] if valued else (c["unexplained_km"] or 0)
         return (0, 0 if valued else 1, -figure, c["registration"])
     return (1 if c["held"] else 2, 0, 0, c["registration"])
@@ -1194,6 +1195,7 @@ def fleet_report(
             "capacity": [_capacity_check(v) for v in vehicles],
             "peer_empty_running": peers_for_owner(session, owner.id, settings),
             "settings_changed": settings_log.checks_block(session, owner.id),
+            "source_unit": units.source_unit_block(session, owner.id, {v.id: v.registration for v in vehicles}),
             "fills_no_full": _fills_no_full(session, owner, vehicles, settings),
             "shared_meters": UNCHECKED,
             "ratio_reviews_due": [],
@@ -1228,6 +1230,8 @@ def fleet_report(
             "freshness": freshness,
             "report_lag": _report_lag(session, owner),
             "refused_files": refusals.refused_files(session, owner.id, settings.upload_reject_share),
+            "source_unit": {"items": [], "text": ""},
+            "value_not_estimated": {"cars": [], "text": ""},
             "cars_flagged": _named([]),
             "cars_watched": _named([]),
             "cars_held": _named([]),
@@ -1252,6 +1256,8 @@ def fleet_report(
     }
     today = date.fromisoformat(freshness["as_of"])
     age_days = int(settings.hold_age_days)
+    base["headline"]["source_unit"] = base["checks"]["source_unit"]
+    withheld_ids = units.withheld_vehicle_ids(session, owner.id)
     base["headline"]["decisions"] = _decisions_headline(session, owner, vehicles, today)
     building = building_rows(
         open_checked_flags(session, owner.id), {v.id: v.registration for v in vehicles}, settings
@@ -1405,6 +1411,7 @@ def fleet_report(
                 ),
                 "checked_times": checked_times(session, owner.id, vehicle.id, today, settings),
                 "days_of_data": days_of_data.get(vehicle.id, 0),
+                "value_withheld": vehicle.id in withheld_ids,
                 "learning": days_of_data.get(vehicle.id, 0) < learning_days,
                 "learning_text": (
                     f"{days_of_data.get(vehicle.id, 0)} days of data; fewer than {learning_days} means "
@@ -1458,7 +1465,14 @@ def fleet_report(
         ),
         key=lambda r: (-(r["running_km"] or 0), r["registration"]),
     )
-    flagged_cars = [c for c in cars if c["flagged"]]
+    flagged_cars = [c for c in cars if c["flagged"] and not c["value_withheld"]]
+    base["headline"]["value_not_estimated"] = units.value_not_estimated(
+        [
+            {"vehicle_id": c["vehicle_id"], "registration": c["registration"]}
+            for c in cars
+            if c["flagged"] and c["value_withheld"]
+        ]
+    )
     if priced and flagged_cars and all(
         c["estimated_value"] is not None and not c["value_partial"] for c in flagged_cars
     ):

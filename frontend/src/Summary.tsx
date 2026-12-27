@@ -410,6 +410,7 @@ export default function Summary({ token, version }: { token: string; version: Fl
         <>
           {data.report_lag.lagging && <p className="note">{data.report_lag.message}</p>}
           {data.upload_refused.text && <p className="note">{data.upload_refused.text}</p>}
+          {data.value_not_estimated.text && <p className="note">{data.value_not_estimated.text}</p>}
           {data.freshness.stale && <p className="note">{data.freshness.message}</p>}
           <p className="note">
             {PERIOD_NAMES[period]}: {show(data.start)} to {show(data.end)}, {data.days_in_period} days.

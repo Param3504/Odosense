@@ -16,6 +16,30 @@ CAUSE_UNKNOWN_TEXT = (
 )
 
 
+def source_unit_text(per_car, cars, source, percent, days, gps_km, odo_km, label):
+    if per_car:
+        head = f"This car on {source} reads"
+    else:
+        head = f"All {cars} cars on {source} read"
+    text = (
+        f"{head} about {percent} percent of the odometer over {days} days "
+        f"({gps_km} km of GPS against {odo_km} km). That is close to a {label} conversion, "
+        f"so the source may report {label}. Nothing was converted; check the unit of the source."
+    )
+    if per_car:
+        text += " A single car can also have a real gap."
+    return text
+
+
+def source_unit_flag_line(source_unit):
+    if source_unit["per_car"]:
+        return (
+            f"This car alone reads about {source_unit['percent']} percent of the odometer; "
+            "a single car can also have a real gap. "
+        )
+    return source_unit["text"] + " "
+
+
 def _cause(f):
     if not f.get("heartbeat", True) and f.get("gps_shortfall_days", 0) >= 1:
         return CAUSE_UNKNOWN_TEXT
@@ -254,6 +278,8 @@ def held_check_text(check):
 
 
 def _money(f):
+    if f.get("value_withheld"):
+        return " Not estimated: the source may report another unit."
     if f.get("estimated_value") is None:
         return ""
     text = (
@@ -273,6 +299,11 @@ def _money(f):
 
 
 def flag_text(code, facts):
+    lead = source_unit_flag_line(facts["source_unit"]) if facts.get("source_unit") else ""
+    return lead + _flag_body(code, facts)
+
+
+def _flag_body(code, facts):
     if facts.get("tier") == "watch":
         text = _watch(facts)
     else:

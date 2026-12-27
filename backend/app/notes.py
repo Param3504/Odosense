@@ -264,4 +264,11 @@ NOTE_REGISTER = (
         "section": "Above the headline counts with the lag notice; Checks, Recent uploads",
         "action": None,
     },
+    {
+        "kind": "source_unit",
+        "edge_case": "EC-088",
+        "checks_key": "source_unit",
+        "section": "Above the flagged list; Checks, A whole source in another distance unit",
+        "action": None,
+    },
 )

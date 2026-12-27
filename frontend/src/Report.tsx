@@ -412,7 +412,8 @@ function FlaggedCar({ car, token, reload }: { car: Car; token: string; reload: (
       {car.checked_times && <p className="note">{car.checked_times.text}</p>}
       <div className="figures">
         {car.unexplained_km !== null && <span>Unexplained distance {car.unexplained_km} km</span>}
-        {car.estimated_value !== undefined && car.estimated_value !== null && (
+        {car.value_withheld && <span>Not estimated: the source may report another unit.</span>}
+        {!car.value_withheld && car.estimated_value !== undefined && car.estimated_value !== null && (
           <span>
             Estimate at your recorded price {car.estimated_value} {show(car.flags[0]?.value_currency)}
             {car.value_partial ? ", not counting flags that have no value" : ""}
@@ -623,6 +624,12 @@ export default function Report({
         {head.estimated_value_total !== null && (
           <p className="note">
             Estimate at your recorded price for the cars flagged: {head.estimated_value_total} {show(head.value_currency)}
+          </p>
+        )}
+        {head.value_not_estimated.cars.length > 0 && head.value_currency && (
+          <p className="note">
+            {head.value_not_estimated.text}{" "}
+            <Names list={{ count: head.value_not_estimated.cars.length, cars: head.value_not_estimated.cars }} />
           </p>
         )}
 
@@ -841,6 +848,15 @@ export default function Report({
           )}
         </section>
 
+        {head.source_unit.items.length > 0 && (
+          <section className="source-unit">
+            <h2>A source may report another unit</h2>
+            {head.source_unit.items.map((i) => (
+              <p key={`${i.source}-${i.vehicle_ids.join("-")}`}>{i.text}</p>
+            ))}
+          </section>
+        )}
+
         <section>
           <h2>Cars flagged</h2>
           {withFlags.length === 0 && !quiet && <p className="note">No cars flagged this week.</p>}
@@ -927,6 +943,20 @@ export default function Report({
           <p key={`${c.vehicle_id}-${c.text}`}>
             <Unchecked id={c.vehicle_id} />
             {c.text}
+          </p>
+        ))}
+        <h3>A whole source in another distance unit</h3>
+        {report.checks.source_unit.items.length === 0 && <p className="note">No source notes.</p>}
+        {report.checks.source_unit.items.map((i) => (
+          <p key={`${i.source}-${i.vehicle_ids.join("-")}`}>
+            <span className="names">
+              {i.registrations.map((r) => (
+                <span key={r} className="reg">
+                  {r}
+                </span>
+              ))}
+            </span>{" "}
+            {i.text}
           </p>
         ))}
         <h3>Settings that differ from the defaults</h3>
