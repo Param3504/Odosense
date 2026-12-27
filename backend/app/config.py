@@ -88,6 +88,7 @@ class Settings:
     unit_min_days: float = 7
     unit_min_cars: float = 3
     unit_band: float = 0.08
+    assumed_extra_windows: float = 1
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -175,6 +176,7 @@ SETTING_RANGES = {
     "unit_min_days": (3, 28, True),
     "unit_min_cars": (2, 10, True),
     "unit_band": (0.02, 0.25, False),
+    "assumed_extra_windows": (0, 3, True),
 }
 
 READ_ONLY_KEYS = ("max_vehicles",)
@@ -236,6 +238,7 @@ LOOSENING = {
             "peer_min_cars",
             "peer_multiple",
             "episode_pause",
+            "assumed_extra_windows",
         )
     },
     "fleet_notice_share": "down",

@@ -6,6 +6,7 @@ import type {
   FillHeld,
   FillInsideTrip,
   FlagRow,
+  FullAssumedCar,
   ImplausibleTrip,
   OdometerStep,
   RegistrationMatchHeld,
@@ -490,6 +491,42 @@ export function CheckedControl({ flag, token, reload }: { flag: FlagRow; token: 
           </button>
         </div>
       )}
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+export function FullAssumedRow({ row, token, reload }: { row: FullAssumedCar; token: string; reload: () => void }) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [note, setNote] = useState("");
+  return (
+    <div>
+      <p>
+        {row.registration}
+        <Unchecked id={row.vehicle_id} /> {row.text}
+      </p>
+      <NoteField note={note} setNote={setNote} label="Note (needed to say it was not a full fill)" />
+      <ul>
+        {row.events.map((e) => (
+          <li key={e.event_id}>
+            {e.occurred_at}: {e.quantity} {e.unit}{" "}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => run(`/energy-events/${e.event_id}/full`, withNote({ is_full: true }, note))}
+            >
+              It was a full fill
+            </button>{" "}
+            <button
+              type="button"
+              disabled={busy || note.trim() === ""}
+              onClick={() => run(`/energy-events/${e.event_id}/full`, withNote({ is_full: false }, note))}
+            >
+              It was not a full fill
+            </button>
+          </li>
+        ))}
+      </ul>
       {problem && <p className="error">{problem}</p>}
     </div>
   );

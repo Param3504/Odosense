@@ -72,6 +72,15 @@ export type ReportLag = {
   uploads: ReportLagUpload[];
 };
 
+export type FullAssumedCar = {
+  vehicle_id: number;
+  registration: string;
+  windows: number;
+  fills: number;
+  events: { event_id: number; occurred_at: string; quantity: number; unit: string }[];
+  text: string;
+};
+
 export type SourceUnit = {
   items: {
     source: string;
@@ -172,6 +181,7 @@ export type EvidenceWindow = {
   state: string;
   reason: string | null;
   is_estimate: boolean;
+  less_certain_reason: string | null;
 };
 
 export type EvidenceEvent = {
@@ -588,6 +598,7 @@ export type Checks = {
   peer_empty_running: { cars: PeerEntry[]; text: string };
   settings_changed: { items: SettingDiffers[]; text: string };
   source_unit: SourceUnit;
+  full_assumed: { cars: FullAssumedCar[]; text: string };
   fills_no_full: { cars: { vehicle_id: number; registration: string; text: string }[]; text: string };
   recent_uploads: RecentUpload[];
   energy_status: EnergyStatus;

@@ -10,6 +10,7 @@ from app.db import get_session
 from app.engine.duplicates import LEFT_OUT, POSSIBLE_DUPLICATE
 from app.engine.flagging import STANDBY_BY_UNIT
 from app.engine.explain import (
+    ASSUMED_FULL_REASON,
     EV_LEVELS_MISSING,
     HELD_LABEL,
     SETTLING_LABEL,
@@ -136,6 +137,7 @@ def _evidence(session: Session, flag: Flag) -> dict:
                 "state": w.state,
                 "reason": w.reason,
                 "is_estimate": w.is_estimate,
+                "less_certain_reason": ASSUMED_FULL_REASON if w.full_assumed_event_ids else None,
             }
             for w in session.scalars(
                 select(EnergyWindow)
@@ -909,6 +911,55 @@ def _fills_no_full(session: Session, owner: Owner, vehicles: list, settings) -> 
     return {"cars": cars, "text": " ".join(c["text"] for c in cars)}
 
 
+def _full_assumed(session: Session, owner: Owner, vehicles: list, settings) -> dict:
+    latest = _owner_latest_day(session, owner.id, now_ist().date())
+    cars = []
+    if latest is not None:
+        days = int(settings.energy_open_days)
+        start = latest - timedelta(days=days)
+        for vehicle in vehicles:
+            if vehicle.retired_on is not None:
+                continue
+            windows = [
+                w
+                for w in session.scalars(
+                    select(EnergyWindow).where(
+                        EnergyWindow.owner_id == owner.id, EnergyWindow.vehicle_id == vehicle.id
+                    )
+                )
+                if w.full_assumed_event_ids and (w.close_day or w.open_day) >= start
+            ]
+            if not windows:
+                continue
+            ids = sorted({i for w in windows for i in w.full_assumed_event_ids})
+            fills = len(ids)
+            events = [
+                {
+                    "event_id": e.id,
+                    "occurred_at": e.occurred_at.isoformat(),
+                    "quantity": e.quantity,
+                    "unit": e.unit,
+                }
+                for e in session.scalars(
+                    select(EnergyEvent).where(EnergyEvent.id.in_(ids)).order_by(EnergyEvent.occurred_at)
+                )
+            ]
+            cars.append(
+                {
+                    "vehicle_id": vehicle.id,
+                    "registration": vehicle.registration,
+                    "windows": len(windows),
+                    "fills": fills,
+                    "events": events,
+                    "text": (
+                        f"{vehicle.registration}: {len(windows)} windows rest on {fills} fills whose full "
+                        "flag was not stated; they are less certain."
+                    ),
+                }
+            )
+    return {"cars": cars, "text": " ".join(c["text"] for c in cars)}
+
+
 def _plain_number(value):
     return str(int(value)) if value == int(value) else str(value)
 
@@ -1197,6 +1248,7 @@ def fleet_report(
             "settings_changed": settings_log.checks_block(session, owner.id),
             "source_unit": units.source_unit_block(session, owner.id, {v.id: v.registration for v in vehicles}),
             "fills_no_full": _fills_no_full(session, owner, vehicles, settings),
+            "full_assumed": _full_assumed(session, owner, vehicles, settings),
             "shared_meters": UNCHECKED,
             "ratio_reviews_due": [],
             "held_odometer_high": [],

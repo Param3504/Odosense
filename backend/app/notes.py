@@ -271,4 +271,11 @@ NOTE_REGISTER = (
         "section": "Above the flagged list; Checks, A whole source in another distance unit",
         "action": None,
     },
+    {
+        "kind": "full_assumed",
+        "edge_case": "EC-092",
+        "checks_key": "full_assumed",
+        "section": "Checks, Windows resting on a full fill the file did not state",
+        "action": "state the flag",
+    },
 )

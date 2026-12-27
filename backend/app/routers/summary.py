@@ -28,6 +28,7 @@ from app.routers.fleet import (
     STATES,
     _energy_reported_cancelled,
     _fills_held,
+    _full_assumed,
     _odometer_steps,
     _freshness,
     _implausible_trips,
@@ -805,6 +806,8 @@ def build_summary(session: Session, owner: Owner, period, start, end):
     for item in units.source_unit_block(session, owner.id, {})["items"]:
         for vehicle_id in item["vehicle_ids"]:
             unit_lines.setdefault(vehicle_id, []).append(item["text"])
+    for entry in _full_assumed(session, owner, vehicles, settings)["cars"]:
+        unit_lines.setdefault(entry["vehicle_id"], []).append(entry["text"])
     for car in cars:
         car["caveat_lines"] = _caveat_lines(
             car,

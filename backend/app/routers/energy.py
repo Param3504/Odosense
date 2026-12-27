@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -11,6 +11,7 @@ from app.db import get_session
 from app.engine.duplicates import DUPLICATE_REASONS
 from app.models import (
     EnergyEvent,
+    EnergyEventFullReview,
     EnergyEventOdometerReview,
     EnergyEventResult,
     EnergyEventReview,
@@ -375,5 +376,83 @@ def review_event_time(
         "corrected_at": row.corrected_at.isoformat() if row.corrected_at else None,
         "time_note": result.time_note,
         "time_state": result.time_state,
+        "decided_at": row.decided_at.isoformat(),
+    }
+
+
+class FullBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    is_full: bool
+    note: str | None = None
+
+
+@router.post("/energy-events/{event_id}/full")
+def state_full_flag(
+    event_id: int,
+    body: FullBody,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    event = session.scalars(
+        select(EnergyEvent).where(EnergyEvent.id == event_id, EnergyEvent.owner_id == owner.id)
+    ).first()
+    if event is None:
+        raise HTTPException(status_code=404, detail="energy event not found")
+    note = corrections.clean_note(body.note, not body.is_full)
+    now = now_ist()
+    days = [event.occurred_at.date()]
+    holder = {}
+    try:
+        before = corrections.snapshot(session, event.vehicle_id, days, event.id)
+        row = session.scalars(
+            select(EnergyEventFullReview).where(EnergyEventFullReview.energy_event_id == event.id)
+        ).first()
+        if row is None:
+            row = EnergyEventFullReview(owner_id=owner.id, vehicle_id=event.vehicle_id, energy_event_id=event.id)
+            session.add(row)
+        row.is_full = body.is_full
+        row.note = note
+        row.decided_at = now
+        holder["row"] = row
+        session.flush()
+        rebuild(session, owner.id, {event.vehicle_id}, None, now, "data_changed", commit=False)
+        after = corrections.snapshot(session, event.vehicle_id, days, event.id)
+        said = "a full fill" if body.is_full else "not a full fill"
+        figures = corrections.build_effect(
+            f"Stated that the fill of {plain(event.quantity)} {event.unit} on {days[0].isoformat()} is {said}",
+            event.is_full,
+            body.is_full,
+            "flag",
+            None,
+            False,
+            False,
+            before,
+            after,
+            corrections.withdrawn_now(session, event.vehicle_id, now),
+            {"field": "is_full", "quantity": event.quantity, "fill_unit": event.unit},
+        )
+        figures.pop("leaves_evidence_out")
+        decisions.record(
+            session,
+            owner.id,
+            event.vehicle_id,
+            "fill_full_review",
+            ("fill", event.id, days[0]),
+            "confirmed" if body.is_full else "corrected",
+            note,
+            figures,
+            not body.is_full,
+            now,
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise HTTPException(status_code=500, detail="the review could not be applied; nothing was changed")
+    row = holder["row"]
+    return {
+        "energy_event_id": event.id,
+        "is_full": row.is_full,
+        "note": row.note,
         "decided_at": row.decided_at.isoformat(),
     }

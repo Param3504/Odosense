@@ -23,6 +23,7 @@ from app.models import (
     DayRevision,
     DeviceSeen,
     EnergyEvent,
+    EnergyEventFullReview,
     EnergyEventOdometerReview,
     EnergyEventResult,
     EnergyEventReview,
@@ -386,9 +387,23 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
             select(EnergyEventTimeReview).where(EnergyEventTimeReview.vehicle_id == vehicle.id)
         )
     )
+    full_reviews = list(
+        session.scalars(
+            select(EnergyEventFullReview).where(EnergyEventFullReview.vehicle_id == vehicle.id)
+        )
+    )
     energy_events, time_fields = check_fill_times(energy_events, trips, time_reviews, settings)
     windows, results, notices = build_energy(
-        energy_events, reviews, used, events, vehicle, settings, latest, odometer_reviews, series
+        energy_events,
+        reviews,
+        used,
+        events,
+        vehicle,
+        settings,
+        latest,
+        odometer_reviews,
+        series,
+        full_reviews,
     )
     baseline_confirmation = session.scalars(
         select(BaselineConfirmation).where(BaselineConfirmation.vehicle_id == vehicle.id)

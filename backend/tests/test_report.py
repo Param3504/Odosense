@@ -319,7 +319,8 @@ def test_j1_an_energy_flag_carries_windows_with_units_and_held_events_carry_even
     for window in gap["windows"]:
         assert window["unit"] == "litre" and window["gap_qty"] == 6.0 and window["state"] == "gap"
         assert set(window) == {"id", "energy_type", "unit", "opened_at", "closed_at", "used_qty", "expected_qty",
-                               "gap_qty", "gap_pct", "distance_km", "uncertainty_km", "state", "reason", "is_estimate"}
+                               "gap_qty", "gap_pct", "distance_km", "uncertainty_km", "state", "reason", "is_estimate",
+                                   "less_certain_reason"}
     held = flags["energy_event_held"]["evidence"]
     assert held["events"] == [
         {"id": event_id, "occurred_at": "2026-11-29T13:00:00", "quantity": 80.0, "unit": "litre", "reason": "over_capacity"}

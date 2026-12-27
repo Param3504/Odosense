@@ -1,3 +1,4 @@
+ASSUMED_FULL_REASON = "full fill assumed, not stated"
 PAID_ONLY_TEXT = (
     " The gap includes empty running; the baseline is learned per car and never shared."
 )
@@ -192,6 +193,11 @@ def _energy_gap(f):
     )
     if f.get("measure_point") in ("wall", "battery"):
         text += f" Measured at the {f['measure_point']}."
+    if f.get("assumed_windows"):
+        text += (
+            f" {f['assumed_windows']} of these {f['windows']} windows rest on a full fill "
+            "that the file did not state."
+        )
     return text
 
 

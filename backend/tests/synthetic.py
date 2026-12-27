@@ -1103,6 +1103,14 @@ def render(result):
         "unit_band are unverified placeholders with no data behind them. Only a ratio below 1 can be seen; nothing "
         "was converted and no real feed was tested.",
         "",
+        "## Full fill assumed, not stated (EC-092)",
+        "",
+        "Not scored. A window whose opening or closing fill was read as full because the file did not say is "
+        "marked less certain, and an energy flag resting only on such windows needs one more window "
+        "(assumed_extra_windows, default 1). That default is an unverified placeholder with no data behind it; "
+        "it costs a feed that never states the full flag one window of delay before an energy flag, and setting it "
+        "to 0 removes the delay.",
+        "",
         "## What these numbers do not say",
         "",
         "They do not say that any default is right, that any placeholder is close to a real value, or that a rule "

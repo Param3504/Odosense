@@ -16,13 +16,14 @@ FAMILY = {
 ALSO_REVERSED = {"ratio_removed": ("ratio_reviewed",)}
 NEVER_REVERSES = ("ratio_reviewed", "car_fact_changed", "source_recorded", "setting_changed")
 
-CORRECTION_KINDS = ("fill_review", "fill_odometer_review", "fill_time_review", "reading_review")
+CORRECTION_KINDS = ("fill_review", "fill_odometer_review", "fill_time_review", "reading_review", "fill_full_review")
 
 DECISION_ENDPOINTS = {
     ("POST", "/trips/{trip_id}/review"): ("trip_review",),
     ("POST", "/energy-events/{event_id}/review"): ("fill_review",),
     ("POST", "/energy-events/{event_id}/odometer"): ("fill_odometer_review",),
     ("POST", "/energy-events/{event_id}/time"): ("fill_time_review",),
+    ("POST", "/energy-events/{event_id}/full"): ("fill_full_review",),
     ("POST", "/odometer-readings/{reading_id}/review"): ("reading_review",),
     ("POST", "/registration-matches/{match_id}"): ("registration_match",),
     ("POST", "/registration-matches/decide"): ("registration_match",),
@@ -136,6 +137,8 @@ def decision_text(entry) -> str:
             )
         else:
             body = f"Kept the odometer figure of {_num(e['stated_km'])} km on the fill of {when}."
+    elif kind == "fill_full_review":
+        body = f"Stated that the fill of {_num(e['quantity'])} {e['fill_unit']} on {when} is a full fill."
     elif kind == "fill_time_review":
         if choice == "corrected":
             body = f"Corrected the time of a fill from {e['occurred_at']} to {e['corrected_at']}."

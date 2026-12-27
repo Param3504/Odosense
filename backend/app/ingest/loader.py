@@ -441,7 +441,13 @@ def _load_energy(session, owner_id, parsed, tally, line):
     device_id = _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"])
     values = {k: v for k, v in parsed.items() if k not in ("vehicle", "device_serial", "status", "is_full_stated")}
     session.add(
-        EnergyEvent(owner_id=owner_id, vehicle_id=vehicle.id, device_id=device_id, **values)
+        EnergyEvent(
+            owner_id=owner_id,
+            vehicle_id=vehicle.id,
+            device_id=device_id,
+            full_stated=parsed["is_full_stated"] is not None,
+            **values,
+        )
     )
     session.flush()
     tally.loaded += 1

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.auth import current_owner
 from app.config import load_settings
 from app.db import get_session
+from app.engine.explain import ASSUMED_FULL_REASON
 from app.models import (
     UNIT_FOR_EFFICIENCY,
     BaselineCheck,
@@ -189,8 +190,12 @@ def shape_day(row: DailyReconciliation, revisions: list) -> dict:
     }
 
 
-def shape_window(w: EnergyWindow) -> dict:
+def shape_window(w: EnergyWindow, fills=None) -> dict:
+    assumed = list(w.full_assumed_event_ids or [])
     return {
+        "full_assumed_event_ids": assumed,
+        "less_certain_reason": ASSUMED_FULL_REASON if assumed else None,
+        "full_assumed_fills": [fills[i] for i in assumed if fills and i in fills],
         "id": w.id,
         "energy_type": w.energy_type,
         "unit": w.unit,
@@ -283,8 +288,13 @@ def energy_extras(session: Session, vehicle: Vehicle, from_day, to_day) -> dict:
         held = [(r, e) for r, e in held if from_day <= e.occurred_at.date() <= to_day]
         notices = [n for n in notices if from_day <= n.as_of_day <= to_day]
     unit = UNIT_FOR_EFFICIENCY.get(vehicle.efficiency_unit)
+    assumed_ids = {i for w in windows for i in (w.full_assumed_event_ids or [])}
+    fills = {
+        e.id: {"event_id": e.id, "occurred_at": e.occurred_at.isoformat(), "quantity": e.quantity, "unit": e.unit}
+        for e in session.scalars(select(EnergyEvent).where(EnergyEvent.id.in_(assumed_ids)))
+    }
     return {
-        "energy_windows": [shape_window(w) for w in windows],
+        "energy_windows": [shape_window(w, fills) for w in windows],
         "held_events": [
             {
                 "event_id": e.id,

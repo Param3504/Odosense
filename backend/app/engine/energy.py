@@ -209,7 +209,8 @@ def _classify_events(events, reviews, vehicle, settings, eras):
 
 
 def _joined_spans(active, walk, quantity, results, history, ctx):
-    fulls = [i for i, e in enumerate(active) if e.is_full]
+    full = ctx["full"]
+    fulls = [i for i, e in enumerate(active) if full[e.id]]
     if not fulls:
         if active:
             yield None, list(active), False, 0
@@ -360,6 +361,7 @@ def _new_window(index, energy_type, unit, opener, members, closed, held_ids, era
         "level_end_pct": None,
         "level_uncertainty_qty": None,
         "joined_windows": 0,
+        "full_assumed_event_ids": [],
         "netted_with_index": None,
         "net_gap_qty": None,
         "net_state": None,
@@ -514,10 +516,31 @@ def _held_in_span(held, opener, members, closed):
     ]
 
 
+def effective_full(events, full_reviews):
+    stated = {r.energy_event_id: r.is_full for r in (full_reviews or [])}
+    full = {e.id: stated.get(e.id, e.is_full) for e in events}
+    assumed = {
+        e.id
+        for e in events
+        if full[e.id] and e.id not in stated and getattr(e, "full_stated", None) is False
+    }
+    return full, assumed
+
+
 def build_energy(
-    events, reviews, readings, vehicle_events, vehicle, settings, latest_day, odometer_reviews=None, series=None
+    events,
+    reviews,
+    readings,
+    vehicle_events,
+    vehicle,
+    settings,
+    latest_day,
+    odometer_reviews=None,
+    series=None,
+    full_reviews=None,
 ):
     events = list(events)
+    full, assumed = effective_full(events, full_reviews)
     eras = build_eras(vehicle, vehicle_events)
     streams, quantity, info = _classify_events(events, list(reviews), vehicle, settings, eras)
     walk = _Walk(
@@ -588,6 +611,7 @@ def build_energy(
                 "latest_day": latest_day,
                 "era": era,
                 "era_ended": end is not None,
+                "full": full,
             }
             history = []
             previous_window = None
@@ -605,6 +629,11 @@ def build_energy(
                     era,
                 )
                 window["joined_windows"] = joined
+                window["full_assumed_event_ids"] = [
+                    e.id
+                    for e in (opener, members[-1] if closed and members else None)
+                    if e is not None and e.id in assumed
+                ]
                 windows.append(window)
                 for member in members:
                     results[member.id]["window_index"] = window["index"]

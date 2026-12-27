@@ -10,6 +10,7 @@ import {
   EventOdometerRow,
   FillHeldRow,
   FillTimeRow,
+  FullAssumedRow,
   ImplausibleTripRow,
   OdometerStepRow,
   RegistrationMatchRow,
@@ -272,7 +273,10 @@ function EvidenceView({ evidence }: { evidence: Evidence }) {
                   {w.state}
                   {w.is_estimate ? " (estimate)" : ""}
                 </td>
-                <td>{show(w.reason)}</td>
+                <td>
+                  {show(w.reason)}
+                  {w.less_certain_reason ? ` (less certain: ${w.less_certain_reason})` : ""}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -944,6 +948,11 @@ export default function Report({
             <Unchecked id={c.vehicle_id} />
             {c.text}
           </p>
+        ))}
+        <h3>Windows resting on a full fill the file did not state</h3>
+        {report.checks.full_assumed.cars.length === 0 && <p className="note">No cars.</p>}
+        {report.checks.full_assumed.cars.map((c) => (
+          <FullAssumedRow key={c.vehicle_id} row={c} token={token} reload={reload} />
         ))}
         <h3>A whole source in another distance unit</h3>
         {report.checks.source_unit.items.length === 0 && <p className="note">No source notes.</p>}

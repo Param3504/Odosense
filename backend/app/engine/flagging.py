@@ -509,6 +509,10 @@ def _gap_units(windows):
     return units
 
 
+def _assumed(window):
+    return bool(getattr(window, "full_assumed_event_ids", None))
+
+
 def _energy_gap_flags(windows, settings, latest_day):
     flags = []
     by_type = {}
@@ -529,11 +533,13 @@ def _energy_gap_flags(windows, settings, latest_day):
         if current:
             runs.append(current)
         for run in runs:
-            if len(run) < need:
+            assumed_units = [all(_assumed(w) for w in unit["windows"]) for unit in run]
+            needed = need + (int(settings.assumed_extra_windows) if all(assumed_units) else 0)
+            if len(run) < needed:
                 continue
             members = [w for unit in run for w in unit["windows"]]
             last = run[-1]["day"]
-            first = run[need - 1]["day"]
+            first = run[needed - 1]["day"]
             unit_name = members[0].unit
             used = sum(w.used_qty or 0 for w in members)
             expected = sum(w.expected_qty or 0 for w in members)
@@ -565,6 +571,7 @@ def _energy_gap_flags(windows, settings, latest_day):
                     evidence_windows=[w.id for w in members],
                     facts={
                         "windows": len(run),
+                        "assumed_windows": sum(assumed_units),
                         "used_qty": _r2(used),
                         "expected_qty": _r2(expected),
                         "gap_qty": _r2(gap),

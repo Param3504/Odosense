@@ -162,6 +162,7 @@ class EnergyEvent(Base):
     odometer_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     charge_level_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
     type_stated: Mapped[bool] = mapped_column(Boolean, default=False)
+    full_stated: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     source: Mapped[str] = mapped_column(String(16), default="manual")
 
 
@@ -429,6 +430,7 @@ class EnergyWindow(Base):
     level_end_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
     level_uncertainty_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
     joined_windows: Mapped[int] = mapped_column(default=0)
+    full_assumed_event_ids: Mapped[list] = mapped_column(JSON, default=list)
 
 
 class EnergyEventResult(Base):
@@ -471,6 +473,18 @@ class EnergyEventReview(Base):
     energy_event_id: Mapped[int] = mapped_column(ForeignKey("energy_events.id"), unique=True)
     status: Mapped[str] = mapped_column(String(12))
     corrected_quantity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class EnergyEventFullReview(Base):
+    __tablename__ = "energy_event_full_reviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    energy_event_id: Mapped[int] = mapped_column(ForeignKey("energy_events.id"), unique=True)
+    is_full: Mapped[bool] = mapped_column(Boolean)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     decided_at: Mapped[datetime] = mapped_column(DateTime)
 
