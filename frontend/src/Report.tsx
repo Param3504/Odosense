@@ -2,6 +2,7 @@ import { useState } from "react";
 import { reviewReading } from "./api";
 import { CarFacts } from "./CarFacts";
 import Summary from "./Summary";
+import Upload from "./Upload";
 import { NotFullyChecked, Unchecked, Waiting } from "./Waiting";
 import {
   AllDifferentCars,
@@ -23,6 +24,7 @@ import type {
   Freshness,
   HeldReading,
   Notice,
+  RefusedFiles,
   ReportLag,
   WithdrawnRow,
 } from "./types";
@@ -77,6 +79,18 @@ function LagNotice({ lag }: { lag: ReportLag }) {
             {u.kind} file {u.filename}, uploaded {u.uploaded_at}: {u.state}
             {u.error ? ` (${u.error})` : ""}
           </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function RefusedNotice({ refused }: { refused: RefusedFiles }) {
+  return (
+    <section className="stale refused">
+      <ul>
+        {refused.items.map((i) => (
+          <li key={i.kind}>{i.text}</li>
         ))}
       </ul>
     </section>
@@ -481,15 +495,18 @@ export default function Report({
   const head = report.headline;
   const fresh = head.freshness;
   const lag = head.report_lag;
-  const quiet = fresh.stale || lag.lagging;
+  const refused = head.refused_files;
+  const quiet = fresh.stale || lag.lagging || refused.items.length > 0;
   const asOf = lag.lagging && lag.rebuilt_at ? lag.rebuilt_at.slice(0, 10) : fresh.stale ? fresh.latest_data_day : null;
   if (report.week_start === null) {
     return (
       <div className="report">
         {lag.lagging && <LagNotice lag={lag} />}
+        {refused.items.length > 0 && <RefusedNotice refused={refused} />}
         {fresh.stale && <StaleNotice freshness={fresh} />}
         <IgnoredLine freshness={fresh} />
         <p className="note">no data yet</p>
+        <Upload token={token} reload={reload} />
         {head.decisions.week_count > 0 && (
           <p className="note">
             Decisions in the last 7 days: {head.decisions.week_count}, {head.decisions.leaving_evidence_out} that left
@@ -518,6 +535,7 @@ export default function Report({
     <NotFullyChecked.Provider value={unchecked}>
       <div className="report">
         {lag.lagging && <LagNotice lag={lag} />}
+        {refused.items.length > 0 && <RefusedNotice refused={refused} />}
         {fresh.stale && <StaleNotice freshness={fresh} />}
         <IgnoredLine freshness={fresh} />
         <section>
@@ -921,11 +939,12 @@ export default function Report({
             {i.note ? `: ${i.note}` : ""}
           </p>
         ))}
+        <Upload token={token} reload={reload} />
         <h3>Recent uploads: dates and numbers read</h3>
         {report.checks.recent_uploads.length === 0 && <p className="note">No uploads yet.</p>}
         {report.checks.recent_uploads.map((u) => (
-          <p key={u.upload_id}>
-            {u.text}, {u.rows_loaded} loaded, {u.rows_rejected} rejected
+          <p key={u.refused ? `r${u.refusal_id}` : `u${u.upload_id}`} className={u.refused ? "error" : undefined}>
+            {u.refused ? u.text : `${u.text}, ${u.rows_loaded} loaded, ${u.rows_rejected} rejected`}
             {u.numbers_text ? `. Numbers read: ${u.numbers_text}` : ""}
             {u.fills_text ? `. Fills read: ${u.fills_text}` : ""}
           </p>

@@ -83,6 +83,7 @@ class Settings:
     peer_min_cars: float = 4
     peer_multiple: float = 2.0
     peer_days: float = 28
+    upload_reject_share: float = 0.5
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -165,6 +166,7 @@ SETTING_RANGES = {
     "peer_min_cars": (3, 10, True),
     "peer_multiple": (1.2, 10, False),
     "peer_days": (14, 90, True),
+    "upload_reject_share": (0.1, 1.0, False),
 }
 
 READ_ONLY_KEYS = ("max_vehicles",)

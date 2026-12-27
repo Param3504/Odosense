@@ -240,6 +240,24 @@ class Upload(Base):
     rebuild_error: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
 
+class UploadRefusal(Base):
+    __tablename__ = "upload_refusals"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(24))
+    filename: Mapped[str] = mapped_column(String(255))
+    sha256: Mapped[str] = mapped_column(String(64))
+    refused_at: Mapped[datetime] = mapped_column(DateTime)
+    status_code: Mapped[int] = mapped_column()
+    code: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str] = mapped_column(Text)
+    column: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    line: Mapped[int | None] = mapped_column(nullable=True)
+    value: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    accepted: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class UploadIssue(Base):
     __tablename__ = "upload_issues"
 

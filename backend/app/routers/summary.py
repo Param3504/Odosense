@@ -35,7 +35,7 @@ from app.routers.fleet import (
     _registration_matches_held,
     _report_lag,
 )
-from app.services import decisions, export, settings_log
+from app.services import decisions, export, refusals, settings_log
 from app.services.checked import checked_times, energy_status_message, open_checked_flags, since_check_row
 from app.services.holds import add_waiting, not_fully_checked, not_fully_checked_text
 from app.services.peers import peers_for_owner
@@ -611,6 +611,7 @@ def build_summary(session: Session, owner: Owner, period, start, end):
         "period": name,
         "freshness": freshness,
         "report_lag": lag,
+        "upload_refused": refusals.refused_files(session, owner.id, settings.upload_reject_share),
         "cars": [],
         "totals": {"cars": 0, **_total_distance([]), "energy": [], "recorded": []},
     }

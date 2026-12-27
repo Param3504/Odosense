@@ -55,7 +55,7 @@ from app.models import (
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
 from app.services.rebuild import _owner_latest_day
-from app.services import car_facts, corrections, decisions, registrations, settings_log
+from app.services import car_facts, corrections, decisions, refusals, registrations, settings_log
 from app.services.peers import peers_for_owner
 from app.services.checked import (
     building_rows,
@@ -912,25 +912,50 @@ def _plain_number(value):
     return str(int(value)) if value == int(value) else str(value)
 
 
-def _recent_uploads(session: Session, owner: Owner) -> list:
-    rows = session.scalars(
-        select(Upload)
-        .where(Upload.owner_id == owner.id)
-        .order_by(Upload.id.desc())
-        .limit(5)
-    )
+def _recent_uploads(session: Session, owner: Owner, share: float) -> list:
     out = []
-    for upload in rows:
+    for how, row in refusals.recent_items(session, owner.id):
+        if how == "refusal":
+            out.append(
+                {
+                    "upload_id": None,
+                    "refusal_id": row.id,
+                    "kind": row.kind,
+                    "filename": row.filename,
+                    "uploaded_at": row.refused_at.isoformat(),
+                    "rows_loaded": 0,
+                    "rows_rejected": 0,
+                    "dates_first": None,
+                    "dates_last": None,
+                    "text": refusals.refusal_text(row),
+                    "numbers_read": None,
+                    "numbers_text": None,
+                    "fills_text": None,
+                    "refused": True,
+                    "mostly_rejected": False,
+                    "reason": row.reason,
+                    "column": row.column,
+                    "line": row.line,
+                    "value": row.value,
+                    "accepted": row.accepted,
+                }
+            )
+            continue
+        upload = row
         first = upload.dates_first.isoformat() if upload.dates_first else None
         last = upload.dates_last.isoformat() if upload.dates_last else None
         if first is None:
             text = f"{upload.filename} ({upload.kind}) has no dates"
         else:
             text = f"{upload.filename} ({upload.kind}) read {first} to {last}"
+        rejected = refusals.mostly_rejected(upload, share)
+        if rejected:
+            text = refusals.rejected_text(upload)
         numbers = json.loads(upload.numbers_read) if upload.numbers_read is not None else None
         out.append(
             {
                 "upload_id": upload.id,
+                "refusal_id": None,
                 "kind": upload.kind,
                 "filename": upload.filename,
                 "uploaded_at": upload.uploaded_at.isoformat(),
@@ -942,6 +967,13 @@ def _recent_uploads(session: Session, owner: Owner) -> list:
                 "numbers_read": numbers,
                 "numbers_text": _numbers_text(numbers),
                 "fills_text": _fills_text(upload.fills_read),
+                "refused": False,
+                "mostly_rejected": rejected,
+                "reason": None,
+                "column": None,
+                "line": None,
+                "value": None,
+                "accepted": None,
             }
         )
     return out
@@ -1178,7 +1210,7 @@ def fleet_report(
             "fills_held": _fills_held(session, owner, vehicles),
             "odometer_steps": _odometer_steps(session, owner, vehicles),
             "registration_matches_held": _registration_matches_held(session, owner),
-            "recent_uploads": _recent_uploads(session, owner),
+            "recent_uploads": _recent_uploads(session, owner, settings.upload_reject_share),
             "energy_status": _energy_status(session, owner, vehicles),
             "energy_reported_cancelled": _energy_reported_cancelled(session, owner, vehicles),
             "odometer_resolution": _odometer_resolution(
@@ -1195,6 +1227,7 @@ def fleet_report(
             "rebuilt_at": rebuilt,
             "freshness": freshness,
             "report_lag": _report_lag(session, owner),
+            "refused_files": refusals.refused_files(session, owner.id, settings.upload_reject_share),
             "cars_flagged": _named([]),
             "cars_watched": _named([]),
             "cars_held": _named([]),

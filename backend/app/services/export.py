@@ -17,6 +17,7 @@ COLUMNS = (
     "data_through",
     "freshness",
     "report_lag",
+    "upload_refused",
     "retired_on",
     "days_with_rows",
     "days_judged",
@@ -65,6 +66,7 @@ def _context(summary):
         "data_through": summary["data_through"] or "",
         "freshness": fresh["message"] or "current",
         "report_lag": lag["message"] or "none",
+        "upload_refused": summary["upload_refused"]["text"] or "none",
     }
 
 

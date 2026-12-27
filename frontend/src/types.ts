@@ -72,12 +72,39 @@ export type ReportLag = {
   uploads: ReportLagUpload[];
 };
 
+export type RefusedFiles = {
+  items: { kind: string; filename: string; at: string; reason: string; text: string; refused: boolean }[];
+  text: string;
+};
+
+export type UploadKind = "vehicles" | "odometer" | "trips" | "energy" | "device_seen" | "vehicle_events";
+
+export type UploadResponse = {
+  upload_id: number;
+  kind: string;
+  rows_total: number;
+  loaded: number;
+  duplicates: number;
+  rejected: number;
+  overlaps: number;
+  matched: number;
+  held: number;
+  message: string | null;
+  issues: { row: number; category: string; reason: string }[];
+  dates_read: { column: string; first: string | null; last: string | null; rows: number } | null;
+  numbers_read: { column: string; unit: string | null; min: number; max: number; rows: number }[] | null;
+  rebuild_state: string;
+  rebuild_message: string | null;
+  fills_read?: { message: string | null } | null;
+};
+
 export type Headline = {
   week_start: string | null;
   week_end: string | null;
   rebuilt_at: string | null;
   freshness: Freshness;
   report_lag: ReportLag;
+  refused_files: RefusedFiles;
   cars_flagged: CarList;
   cars_watched: CarList;
   cars_held: CarList;
@@ -459,7 +486,15 @@ export type FuelTypeUnchecked = {
 };
 
 export type RecentUpload = {
-  upload_id: number;
+  upload_id: number | null;
+  refusal_id: number | null;
+  refused: boolean;
+  mostly_rejected: boolean;
+  reason: string | null;
+  column: string | null;
+  line: number | null;
+  value: string | null;
+  accepted: string | null;
   kind: string;
   filename: string;
   uploaded_at: string;
@@ -680,6 +715,7 @@ export type FleetSummary = {
   period: string;
   freshness: Freshness;
   report_lag: ReportLag;
+  upload_refused: RefusedFiles;
   cars: SummaryCar[];
   totals: SummaryDistance & {
     cars: number;

@@ -1,4 +1,8 @@
+import hashlib
 from dataclasses import dataclass, field
+
+from app.models import UploadRefusal
+from app.timeutil import now_ist
 
 
 HELD_MESSAGE = (
@@ -19,6 +23,39 @@ class UploadError(Exception):
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
+
+
+VALUE_MAX = 80
+
+
+def record_refusal(session, owner_id: int, kind: str, filename: str, content: bytes, error: UploadError):
+    detail = error.detail
+    if isinstance(detail, dict):
+        code = detail["code"]
+        reason = detail["message"]
+        column = detail.get("column")
+        line = detail.get("line")
+        value = detail.get("value")
+        accepted = detail.get("accepted")
+    else:
+        code, reason, column, line, value, accepted = "file", str(detail), None, None, None, None
+    session.add(
+        UploadRefusal(
+            owner_id=owner_id,
+            kind=kind,
+            filename=filename[:255],
+            sha256=hashlib.sha256(content).hexdigest(),
+            refused_at=now_ist(),
+            status_code=error.status_code,
+            code=code,
+            reason=reason,
+            column=column,
+            line=line,
+            value=None if value is None else str(value)[:VALUE_MAX],
+            accepted=accepted,
+        )
+    )
+    session.commit()
 
 
 @dataclass

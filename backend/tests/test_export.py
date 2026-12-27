@@ -76,6 +76,7 @@ def hand_summary():
         "data_through": "2026-11-07",
         "freshness": {"message": None},
         "report_lag": {"message": None},
+        "upload_refused": {"items": [], "text": ""},
         "cars": [],
         "totals": {
             "cars": 0,

@@ -257,4 +257,11 @@ NOTE_REGISTER = (
         "section": "Decisions, Fleet and sources",
         "action": None,
     },
+    {
+        "kind": "upload_refused",
+        "edge_case": "EC-091",
+        "checks_key": None,
+        "section": "Above the headline counts with the lag notice; Checks, Recent uploads",
+        "action": None,
+    },
 )
