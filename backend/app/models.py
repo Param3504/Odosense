@@ -231,6 +231,7 @@ class Upload(Base):
     rows_matched: Mapped[int] = mapped_column(default=0)
     rows_held: Mapped[int] = mapped_column(default=0)
     rows_not_counted: Mapped[int] = mapped_column(default=0)
+    rows_conflict: Mapped[int] = mapped_column(default=0)
     status_column: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     dates_first: Mapped[date | None] = mapped_column(Date, nullable=True)
     dates_last: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -794,6 +795,109 @@ class TripReview(Base):
     gps_trip_id: Mapped[int] = mapped_column(ForeignKey("gps_trips.id"), unique=True)
     status: Mapped[str] = mapped_column(String(12))
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class TripFigureReview(Base):
+    __tablename__ = "trip_figure_reviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    gps_trip_id: Mapped[int] = mapped_column(ForeignKey("gps_trips.id"), unique=True)
+    status: Mapped[str] = mapped_column(String(12))
+    corrected_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class RowConflict(Base):
+    __tablename__ = "row_conflicts"
+    __table_args__ = (UniqueConstraint("owner_id", "kind", "subject_id", "uploaded_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    kind: Mapped[str] = mapped_column(String(8))
+    subject_id: Mapped[int] = mapped_column()
+    upload_id: Mapped[int | None] = mapped_column(ForeignKey("uploads.id"), nullable=True)
+    row_number: Mapped[int] = mapped_column()
+    stored: Mapped[dict] = mapped_column(JSON)
+    uploaded: Mapped[dict] = mapped_column(JSON)
+    unit: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    uploaded_key: Mapped[str] = mapped_column(String(64))
+    actionable: Mapped[bool] = mapped_column(Boolean, default=True)
+    state: Mapped[str] = mapped_column(String(12), default="open")
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    decision_id: Mapped[int | None] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class OdometerSilence(Base):
+    __tablename__ = "odometer_silences"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), unique=True)
+    last_reading_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    first_activity_on: Mapped[date] = mapped_column(Date)
+    latest_activity_on: Mapped[date] = mapped_column(Date)
+    trips: Mapped[int] = mapped_column(default=0)
+    gps_km: Mapped[float] = mapped_column(Float, default=0.0)
+    fills: Mapped[list] = mapped_column(JSON)
+    built_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class TripOverlap(Base):
+    __tablename__ = "trip_overlaps"
+    __table_args__ = (UniqueConstraint("vehicle_id", "source", "started_at", "ended_at", "device_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    source: Mapped[str] = mapped_column(String(32))
+    upload_id: Mapped[int | None] = mapped_column(ForeignKey("uploads.id"), nullable=True)
+    row_number: Mapped[int] = mapped_column()
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    ended_at: Mapped[datetime] = mapped_column(DateTime)
+    distance_km: Mapped[float] = mapped_column(Float)
+    device_id: Mapped[int | None] = mapped_column(ForeignKey("devices.id"), nullable=True)
+    kept_trip_id: Mapped[int] = mapped_column(ForeignKey("gps_trips.id"))
+    kept_device_id: Mapped[int | None] = mapped_column(ForeignKey("devices.id"), nullable=True)
+    overlap_share: Mapped[float] = mapped_column(Float)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class DeviceOverlapNote(Base):
+    __tablename__ = "device_overlap_notes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
+    source: Mapped[str] = mapped_column(String(32))
+    device_a_id: Mapped[int] = mapped_column(ForeignKey("devices.id"))
+    device_b_id: Mapped[int] = mapped_column(ForeignKey("devices.id"))
+    trips: Mapped[int] = mapped_column()
+    km_once: Mapped[float] = mapped_column(Float)
+    km_twice: Mapped[float] = mapped_column(Float)
+    first_day: Mapped[date] = mapped_column(Date)
+    last_day: Mapped[date] = mapped_column(Date)
+    primary_device_id: Mapped[int | None] = mapped_column(ForeignKey("devices.id"), nullable=True)
+    skipped_fast: Mapped[int] = mapped_column(default=0)
+    built_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class TripPrimaryDevice(Base):
+    __tablename__ = "trip_primary_devices"
+    __table_args__ = (UniqueConstraint("vehicle_id", "source"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    source: Mapped[str] = mapped_column(String(32))
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id"))
+    note: Mapped[str] = mapped_column(Text)
     decided_at: Mapped[datetime] = mapped_column(DateTime)
 
 

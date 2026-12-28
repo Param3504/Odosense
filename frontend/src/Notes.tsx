@@ -2,6 +2,7 @@ import { useState } from "react";
 import { postAction } from "./api";
 import { Unchecked, Waiting } from "./Waiting";
 import type {
+  DeviceOverlapItem,
   EventOdometer,
   FillHeld,
   FillInsideTrip,
@@ -11,6 +12,7 @@ import type {
   OdometerStep,
   RegistrationMatchHeld,
   ReportedCancelled,
+  RowConflictItem,
 } from "./types";
 
 function show(value: number | string | null | undefined): string {
@@ -527,6 +529,79 @@ export function FullAssumedRow({ row, token, reload }: { row: FullAssumedCar; to
           </li>
         ))}
       </ul>
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+export function RowConflictRow({ row, token, reload }: { row: RowConflictItem; token: string; reload: () => void }) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [note, setNote] = useState("");
+  const path = `/row-conflicts/${row.id}`;
+  const noted = note.trim() !== "";
+  return (
+    <div>
+      <p>
+        {row.text}
+        <Unchecked id={row.vehicle_id} />
+      </p>
+      <Waiting days={row.waiting_days} keeps={row.keeps} />
+      {row.state === "open" && (
+        <>
+          <NoteField note={note} setNote={setNote} label="Note (needed to use the uploaded figure)" />
+          <div className="actions">
+            <button type="button" disabled={busy} onClick={() => run(`${path}/keep`, withNote({}, note))}>
+              Keep the stored figure
+            </button>
+            <button
+              type="button"
+              disabled={busy || !noted || !row.actionable}
+              onClick={() => run(`${path}/use`, withNote({}, note))}
+            >
+              Use the uploaded figure
+            </button>
+          </div>
+        </>
+      )}
+      {row.state === "used" && (
+        <>
+          <NoteField note={note} setNote={setNote} label="Note (needed to reverse)" />
+          <div className="actions">
+            <button type="button" disabled={busy || !noted} onClick={() => run(`${path}/reverse`, withNote({}, note))}>
+              Reverse: use the stored figure again
+            </button>
+          </div>
+        </>
+      )}
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+export function DeviceOverlapRow({ row, token, reload }: { row: DeviceOverlapItem; token: string; reload: () => void }) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [note, setNote] = useState("");
+  const path = `/vehicles/${row.vehicle_id}/primary-device`;
+  const noted = note.trim() !== "";
+  return (
+    <div>
+      <p>
+        {row.text}
+        <Unchecked id={row.vehicle_id} />
+      </p>
+      <NoteField note={note} setNote={setNote} label="Note (needed to name the device)" />
+      <div className="actions">
+        {[row.device_a, row.device_b].map((serial) => (
+          <button
+            key={serial}
+            type="button"
+            disabled={busy || !noted || row.primary_device === serial}
+            onClick={() => run(path, { source: row.source, device_serial: serial, note: note.trim() })}
+          >
+            Use device {serial}
+          </button>
+        ))}
+      </div>
       {problem && <p className="error">{problem}</p>}
     </div>
   );

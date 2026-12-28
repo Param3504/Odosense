@@ -36,9 +36,9 @@ from app.routers.fleet import (
     _registration_matches_held,
     _report_lag,
 )
-from app.services import decisions, export, refusals, settings_log, units
+from app.services import conflicts, decisions, devices, export, silence, refusals, settings_log, units
 from app.services.checked import checked_times, energy_status_message, open_checked_flags, since_check_row
-from app.services.holds import add_waiting, not_fully_checked, not_fully_checked_text
+from app.services.holds import add_conflict_waiting, add_waiting, not_fully_checked, not_fully_checked_text
 from app.services.peers import peers_for_owner
 from app.services.rebuild import _distance_view
 from app.timeutil import ist_day, now_ist
@@ -121,7 +121,7 @@ def _add(total, value):
     return (total or 0.0) + value
 
 
-def _unchecked_ids(session: Session, owner: Owner, age_days: int):
+def _unchecked_ids(session: Session, owner: Owner, age_days: int, as_of: date, silent_days: int):
     vehicles = list(session.scalars(select(Vehicle).where(Vehicle.owner_id == owner.id)))
     checks = {
         "implausible_trips": _implausible_trips(session, owner, vehicles),
@@ -132,6 +132,8 @@ def _unchecked_ids(session: Session, owner: Owner, age_days: int):
         "fill_inside_trip": [],
         "event_odometer": [],
         "registration_matches_held": _registration_matches_held(session, owner),
+        "row_conflicts": conflicts.block(session, owner, vehicles),
+        "odometer_silent": silence.block(session, owner.id, vehicles, as_of, silent_days),
     }
     add_waiting(session, owner.id, checks, now_ist().date())
     return {c["vehicle_id"]: c for c in not_fully_checked(checks, vehicles, age_days)["cars"]}
@@ -712,7 +714,8 @@ def build_summary(session: Session, owner: Owner, period, start, end):
         ).all()
     )
     learning_days = int(settings.learning_days)
-    unchecked = _unchecked_ids(session, owner, int(settings.hold_age_days))
+    as_of = date.fromisoformat(freshness["as_of"])
+    unchecked = _unchecked_ids(session, owner, int(settings.hold_age_days), as_of, int(settings.odometer_silent_days))
     cars = []
     all_entries = []
     vehicles = list(
@@ -720,6 +723,11 @@ def build_summary(session: Session, owner: Owner, period, start, end):
             select(Vehicle).where(Vehicle.owner_id == owner.id).order_by(Vehicle.registration, Vehicle.id)
         )
     )
+    silent_text = {
+        c["vehicle_id"]: c["text"]
+        for c in silence.block(session, owner.id, vehicles, as_of, int(settings.odometer_silent_days))["cars"]
+    }
+    silent_ids = set(silent_text)
     recorded = _recorded(session, owner, vehicles, first, last)
     not_counted = defaultdict(list)
     for row in session.scalars(select(EnergyNotCounted).where(EnergyNotCounted.owner_id == owner.id)):
@@ -786,6 +794,7 @@ def build_summary(session: Session, owner: Owner, period, start, end):
                 "events_held": held.get(vehicle.id, 0),
                 "not_counted_events": _not_counted(not_counted.get(vehicle.id, [])),
                 "energy_status_message": status_message if (entries or recorded.get(vehicle.id)) else "",
+                "odometer_silent": vehicle.id in silent_ids,
                 "not_fully_checked": vehicle.id in unchecked,
                 "not_fully_checked_items": unchecked[vehicle.id]["items"] if vehicle.id in unchecked else [],
                 "flags": dict(flags[vehicle.id]),
@@ -808,6 +817,14 @@ def build_summary(session: Session, owner: Owner, period, start, end):
             unit_lines.setdefault(vehicle_id, []).append(item["text"])
     for entry in _full_assumed(session, owner, vehicles, settings)["cars"]:
         unit_lines.setdefault(entry["vehicle_id"], []).append(entry["text"])
+    for vehicle_id, text in silent_text.items():
+        unit_lines.setdefault(vehicle_id, []).append(text)
+    for vehicle_id, lines in devices.car_lines(devices.block(session, owner.id, vehicles)["cars"]).items():
+        unit_lines.setdefault(vehicle_id, []).extend(lines)
+    conflict_block = conflicts.block(session, owner, vehicles)
+    add_conflict_waiting(session, owner.id, conflict_block, date.fromisoformat(freshness["as_of"]))
+    for vehicle_id, text in conflicts.car_lines(conflict_block["items"]).items():
+        unit_lines.setdefault(vehicle_id, []).append(text)
     for car in cars:
         car["caveat_lines"] = _caveat_lines(
             car,

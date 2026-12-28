@@ -37,6 +37,7 @@ function Result({ body }: { body: UploadResponse }) {
             .join("; ")}
         </p>
       )}
+      {body.conflict_message && <p className="note">{body.conflict_message}</p>}
       {body.fills_read?.message && <p className="note">{body.fills_read.message}</p>}
       {(body.car_refusals ?? []).map((c) => (
         <p key={c.vehicle_id} className="error">

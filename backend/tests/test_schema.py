@@ -59,6 +59,12 @@ DATA_TABLES = (
     "odometer_reading_results",
     "hold_marks",
     "peer_comparisons",
+    "row_conflicts",
+    "trip_figure_reviews",
+    "odometer_silences",
+    "trip_overlaps",
+    "device_overlap_notes",
+    "trip_primary_devices",
 )
 
 

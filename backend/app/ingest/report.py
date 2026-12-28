@@ -70,6 +70,9 @@ class UploadTally:
     held: int = 0
     not_counted: int = 0
     not_counted_rows: list = field(default_factory=list)
+    conflict_items: list = field(default_factory=list)
+    conflict_records: list = field(default_factory=list)
+    overlap_records: list = field(default_factory=list)
     new_matches: list = field(default_factory=list)
     issues: list = field(default_factory=list)
     vehicle_ids: set = field(default_factory=set)
@@ -183,6 +186,8 @@ def car_refusals(tally) -> list:
 
 
 def build_report(upload, kind: str, tally: UploadTally, dates_read=None, numbers_read=None) -> dict:
+    from app.services.conflicts import conflict_message
+
     report = {
         "upload_id": upload.id,
         "kind": kind,
@@ -191,6 +196,9 @@ def build_report(upload, kind: str, tally: UploadTally, dates_read=None, numbers
         "duplicates": tally.duplicates,
         "rejected": tally.rejected,
         "overlaps": tally.overlaps,
+        "conflicts": tally.conflicts,
+        "conflict_rows": tally.conflict_items[:20],
+        "conflict_message": conflict_message(tally),
         "matched": tally.matched,
         "held": tally.held,
         "message": HELD_MESSAGE if tally.held else None,

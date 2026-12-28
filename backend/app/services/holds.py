@@ -12,11 +12,12 @@ from app.models import (
     OdometerStepResult,
     ReconciliationInterval,
     RegistrationMatch,
+    RowConflict,
     TripResult,
     Upload,
 )
 
-AGEING_KINDS = ("trip", "reading", "fill", "registration")
+AGEING_KINDS = ("trip", "reading", "fill", "registration", "conflict")
 
 STANDING = (
     ("trip", TripResult, TripResult.gps_trip_id, (TripResult.state == "undecided",)),
@@ -50,6 +51,7 @@ STANDING = (
         EnergyEventResult.energy_event_id,
         (EnergyEventResult.odometer_state == "conflict",),
     ),
+    ("conflict", RowConflict, RowConflict.id, (RowConflict.state == "open",)),
 )
 
 
@@ -126,6 +128,17 @@ def _reading_keeps(row: dict):
     return {"days": (after - before).days, "judged_as_one": True}
 
 
+def _rows(checks: dict, key: str) -> list:
+    value = checks[key]
+    return value["items"] if isinstance(value, dict) else value
+
+
+def add_conflict_waiting(session: Session, owner_id: int, block: dict, as_of: date) -> None:
+    seen = _first_seen(session, owner_id)
+    for row in block["items"]:
+        row["waiting_days"] = waiting_days(as_of, seen.get(("conflict", row["id"])))
+
+
 def add_waiting(session: Session, owner_id: int, checks: dict, as_of: date) -> None:
     seen = _first_seen(session, owner_id)
     for key, kind, subject, keeps in (
@@ -135,9 +148,11 @@ def add_waiting(session: Session, owner_id: int, checks: dict, as_of: date) -> N
         ("fills_held", "fill", "event_id", lambda r: {"quantity": r["quantity"], "unit": r["unit"]}),
         ("fill_inside_trip", "fill_time", "event_id", lambda r: None),
         ("event_odometer", "fill_odometer", "event_id", lambda r: None),
+        ("row_conflicts", "conflict", "id", lambda r: None),
     ):
-        for row in checks[key]:
-            row["waiting_days"] = waiting_days(as_of, seen.get((kind, row[subject])))
+        for row in _rows(checks, key):
+            first = seen.get((kind, row[subject]))
+            row["waiting_days"] = waiting_days(as_of, first)
             row["keeps"] = keeps(row)
     uploaded = {
         u.id: u.uploaded_at.date()
@@ -169,6 +184,14 @@ ITEM_ORDER = (
         "fills reported cancelled after they were counted",
     ),
     ("registration_match", "registration_matches_held", "candidate_vehicle_id", "registration match", "registration matches"),
+    (
+        "row_conflict",
+        "row_conflicts",
+        "vehicle_id",
+        "row differing from stored figures",
+        "rows differing from stored figures",
+    ),
+    ("odometer_silent", "odometer_silent", "vehicle_id", "no odometer readings", "no odometer readings"),
 )
 
 
@@ -188,6 +211,8 @@ def not_fully_checked_text(items: list) -> str:
             parts.append(f"{lead}, waiting {days}")
         elif item["kind"] == "odometer_step":
             parts.append(f"{lead} waiting for {days}")
+        elif item["kind"] == "odometer_silent":
+            parts.append(f"no odometer readings for {days}")
         else:
             parts.append(f"{lead} held for {days}")
     return "not fully checked: " + "; ".join(parts)
@@ -198,7 +223,9 @@ def not_fully_checked(checks: dict, vehicles: list, age_days: int) -> dict:
     oldest = {}
     grouped = {}
     for kind, key, column, _, _ in ITEM_ORDER:
-        for row in checks[key]:
+        if kind == "odometer_silent":
+            continue
+        for row in _rows(checks, key):
             days = row["waiting_days"]
             if days is not None and days > age_days:
                 vehicle_id = row[column]
@@ -208,6 +235,15 @@ def not_fully_checked(checks: dict, vehicles: list, age_days: int) -> dict:
                 )
                 entry["count"] += 1
                 entry["oldest_waiting_days"] = max(entry["oldest_waiting_days"], days)
+    for row in checks.get("odometer_silent", {"cars": []})["cars"]:
+        vehicle_id = row["vehicle_id"]
+        days = row["silent_days"]
+        oldest[vehicle_id] = max(days, oldest.get(vehicle_id, 0))
+        grouped.setdefault(vehicle_id, {})["odometer_silent"] = {
+            "kind": "odometer_silent",
+            "count": 1,
+            "oldest_waiting_days": days,
+        }
     order = [kind for kind, _, _, _, _ in ITEM_ORDER]
     cars = []
     for i in sorted(oldest, key=lambda i: (registrations.get(i, ""), i)):

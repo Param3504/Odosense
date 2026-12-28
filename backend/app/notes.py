@@ -285,4 +285,25 @@ NOTE_REGISTER = (
         "section": "Checks, Fills refused because of the car's fuel type; Car facts, Correct the fuel type",
         "action": "correct the car type",
     },
+    {
+        "kind": "row_conflict",
+        "edge_case": "EC-097",
+        "checks_key": "row_conflicts",
+        "section": "Checks, Rows that differ from stored figures",
+        "action": "keep the stored figure, use the uploaded figure",
+    },
+    {
+        "kind": "odometer_silent",
+        "edge_case": "EC-095",
+        "checks_key": "odometer_silent",
+        "section": "Checks, Odometer readings missing; above the headline counts",
+        "action": None,
+    },
+    {
+        "kind": "device_overlap",
+        "edge_case": "EC-098",
+        "checks_key": "device_overlap",
+        "section": "Checks, Two devices on one source",
+        "action": "name the device to use",
+    },
 )

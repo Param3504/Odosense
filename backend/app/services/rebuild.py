@@ -9,7 +9,15 @@ from app.engine.distance import build_days, choose_series, reset_times, set_apar
 from app.engine.energy import apply_overlay, baseline_check, build_energy
 from app.engine.eras import build_eras, mark_baseline_changed
 from app.engine.filltime import check_fill_times
-from app.engine.trips import attach_day_figures, check_trips, figure_views, mark_trip_days
+from app.engine.trips import (
+    apply_primary_device,
+    attach_day_figures,
+    check_trips,
+    figure_views,
+    mark_trip_days,
+    overlap_notes,
+    with_figure_reviews,
+)
 from app.engine.readings import check_readings, mark_joined_days
 from app.engine.steps import StepPoint, find_steps
 from app.engine.ratio import ignored_km_week, lapse_reason_for, propose_ratio, review_state
@@ -20,6 +28,7 @@ from app.models import (
     BaselineCheck,
     BaselineConfirmation,
     DailyReconciliation,
+    DeviceOverlapNote,
     DayRevision,
     DeviceSeen,
     EnergyEvent,
@@ -35,12 +44,16 @@ from app.models import (
     OdometerReading,
     OdometerReadingResult,
     OdometerReadingReview,
+    OdometerSilence,
     OdometerStepReset,
     OdometerStepResult,
     Owner,
     ReconciliationInterval,
     SteadyRatio,
     SteadyRatioConfirmation,
+    TripFigureReview,
+    TripOverlap,
+    TripPrimaryDevice,
     TripResult,
     TripReview,
     TripSource,
@@ -251,6 +264,42 @@ def _store_steady(session, vehicle, proposal, confirmation, settings, latest, da
     return applying
 
 
+def _store_silence(session, vehicle, readings, trips, energy_events, now):
+    session.execute(delete(OdometerSilence).where(OdometerSilence.vehicle_id == vehicle.id))
+    if vehicle.retired_on is not None:
+        return
+    last = max((r.recorded_at for r in readings), default=None)
+    later_trips = [t for t in trips if last is None or t.started_at > last]
+    later_fills = [e for e in energy_events if last is None or e.occurred_at > last]
+    if not later_trips and not later_fills:
+        return
+    starts = [t.started_at for t in later_trips] + [e.occurred_at for e in later_fills]
+    by_unit = {}
+    for event in later_fills:
+        entry = by_unit.setdefault(event.unit, {"unit": event.unit, "quantity": 0.0, "count": 0})
+        entry["quantity"] = round(entry["quantity"] + event.quantity, 2)
+        entry["count"] += 1
+    session.add(
+        OdometerSilence(
+            owner_id=vehicle.owner_id,
+            vehicle_id=vehicle.id,
+            last_reading_on=last.date() if last is not None else None,
+            first_activity_on=min(starts).date(),
+            latest_activity_on=max(starts).date(),
+            trips=len(later_trips),
+            gps_km=round(sum(t.distance_km for t in later_trips), 1),
+            fills=[by_unit[u] for u in sorted(by_unit)],
+            built_at=now,
+        )
+    )
+
+
+def _store_overlap_notes(session, vehicle, overlaps, stored, primaries, skipped, settings, now):
+    session.execute(delete(DeviceOverlapNote).where(DeviceOverlapNote.vehicle_id == vehicle.id))
+    for row in overlap_notes(overlaps, stored, settings.device_overlap_min_trips, primaries, skipped):
+        session.add(DeviceOverlapNote(owner_id=vehicle.owner_id, vehicle_id=vehicle.id, built_at=now, **row))
+
+
 def _trim(days, retired):
     if retired is None:
         return days
@@ -301,8 +350,23 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
     trip_reviews = list(
         session.scalars(select(TripReview).where(TripReview.vehicle_id == vehicle.id))
     )
+    overlaps = [
+        o
+        for o in session.scalars(select(TripOverlap).where(TripOverlap.vehicle_id == vehicle.id))
+        if counted(o.started_at, retired, today)
+    ]
+    primaries = {
+        p.source: p.device_id
+        for p in session.scalars(select(TripPrimaryDevice).where(TripPrimaryDevice.vehicle_id == vehicle.id))
+    }
+    stored_trips = trips
+    trips, copies, skipped = apply_primary_device(trips, overlaps, primaries, settings.trip_max_speed_kmh)
+    trips = with_figure_reviews(
+        trips, list(session.scalars(select(TripFigureReview).where(TripFigureReview.vehicle_id == vehicle.id)))
+    )
     all_trips = trips
     trips, trip_results = check_trips(all_trips, settings, trip_reviews)
+    trips = trips + copies
     used, reading_results = check_readings(
         readings, trips, sources, events, vehicle, settings, reading_reviews
     )
@@ -372,6 +436,8 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
         session.scalars(select(EnergyEvent).where(EnergyEvent.vehicle_id == vehicle.id))
     )
     energy_events = [e for e in energy_events if counted(e.occurred_at, retired, today)]
+    _store_silence(session, vehicle, readings, all_trips, energy_events, now)
+    _store_overlap_notes(session, vehicle, overlaps, stored_trips, primaries, skipped, settings, now)
     reviews = list(
         session.scalars(
             select(EnergyEventReview).where(EnergyEventReview.vehicle_id == vehicle.id)

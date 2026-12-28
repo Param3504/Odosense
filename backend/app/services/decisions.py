@@ -20,6 +20,7 @@ NEVER_REVERSES = (
     "source_recorded",
     "setting_changed",
     "car_type_corrected",
+    "primary_device",
 )
 
 CORRECTION_KINDS = ("fill_review", "fill_odometer_review", "fill_time_review", "reading_review", "fill_full_review")
@@ -44,7 +45,11 @@ DECISION_ENDPOINTS = {
     ("PUT", "/settings"): ("setting_changed",),
     ("POST", "/vehicles/{vehicle_id}/registration"): ("registration_recorded",),
     ("POST", "/vehicles/{vehicle_id}/type-correction"): ("car_type_corrected",),
+    ("POST", "/vehicles/{vehicle_id}/primary-device"): ("primary_device",),
     ("DELETE", "/vehicles/{vehicle_id}/registration/{alias_id}"): ("registration_removed",),
+    ("POST", "/row-conflicts/{conflict_id}/keep"): ("row_conflict_decided",),
+    ("POST", "/row-conflicts/{conflict_id}/use"): ("row_conflict_decided",),
+    ("POST", "/row-conflicts/{conflict_id}/reverse"): ("row_conflict_decided",),
     ("POST", "/odometer-readings/{reading_id}/reset"): ("odometer_reset_recorded",),
     ("DELETE", "/odometer-readings/{reading_id}/reset"): ("odometer_reset_removed",),
 }
@@ -205,6 +210,8 @@ def decision_text(entry) -> str:
         "registration_recorded",
         "registration_removed",
         "car_type_corrected",
+        "row_conflict_decided",
+        "primary_device",
     ):
         body = e["text"]
     else:

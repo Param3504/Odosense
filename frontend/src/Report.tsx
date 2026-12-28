@@ -11,6 +11,8 @@ import {
   FillHeldRow,
   FillTimeRow,
   FullAssumedRow,
+  RowConflictRow,
+  DeviceOverlapRow,
   ImplausibleTripRow,
   OdometerStepRow,
   RegistrationMatchRow,
@@ -319,6 +321,7 @@ const WAITING_LABELS: Record<string, string> = {
   registration_matches: "registration matches",
   trips_undecided: "trips",
   car_type_refused: "cars whose fills were refused",
+  row_conflicts: "rows that differ from stored figures",
 };
 
 function Reg({ car }: { car: Car }) {
@@ -333,6 +336,7 @@ function Reg({ car }: { car: Car }) {
       )}
       <Unchecked id={car.vehicle_id} />
       {car.retired_on && <span className="badge"> retired on {car.retired_on}</span>}
+      {car.odometer_silent_text && <span className="note"> {car.odometer_silent_text}</span>}
     </>
   );
 }
@@ -502,13 +506,14 @@ export default function Report({
   const fresh = head.freshness;
   const lag = head.report_lag;
   const refused = head.refused_files;
-  const quiet = fresh.stale || lag.lagging || refused.items.length > 0;
+  const quiet = fresh.stale || lag.lagging || refused.items.length > 0 || head.odometer_silent.cars.length > 0;
   const asOf = lag.lagging && lag.rebuilt_at ? lag.rebuilt_at.slice(0, 10) : fresh.stale ? fresh.latest_data_day : null;
   if (report.week_start === null) {
     return (
       <div className="report">
         {lag.lagging && <LagNotice lag={lag} />}
         {refused.items.length > 0 && <RefusedNotice refused={refused} />}
+        {head.odometer_silent.text && <p className="note silent">{head.odometer_silent.text}</p>}
         {fresh.stale && <StaleNotice freshness={fresh} />}
         <IgnoredLine freshness={fresh} />
         <p className="note">no data yet</p>
@@ -542,6 +547,7 @@ export default function Report({
       <div className="report">
         {lag.lagging && <LagNotice lag={lag} />}
         {refused.items.length > 0 && <RefusedNotice refused={refused} />}
+        {head.odometer_silent.text && <p className="note silent">{head.odometer_silent.text}</p>}
         {fresh.stale && <StaleNotice freshness={fresh} />}
         <IgnoredLine freshness={fresh} />
         <section>
@@ -958,6 +964,24 @@ export default function Report({
             {c.text}
           </p>
         ))}
+        <h3>Odometer readings missing</h3>
+        {report.checks.odometer_silent.cars.length === 0 && <p className="note">No cars.</p>}
+        {report.checks.odometer_silent.cars.map((c) => (
+          <p key={c.vehicle_id}>
+            <Unchecked id={c.vehicle_id} />
+            {c.text}
+          </p>
+        ))}
+        <h3>Two devices on one source</h3>
+        {report.checks.device_overlap.cars.length === 0 && <p className="note">No cars.</p>}
+        {report.checks.device_overlap.cars.map((c) => (
+          <DeviceOverlapRow key={`${c.vehicle_id}-${c.source}-${c.device_a}-${c.device_b}`} row={c} token={token} reload={reload} />
+        ))}
+        <h3>Rows that differ from stored figures</h3>
+        {report.checks.row_conflicts.items.length === 0 && <p className="note">No rows differ.</p>}
+        {report.checks.row_conflicts.items.map((c) => (
+          <RowConflictRow key={c.id} row={c} token={token} reload={reload} />
+        ))}
         <h3>Windows resting on a full fill the file did not state</h3>
         {report.checks.full_assumed.cars.length === 0 && <p className="note">No cars.</p>}
         {report.checks.full_assumed.cars.map((c) => (
@@ -995,6 +1019,7 @@ export default function Report({
             {u.refused ? u.text : `${u.text}, ${u.rows_loaded} loaded, ${u.rows_rejected} rejected`}
             {u.numbers_text ? `. Numbers read: ${u.numbers_text}` : ""}
             {u.fills_text ? `. Fills read: ${u.fills_text}` : ""}
+            {u.conflicts_text ? `. ${u.conflicts_text}` : ""}
           </p>
         ))}
         <h3>Odometer looks like a trip meter</h3>

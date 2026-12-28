@@ -56,7 +56,7 @@ from app.models import (
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
 from app.services.rebuild import _owner_latest_day
-from app.services import car_facts, corrections, decisions, refusals, registrations, settings_log, units
+from app.services import car_facts, conflicts, devices, silence, corrections, decisions, refusals, registrations, settings_log, units
 from app.services.peers import peers_for_owner
 from app.services.checked import (
     building_rows,
@@ -811,6 +811,7 @@ WAITING_KINDS = (
     ("registration_matches", "registration_matches_held"),
     ("trips_undecided", "implausible_trips"),
     ("car_type_refused", "car_type_refused"),
+    ("row_conflicts", "row_conflicts"),
 )
 
 
@@ -861,6 +862,17 @@ def _numbers_text(entries) -> str | None:
             f"({count} {'value' if count == 1 else 'values'})"
         )
     return "; ".join(parts)
+
+
+def _conflicts_text(count):
+    if not count:
+        return None
+    noun = "row" if count == 1 else "rows"
+    verb = "differed" if count == 1 else "differed"
+    return (
+        f"{count} {noun} {verb} from stored figures; the stored figures were kept. "
+        "See Rows that differ from stored figures."
+    )
 
 
 def _fills_text(fills):
@@ -1049,6 +1061,8 @@ def _recent_uploads(session: Session, owner: Owner, share: float) -> list:
                 "numbers_read": numbers,
                 "numbers_text": _numbers_text(numbers),
                 "fills_text": _fills_text(upload.fills_read),
+                "rows_conflict": upload.rows_conflict,
+                "conflicts_text": _conflicts_text(upload.rows_conflict),
                 "refused": False,
                 "mostly_rejected": rejected,
                 "reason": None,
@@ -1067,6 +1081,8 @@ def _waiting_for_you(checks: dict) -> dict:
         rows = checks[key]
         if key == "car_type_refused":
             rows = rows["cars"]
+        if key == "row_conflicts":
+            rows = [r for r in rows["items"] if r["state"] == "open"]
         if key == "fill_inside_trip":
             rows = [r for r in rows if r["state"] == "noted"]
         if key == "odometer_steps":
@@ -1282,6 +1298,9 @@ def fleet_report(
             "fills_no_full": _fills_no_full(session, owner, vehicles, settings),
             "full_assumed": _full_assumed(session, owner, vehicles, settings),
             "car_type_refused": _car_type_refused(session, owner, vehicles),
+            "row_conflicts": conflicts.block(session, owner, vehicles),
+            "odometer_silent": {"cars": [], "text": ""},
+            "device_overlap": devices.block(session, owner.id, vehicles),
             "shared_meters": UNCHECKED,
             "ratio_reviews_due": [],
             "held_odometer_high": [],
@@ -1315,6 +1334,7 @@ def fleet_report(
             "freshness": freshness,
             "report_lag": _report_lag(session, owner),
             "refused_files": refusals.refused_files(session, owner.id, settings.upload_reject_share),
+            "odometer_silent": {"cars": [], "text": ""},
             "source_unit": {"items": [], "text": ""},
             "value_not_estimated": {"cars": [], "text": ""},
             "cars_flagged": _named([]),
@@ -1342,6 +1362,11 @@ def fleet_report(
     today = date.fromisoformat(freshness["as_of"])
     age_days = int(settings.hold_age_days)
     base["headline"]["source_unit"] = base["checks"]["source_unit"]
+    base["checks"]["odometer_silent"] = silence.block(
+        session, owner.id, vehicles, today, int(settings.odometer_silent_days)
+    )
+    base["headline"]["odometer_silent"] = silence.headline(base["checks"]["odometer_silent"])
+    silent_by_car = {c["vehicle_id"]: c["text"] for c in base["checks"]["odometer_silent"]["cars"]}
     withheld_ids = units.withheld_vehicle_ids(session, owner.id)
     fills_loaded = set(
         session.scalars(select(EnergyEvent.vehicle_id).where(EnergyEvent.owner_id == owner.id).distinct())
@@ -1469,6 +1494,8 @@ def fleet_report(
                 "registration": vehicle.registration,
                 "energy_type": vehicle.energy_type,
                 "fills_loaded": vehicle.id in fills_loaded,
+                "odometer_silent": vehicle.id in silent_by_car,
+                "odometer_silent_text": silent_by_car.get(vehicle.id),
                 "retired_on": vehicle.retired_on.isoformat() if vehicle.retired_on else None,
                 "fact_changes": car_facts.fact_changes(session, vehicle),
                 "formerly": registrations.formerly(session, vehicle),

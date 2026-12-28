@@ -1111,6 +1111,29 @@ def render(result):
         "it costs a feed that never states the full flag one window of delay before an energy flag, and setting it "
         "to 0 removes the delay.",
         "",
+        "## Odometer silence (EC-095)",
+        "",
+        "Not scored. A car with counted trips or fills and no odometer reading for more than odometer_silent_days "
+        "(default 14) is named on the headline and in Checks, and its days and windows stay not judged. The default "
+        "is an unverified placeholder with no data behind it; owner question 3 (how often readings are entered) "
+        "decides what is normal. A car parked for months after one old trip is listed too; the text gives the date "
+        "of its latest activity so the owner can see it.",
+        "",
+        "## Two devices under one source (EC-098)",
+        "",
+        "Not scored. A trip refused because it overlaps a stored trip of another device is recorded when at least "
+        "device_overlap_share (default 0.5) of its duration is covered, and a car gets one note when "
+        "device_overlap_min_trips (default 3) such trips exist for a pair of devices. Both defaults are unverified "
+        "placeholders with no data behind them. The note shows the km counted once and the km if both devices were "
+        "counted; it never adds them. Only overlaps under one source and one car are seen, and two devices with "
+        "no serial are not recognised.",
+        "",
+        "## A product that is not fuel (EC-096)",
+        "",
+        "Not built and not scored: the product manager has not confirmed that owner files carry a product name "
+        "(owner question 10). The counted and not-counted product lists proposed in the design are unverified and "
+        "have no data behind them.",
+        "",
         "## What these numbers do not say",
         "",
         "They do not say that any default is right, that any placeholder is close to a real value, or that a rule "

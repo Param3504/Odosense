@@ -30,7 +30,7 @@ from app.models import (
 )
 from app.notes import RequiredNote
 from app.registration import registration_key
-from app.services import car_facts, decisions, registrations, type_correction
+from app.services import car_facts, decisions, devices, registrations, type_correction
 from app.services.rebuild import rebuild, rebuild_with_summary
 from app.services.resolution import resolution_effect
 from app.timeutil import now_ist
@@ -469,6 +469,25 @@ def correct_type(
         session.rollback()
         raise HTTPException(status_code=500, detail="the correction could not be applied; nothing was changed")
     return view(session, owner.id, vehicle)
+
+
+class PrimaryDevice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: str = Field(min_length=1, max_length=32)
+    device_serial: str = Field(min_length=1, max_length=64)
+    note: RequiredNote
+
+
+@router.post("/vehicles/{vehicle_id}/primary-device")
+def name_primary_device(
+    vehicle_id: int,
+    body: PrimaryDevice,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    return devices.name_primary(session, owner, vehicle, body.source, body.device_serial, body.note)
 
 
 @router.post("/vehicles/{vehicle_id}/registration")

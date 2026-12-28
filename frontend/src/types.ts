@@ -115,6 +115,8 @@ export type UploadResponse = {
   duplicates: number;
   rejected: number;
   overlaps: number;
+  conflicts?: number;
+  conflict_message?: string | null;
   matched: number;
   held: number;
   message: string | null;
@@ -134,6 +136,7 @@ export type Headline = {
   freshness: Freshness;
   report_lag: ReportLag;
   refused_files: RefusedFiles;
+  odometer_silent: OdometerSilentHeadline;
   source_unit: SourceUnit;
   value_not_estimated: ValueNotEstimated;
   cars_flagged: CarList;
@@ -309,6 +312,8 @@ export type Car = {
   energy_type: string;
   retired_on: string | null;
   fills_loaded: boolean;
+  odometer_silent: boolean;
+  odometer_silent_text: string | null;
   fact_changes: FactChange[];
   formerly: Formerly[];
   corrections: Correction[];
@@ -541,6 +546,26 @@ export type RecentUpload = {
   numbers_read: { column: string; unit: string | null; min: number; max: number; rows: number }[] | null;
   numbers_text: string | null;
   fills_text: string | null;
+  rows_conflict: number;
+  conflicts_text: string | null;
+};
+
+export type RowConflictItem = Aged & {
+  id: number;
+  vehicle_id: number;
+  registration: string;
+  kind: string;
+  when: string;
+  stored: Record<string, number | string | boolean | null>;
+  uploaded: Record<string, number | string | boolean | null>;
+  unit: string | null;
+  actionable: boolean;
+  state: string;
+  note: string | null;
+  decided_at: string | null;
+  upload_id: number | null;
+  line: number;
+  text: string;
 };
 
 export type ResolutionEffect = {
@@ -596,11 +621,47 @@ export type SettingDiffers = {
   loosens: boolean;
 };
 
+export type OdometerSilentCar = {
+  vehicle_id: number;
+  registration: string;
+  silent_days: number;
+  last_reading_on: string | null;
+  trips: number;
+  gps_km: number;
+  fills: { unit: string; quantity: number; count: number }[];
+  latest_activity_on: string;
+  text: string;
+};
+
+export type OdometerSilentHeadline = {
+  cars: { vehicle_id: number; registration: string; silent_days: number }[];
+  text: string;
+};
+
+export type DeviceOverlapItem = {
+  vehicle_id: number;
+  registration: string;
+  source: string;
+  device_a: string;
+  device_b: string;
+  trips: number;
+  km_once: number;
+  km_twice: number;
+  first_day: string;
+  last_day: string;
+  primary_device: string | null;
+  named_on: string | null;
+  text: string;
+};
+
 export type Checks = {
+  device_overlap: { cars: DeviceOverlapItem[]; text: string };
+  odometer_silent: { cars: OdometerSilentCar[]; text: string };
   peer_empty_running: { cars: PeerEntry[]; text: string };
   settings_changed: { items: SettingDiffers[]; text: string };
   source_unit: SourceUnit;
   full_assumed: { cars: FullAssumedCar[]; text: string };
+  row_conflicts: { items: RowConflictItem[]; text: string };
   car_type_refused: {
     cars: { vehicle_id: number; registration: string; rows: number; upload_id: number; uploaded_at: string; text: string }[];
     text: string;
@@ -740,6 +801,7 @@ export type SummaryCar = {
   windows: { id: number; opened_at: string | null; closed_at: string | null; used_qty: number; unit: string }[];
   open_windows: { energy_type: string; unit: string; opened_at: string | null; used_qty_so_far: number }[];
   events_held: number;
+  odometer_silent: boolean;
   not_fully_checked: boolean;
   flags: { flag: number; watch: number; held: number };
   decisions: { count: number; leaving_evidence_out: number; without_note: number };

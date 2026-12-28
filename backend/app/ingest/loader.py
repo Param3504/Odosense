@@ -40,6 +40,9 @@ from app.models import (
     VehicleEvent,
 )
 from app.registration import registration_key
+from app.services.conflicts import ENERGY_FIELDS, APPLICABLE_FIELDS, note_conflict
+from app.services.overlaps import record_overlap
+from app.services.holds import sync_hold_marks
 from app.services.rebuild import rebuild
 from app.timeutil import ist_day, now_ist
 
@@ -281,6 +284,19 @@ def _load_odometer(session, owner_id, parsed, tally, line):
             tally.issue(line, "duplicate", "odometer reading already loaded")
         else:
             tally.issue(line, "conflict", "odometer reading exists with a different value")
+            note_conflict(
+                session,
+                tally,
+                owner_id,
+                vehicle,
+                "reading",
+                current.id,
+                {"reading_km": current.reading_km},
+                {"reading_km": parsed["reading_km"]},
+                "km",
+                True,
+                line,
+            )
         return
     device_id = _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"])
     session.add(
@@ -300,7 +316,7 @@ def _load_odometer(session, owner_id, parsed, tally, line):
     _future(tally, line, parsed["recorded_at"])
 
 
-def _load_trip(session, owner_id, parsed, tally, line):
+def _load_trip(session, owner_id, parsed, tally, line, settings):
     vehicle = parsed["vehicle"]
     error = _check_device(session, owner_id, parsed["device_serial"])
     if error:
@@ -319,21 +335,50 @@ def _load_trip(session, owner_id, parsed, tally, line):
             tally.issue(line, "duplicate", "trip already loaded")
         else:
             tally.issue(line, "conflict", "trip exists with a different distance")
+            note_conflict(
+                session,
+                tally,
+                owner_id,
+                vehicle,
+                "trip",
+                current.id,
+                {"distance_km": current.distance_km},
+                {"distance_km": parsed["distance_km"]},
+                "km",
+                True,
+                line,
+            )
         return
-    overlapping = session.scalars(
-        select(GpsTrip).where(
-            GpsTrip.vehicle_id == vehicle.id,
-            GpsTrip.source == parsed["source"],
-            GpsTrip.started_at < parsed["ended_at"],
-            GpsTrip.ended_at > parsed["started_at"],
+    overlapping = list(
+        session.scalars(
+            select(GpsTrip)
+            .where(
+                GpsTrip.vehicle_id == vehicle.id,
+                GpsTrip.source == parsed["source"],
+                GpsTrip.started_at < parsed["ended_at"],
+                GpsTrip.ended_at > parsed["started_at"],
+            )
+            .order_by(GpsTrip.id)
         )
-    ).first()
-    if overlapping is not None:
+    )
+    if overlapping:
+        first = overlapping[0]
         tally.issue(
             line,
             "overlap",
-            f"trip overlaps an existing trip from {overlapping.started_at.isoformat()} "
-            f"to {overlapping.ended_at.isoformat()} for the same car and source",
+            f"trip overlaps an existing trip from {first.started_at.isoformat()} "
+            f"to {first.ended_at.isoformat()} for the same car and source",
+        )
+        record_overlap(
+            session,
+            tally,
+            owner_id,
+            vehicle,
+            parsed,
+            overlapping,
+            line,
+            settings,
+            lambda: _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"]),
         )
         return
     device_id = _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"])
@@ -429,14 +474,27 @@ def _load_energy(session, owner_id, parsed, tally, line):
         )
     ).first()
     if current is not None:
-        same = all(
-            getattr(current, name) == parsed[name]
-            for name in ("quantity", "unit", "is_full", "measure_point", "amount", "odometer_km", "charge_level_pct")
-        )
-        if same:
+        differing = [name for name in ENERGY_FIELDS if getattr(current, name) != parsed[name]]
+        if not differing:
             tally.issue(line, "duplicate", "energy event already loaded")
         else:
             tally.issue(line, "conflict", "energy event exists with different values")
+            actionable = all(name in APPLICABLE_FIELDS for name in differing)
+            if "odometer_km" in differing and (current.odometer_km is None or parsed["odometer_km"] is None):
+                actionable = False
+            note_conflict(
+                session,
+                tally,
+                owner_id,
+                vehicle,
+                "fill",
+                current.id,
+                {name: getattr(current, name) for name in differing},
+                {name: parsed[name] for name in differing},
+                current.unit,
+                actionable,
+                line,
+            )
         return
     device_id = _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"])
     values = {k: v for k, v in parsed.items() if k not in ("vehicle", "device_serial", "status", "is_full_stated")}
@@ -587,7 +645,7 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
         elif kind == "odometer":
             _load_odometer(session, owner_id, parsed, tally, line)
         elif kind == "trips":
-            _load_trip(session, owner_id, parsed, tally, line)
+            _load_trip(session, owner_id, parsed, tally, line, settings)
         elif kind == "energy" and parsed["status"] in STATUS_NOT_COUNTED:
             _load_not_counted(session, owner_id, parsed, tally, line)
         elif kind == "energy":
@@ -611,6 +669,7 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
         rows_matched=tally.matched,
         rows_held=tally.held,
         rows_not_counted=tally.not_counted,
+        rows_conflict=tally.conflicts,
         status_column=("status" in columns) if kind == "energy" else None,
         fills_read=fills_summary(tally, "is_full" in columns) if kind == "energy" else None,
         car_refusals=car_refusals(tally) if kind == "energy" else None,
@@ -622,6 +681,10 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
     session.add(upload)
     session.flush()
     for record in tally.not_counted_rows:
+        record.upload_id = upload.id
+    for record in tally.conflict_records:
+        record.upload_id = upload.id
+    for record in tally.overlap_records:
         record.upload_id = upload.id
     for match in tally.new_matches:
         match.first_upload_id = upload.id
@@ -635,6 +698,9 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
                 reason=reason,
             )
         )
+    if tally.conflict_records:
+        session.flush()
+        sync_hold_marks(session, owner_id, now_ist().date())
     session.commit()
     if tally.vehicle_ids:
         upload_id = upload.id
