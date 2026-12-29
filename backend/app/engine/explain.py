@@ -358,6 +358,21 @@ def steady_line(status, confirmed_percent, applying=True, review_state=None):
     return line
 
 
+def _plain(value):
+    rounded = round(value, 2)
+    return str(int(rounded)) if rounded == int(rounded) else str(rounded)
+
+
+def mixed_label(parts):
+    wall = parts["wall_qty"] + parts["unspecified_qty"]
+    return (
+        f"wall and battery energy in one window: {_plain(wall)} kWh at the wall, "
+        f"{_plain(parts['battery_qty'])} kWh at the battery; the wall part is read at "
+        f"{_plain(parts['loss_share'] * 100)} percent loss and that loss is counted as uncertain "
+        f"({_plain(parts['loss_qty'])} kWh)."
+    )
+
+
 def baseline_text(check):
     text = (
         "This car has covered about "

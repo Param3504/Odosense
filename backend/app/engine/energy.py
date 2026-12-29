@@ -2,6 +2,7 @@ import math
 import statistics
 from bisect import bisect_left, bisect_right
 from datetime import date
+from types import SimpleNamespace
 
 from app.engine.distance import (
     choose_series,
@@ -17,6 +18,26 @@ MIN_KEY = {"litre": "energy_min_litre", "kg": "energy_min_kg", "kWh": "energy_mi
 ROUND_KEY = {"litre": "round_litre", "kg": "round_kg", "kWh": "round_kwh"}
 WALL_LIKE = ("wall", "unspecified")
 UNIT_OF_EFFICIENCY = {"km/l": "litre", "km/kg": "kg", "km/kWh": "kWh"}
+
+
+def with_field_reviews(events, reviews):
+    found = {r.energy_event_id: r for r in reviews}
+    if not found:
+        return events
+    out = []
+    for event in events:
+        review = found.get(event.id)
+        if review is None:
+            out.append(event)
+            continue
+        if hasattr(event, "__table__"):
+            values = {c.name: getattr(event, c.name) for c in event.__table__.columns}
+        else:
+            values = dict(vars(event))
+        for name in review.fields:
+            values[name] = getattr(review, name)
+        out.append(SimpleNamespace(**values))
+    return out
 
 
 def _round(value, places=4):
@@ -244,9 +265,36 @@ def _measure_point(members, opener, energy_type):
     points = {e.measure_point or "unspecified" for e in members}
     if not points and opener is not None:
         points = {opener.measure_point or "unspecified"}
-    if len(points) > 1:
+    if "battery" in points and len(points) > 1:
         return "mixed"
+    if len(points) > 1:
+        return "wall"
     return next(iter(points), "unspecified")
+
+
+def _mixed_parts(members, quantity, settings):
+    loss = settings.ev_wall_loss
+    found = {"wall": 0.0, "battery": 0.0, "unspecified": 0.0}
+    ids = {"wall": [], "battery": [], "unspecified": []}
+    for event in members:
+        point = event.measure_point or "unspecified"
+        found[point] += quantity[event.id]
+        ids[point].append(event.id)
+    wall_like = found["wall"] + found["unspecified"]
+    equivalent = found["battery"] + wall_like / (1 + loss)
+    loss_qty = wall_like - wall_like / (1 + loss)
+    parts = {
+        "wall_qty": _round(found["wall"]),
+        "battery_qty": _round(found["battery"]),
+        "unspecified_qty": _round(found["unspecified"]),
+        "loss_qty": _round(loss_qty),
+        "battery_equivalent_qty": _round(equivalent),
+        "loss_share": loss,
+        "wall_event_ids": ids["wall"],
+        "battery_event_ids": ids["battery"],
+        "unspecified_event_ids": ids["unspecified"],
+    }
+    return parts, equivalent, loss_qty
 
 
 def _efficiency(history, era, settings):
@@ -356,6 +404,8 @@ def _new_window(index, energy_type, unit, opener, members, closed, held_ids, era
         "state": "pending",
         "reason": None,
         "no_distance": False,
+        "parts": None,
+        "loss_uncertainty_qty": None,
         "rounding_qty": None,
         "level_start_pct": None,
         "level_end_pct": None,
@@ -383,9 +433,12 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
     held = bool(window["held_event_ids"])
     default_reason = "held_event_excluded" if held else None
     window["reason"] = default_reason
+    loss_extra = 0.0
     if window["measure_point"] == "mixed":
-        window.update(state="not_assessable", reason="mixed_measure_point")
-        return
+        parts, equivalent, loss_extra = _mixed_parts(members, quantity, settings)
+        window["parts"] = parts
+        window["loss_uncertainty_qty"] = _round(loss_extra)
+        window["used_qty"] = equivalent
     if not closed and ctx["era_ended"]:
         last = members[-1] if members else opener
         window.update(
@@ -426,7 +479,7 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
     efficiency, source = _efficiency(history, ctx["era"], settings)
     factor = 1 + settings.ev_wall_loss if window["measure_point"] in WALL_LIKE else 1
     expected = distance / efficiency * factor
-    expected_uncertainty = uncertainty / efficiency * factor
+    expected_uncertainty = uncertainty / efficiency * factor + loss_extra
     gap = window["used_qty"] - expected
     pct = gap / expected if expected > 0 else None
     window.update(
@@ -461,7 +514,13 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
         window.update(state="uncertain", reason=why)
     else:
         window["state"] = state
-    if state == "ok" and not held and window["used_qty"] > 0 and distance > 0:
+    if (
+        state == "ok"
+        and not held
+        and window["used_qty"] > 0
+        and distance > 0
+        and window["measure_point"] != "mixed"
+    ):
         history.append((window["index"], distance * factor / window["used_qty"]))
 
 
@@ -705,6 +764,7 @@ def baseline_check(windows, vehicle, settings, confirmation=None, vehicle_events
         and not w["held_event_ids"]
         and w["used_qty"] > 0
         and w["distance_km"]
+        and w["measure_point"] != "mixed"
     ]
     result["windows_used"] = len(usable)
     if len(usable) < settings.own_history_windows:

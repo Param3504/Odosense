@@ -293,6 +293,27 @@ NOTE_REGISTER = (
         "action": "keep the stored figure, use the uploaded figure",
     },
     {
+        "kind": "upload_rejections",
+        "edge_case": "EC-099",
+        "checks_key": None,
+        "section": "Recent uploads and the headline",
+        "action": "fix the rows and upload the file again",
+    },
+    {
+        "kind": "unknown_plate",
+        "edge_case": "EC-102",
+        "checks_key": "unknown_plates",
+        "section": "Checks, Fills on registrations not in your fleet",
+        "action": "add this car, not ours",
+    },
+    {
+        "kind": "after_retirement",
+        "edge_case": "EC-100",
+        "checks_key": "after_retirement",
+        "section": "Checks, Dated after retirement",
+        "action": "this car is not retired, ignore",
+    },
+    {
         "kind": "odometer_silent",
         "edge_case": "EC-095",
         "checks_key": "odometer_silent",

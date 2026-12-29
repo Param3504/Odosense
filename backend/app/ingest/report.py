@@ -75,6 +75,8 @@ class UploadTally:
     overlap_records: list = field(default_factory=list)
     new_matches: list = field(default_factory=list)
     issues: list = field(default_factory=list)
+    codes: list = field(default_factory=list)
+    row_events: list = field(default_factory=list)
     vehicle_ids: set = field(default_factory=set)
     earliest: object = None
     fills: dict = field(default_factory=dict)
@@ -102,8 +104,9 @@ class UploadTally:
         )
         entry["not_stated" if stated is None else ("full" if stated else "partial")] += 1
 
-    def issue(self, row_number: int, category: str, reason: str):
+    def issue(self, row_number: int, category: str, reason: str, code: str = "other"):
         self.issues.append((row_number, category, reason))
+        self.codes.append(code)
         if category == "rejected":
             self.rejected += 1
         elif category == "duplicate":

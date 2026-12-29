@@ -40,8 +40,9 @@ from app.models import (
     VehicleEvent,
 )
 from app.registration import registration_key
-from app.services.conflicts import ENERGY_FIELDS, APPLICABLE_FIELDS, note_conflict
+from app.services.conflicts import ENERGY_FIELDS, note_conflict
 from app.services.overlaps import record_overlap
+from app.services.rejections import blocks_for, note_row, write_events
 from app.services.holds import sync_hold_marks
 from app.services.rebuild import rebuild
 from app.timeutil import ist_day, now_ist
@@ -253,7 +254,7 @@ def _load_vehicle(session, owner_id, parsed, tally, line, settings, existing, re
         return
     limit = int(settings.max_vehicles)
     if sum(1 for v in existing.values() if v.retired_on is None) >= limit:
-        tally.issue(line, "rejected", f"fleet limit of {limit} cars reached")
+        tally.issue(line, "rejected", f"fleet limit of {limit} cars reached", "fleet_limit")
         return
     vehicle = Vehicle(
         owner_id=owner_id, registration_key=registration_key(parsed["registration"]), **parsed
@@ -270,7 +271,7 @@ def _load_odometer(session, owner_id, parsed, tally, line):
     vehicle = parsed["vehicle"]
     error = _check_device(session, owner_id, parsed["device_serial"])
     if error:
-        tally.issue(line, "rejected", error)
+        tally.issue(line, "rejected", error, "device")
         return
     current = session.scalars(
         select(OdometerReading).where(
@@ -320,7 +321,7 @@ def _load_trip(session, owner_id, parsed, tally, line, settings):
     vehicle = parsed["vehicle"]
     error = _check_device(session, owner_id, parsed["device_serial"])
     if error:
-        tally.issue(line, "rejected", error)
+        tally.issue(line, "rejected", error, "device")
         return
     current = session.scalars(
         select(GpsTrip).where(
@@ -368,6 +369,7 @@ def _load_trip(session, owner_id, parsed, tally, line, settings):
             "overlap",
             f"trip overlaps an existing trip from {first.started_at.isoformat()} "
             f"to {first.ended_at.isoformat()} for the same car and source",
+            "overlap",
         )
         record_overlap(
             session,
@@ -404,7 +406,7 @@ def _load_not_counted(session, owner_id, parsed, tally, line):
     vehicle = parsed["vehicle"]
     error = _check_device(session, owner_id, parsed["device_serial"])
     if error:
-        tally.issue(line, "rejected", error)
+        tally.issue(line, "rejected", error, "device")
         return
     same = session.scalars(
         select(EnergyNotCounted).where(
@@ -462,7 +464,7 @@ def _load_energy(session, owner_id, parsed, tally, line):
     vehicle = parsed["vehicle"]
     error = _check_device(session, owner_id, parsed["device_serial"])
     if error:
-        tally.issue(line, "rejected", error)
+        tally.issue(line, "rejected", error, "device")
         return
     current = session.scalars(
         select(EnergyEvent).where(
@@ -479,9 +481,9 @@ def _load_energy(session, owner_id, parsed, tally, line):
             tally.issue(line, "duplicate", "energy event already loaded")
         else:
             tally.issue(line, "conflict", "energy event exists with different values")
-            actionable = all(name in APPLICABLE_FIELDS for name in differing)
-            if "odometer_km" in differing and (current.odometer_km is None or parsed["odometer_km"] is None):
-                actionable = False
+            actionable = not (
+                "odometer_km" in differing and (current.odometer_km is None or parsed["odometer_km"] is None)
+            )
             note_conflict(
                 session,
                 tally,
@@ -518,7 +520,7 @@ def _load_device_seen(session, owner_id, parsed, tally, line):
     vehicle = parsed["vehicle"]
     error = _check_device(session, owner_id, parsed["device_serial"])
     if error:
-        tally.issue(line, "rejected", error)
+        tally.issue(line, "rejected", error, "device")
         return
     device_id = _resolve_device(session, owner_id, vehicle.id, parsed["device_serial"])
     current = session.scalars(
@@ -551,7 +553,7 @@ def _load_vehicle_event(session, owner_id, parsed, tally, line):
     vehicle = parsed["vehicle"]
     error = _check_device(session, owner_id, parsed["device_serial"])
     if error:
-        tally.issue(line, "rejected", error)
+        tally.issue(line, "rejected", error, "device")
         return
     current = session.scalars(
         select(VehicleEvent).where(
@@ -620,13 +622,19 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
     resolver = Resolver(session, owner_id, settings.reg_match_min_len, tally)
     for line, row in rows:
         raw = (row.get("registration") or "").strip()
+        mark = len(tally.issues)
+        loaded_before = tally.loaded
+        overlaps_before = len(tally.overlap_records)
         energy_car = None
+        new_plate = False
         if raw:
             outcome, car = resolver.resolve(raw)
+            new_plate = outcome == "new" and kind == "energy"
             if outcome == "car":
                 energy_car = car
             if outcome == "invalid":
-                tally.issue(line, "rejected", "registration has no letters or digits")
+                tally.issue(line, "rejected", "registration has no letters or digits", "invalid_registration")
+                note_row(tally, kind, line, row, raw, None, mark, loaded_before, overlaps_before)
                 continue
             if outcome == "held":
                 tally.issue(line, "held", f"held: looks like car {car.registration}; not loaded")
@@ -639,7 +647,7 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
         if kind == "energy" and energy_car is not None:
             tally.count_car_row(energy_car, line, parsed if isinstance(parsed, Rejection) else None)
         if isinstance(parsed, Rejection):
-            tally.issue(line, "rejected", parsed.reason)
+            tally.issue(line, "rejected", parsed.reason, parsed.reason_code)
         elif kind == "vehicles":
             _load_vehicle(session, owner_id, parsed, tally, line, settings, existing, resolver)
         elif kind == "odometer":
@@ -655,6 +663,7 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
             _load_device_seen(session, owner_id, parsed, tally, line)
         else:
             _load_vehicle_event(session, owner_id, parsed, tally, line)
+        note_row(tally, kind, line, row, raw, energy_car, mark, loaded_before, overlaps_before, new_plate)
     upload = Upload(
         owner_id=owner_id,
         kind=kind,
@@ -698,6 +707,7 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
                 reason=reason,
             )
         )
+    write_events(session, owner_id, upload.id, tally)
     if tally.conflict_records:
         session.flush()
         sync_hold_marks(session, owner_id, now_ist().date())
@@ -722,4 +732,9 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
             session.commit()
         else:
             session.refresh(upload)
-    return build_report(upload, kind, tally, dates_read, numbers_read)
+    result = build_report(upload, kind, tally, dates_read, numbers_read)
+    registrations = {
+        v.id: v.registration for v in session.scalars(select(Vehicle).where(Vehicle.owner_id == owner_id))
+    }
+    result["rejections"] = blocks_for(session, owner_id, [upload.id], registrations)[upload.id]
+    return result

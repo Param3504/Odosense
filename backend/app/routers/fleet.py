@@ -56,7 +56,7 @@ from app.models import (
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
 from app.services.rebuild import _owner_latest_day
-from app.services import car_facts, conflicts, devices, silence, corrections, decisions, refusals, registrations, settings_log, units
+from app.services import car_facts, conflicts, devices, silence, corrections, decisions, refusals, registrations, rejections, retirement, settings_log, unknown_plates, units
 from app.services.peers import peers_for_owner
 from app.services.checked import (
     building_rows,
@@ -812,6 +812,7 @@ WAITING_KINDS = (
     ("trips_undecided", "implausible_trips"),
     ("car_type_refused", "car_type_refused"),
     ("row_conflicts", "row_conflicts"),
+    ("unknown_plates", "unknown_plates"),
 )
 
 
@@ -1008,7 +1009,14 @@ def _plain_number(value):
 
 def _recent_uploads(session: Session, owner: Owner, share: float) -> list:
     out = []
-    for how, row in refusals.recent_items(session, owner.id):
+    items = refusals.recent_items(session, owner.id)
+    registrations = {
+        v.id: v.registration for v in session.scalars(select(Vehicle).where(Vehicle.owner_id == owner.id))
+    }
+    blocks = rejections.blocks_for(
+        session, owner.id, [row.id for how, row in items if how == "upload"], registrations
+    )
+    for how, row in items:
         if how == "refusal":
             out.append(
                 {
@@ -1026,6 +1034,7 @@ def _recent_uploads(session: Session, owner: Owner, share: float) -> list:
                     "numbers_text": None,
                     "fills_text": None,
                     "refused": True,
+                    "rejections": None,
                     "mostly_rejected": False,
                     "reason": row.reason,
                     "column": row.column,
@@ -1063,6 +1072,7 @@ def _recent_uploads(session: Session, owner: Owner, share: float) -> list:
                 "fills_text": _fills_text(upload.fills_read),
                 "rows_conflict": upload.rows_conflict,
                 "conflicts_text": _conflicts_text(upload.rows_conflict),
+                "rejections": blocks[upload.id],
                 "refused": False,
                 "mostly_rejected": rejected,
                 "reason": None,
@@ -1083,6 +1093,8 @@ def _waiting_for_you(checks: dict) -> dict:
             rows = rows["cars"]
         if key == "row_conflicts":
             rows = [r for r in rows["items"] if r["state"] == "open"]
+        if key == "unknown_plates":
+            rows = [r for r in rows["items"] if r["state"] == "open" or r["reopened"]]
         if key == "fill_inside_trip":
             rows = [r for r in rows if r["state"] == "noted"]
         if key == "odometer_steps":
@@ -1299,6 +1311,8 @@ def fleet_report(
             "full_assumed": _full_assumed(session, owner, vehicles, settings),
             "car_type_refused": _car_type_refused(session, owner, vehicles),
             "row_conflicts": conflicts.block(session, owner, vehicles),
+            "unknown_plates": unknown_plates.block(session, owner),
+            "after_retirement": {"cars": [], "text": ""},
             "odometer_silent": {"cars": [], "text": ""},
             "device_overlap": devices.block(session, owner.id, vehicles),
             "shared_meters": UNCHECKED,
@@ -1334,7 +1348,11 @@ def fleet_report(
             "freshness": freshness,
             "report_lag": _report_lag(session, owner),
             "refused_files": refusals.refused_files(session, owner.id, settings.upload_reject_share),
+            "rejected_rows": rejections.headline_block(
+                session, owner.id, settings, {v.id: v.registration for v in vehicles}
+            ),
             "odometer_silent": {"cars": [], "text": ""},
+            "after_retirement": {"cars": [], "text": ""},
             "source_unit": {"items": [], "text": ""},
             "value_not_estimated": {"cars": [], "text": ""},
             "cars_flagged": _named([]),
@@ -1366,6 +1384,8 @@ def fleet_report(
         session, owner.id, vehicles, today, int(settings.odometer_silent_days)
     )
     base["headline"]["odometer_silent"] = silence.headline(base["checks"]["odometer_silent"])
+    base["checks"]["after_retirement"] = retirement.block(session, owner, vehicles, today)
+    base["headline"]["after_retirement"] = retirement.headline(base["checks"]["after_retirement"])
     silent_by_car = {c["vehicle_id"]: c["text"] for c in base["checks"]["odometer_silent"]["cars"]}
     withheld_ids = units.withheld_vehicle_ids(session, owner.id)
     fills_loaded = set(

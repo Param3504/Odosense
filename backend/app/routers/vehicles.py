@@ -30,7 +30,7 @@ from app.models import (
 )
 from app.notes import RequiredNote
 from app.registration import registration_key
-from app.services import car_facts, decisions, devices, registrations, type_correction
+from app.services import car_facts, decisions, devices, registrations, retirement, type_correction
 from app.services.rebuild import rebuild, rebuild_with_summary
 from app.services.resolution import resolution_effect
 from app.timeutil import now_ist
@@ -59,6 +59,18 @@ class RetireBody(BaseModel):
 
     retired_on: date
     note: str | None = Field(default=None, max_length=200)
+
+
+class UnretireBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: RequiredNote | None = None
+
+
+class IgnoreBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: RequiredNote
 
 
 class RegistrationBody(BaseModel):
@@ -689,12 +701,18 @@ def retire_vehicle(
 @router.delete("/vehicles/{vehicle_id}/retire")
 def unretire_vehicle(
     vehicle_id: int,
+    body: UnretireBody | None = None,
     owner: Owner = Depends(current_owner),
     session: Session = Depends(get_session),
 ):
     vehicle = owned_vehicle(session, owner, vehicle_id)
     if vehicle.retired_on is None:
         raise HTTPException(status_code=409, detail="car is not retired")
+    now = now_ist()
+    found = retirement.after_rows(session, vehicle, now.date())
+    note = body.note if body is not None else None
+    if found is not None and note is None:
+        raise HTTPException(status_code=422, detail="a note is required: say why")
     limit = int(load_settings(session, owner.id).max_vehicles)
     live = session.scalar(
         select(func.count())
@@ -703,11 +721,66 @@ def unretire_vehicle(
     )
     if live >= limit:
         raise HTTPException(status_code=409, detail=f"fleet limit of {limit} cars reached")
-    vehicle.retired_on = None
-    vehicle.retired_note = None
-    session.commit()
-    rebuild(session, owner.id, {vehicle.id}, None, now_ist(), "data_changed")
+    try:
+        effect = retirement.unretire_effect(vehicle, found)
+        retired_on = vehicle.retired_on
+        decisions.record(
+            session,
+            owner.id,
+            vehicle.id,
+            "retirement_reopened",
+            ("retirement", vehicle.id, retired_on),
+            "unretired",
+            note,
+            effect,
+            False,
+            now,
+        )
+        vehicle.retired_on = None
+        vehicle.retired_note = None
+        session.flush()
+        rebuild(session, owner.id, {vehicle.id}, None, now, "data_changed", commit=False)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise HTTPException(status_code=500, detail="the car could not be put back; nothing was changed")
     return view(session, owner.id, vehicle)
+
+
+@router.post("/vehicles/{vehicle_id}/retirement-ignore")
+def ignore_retirement_rows(
+    vehicle_id: int,
+    body: IgnoreBody,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    notice = retirement.ignore(session, owner, vehicle, body.note, now_ist().date())
+    return _notice_view(notice)
+
+
+@router.post("/vehicles/{vehicle_id}/retirement-ignore/reverse")
+def reverse_retirement_ignore(
+    vehicle_id: int,
+    body: IgnoreBody,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    notice = retirement.reverse_ignore(session, owner, vehicle, body.note, now_ist().date())
+    return _notice_view(notice)
+
+
+def _notice_view(notice) -> dict:
+    return {
+        "vehicle_id": notice.vehicle_id,
+        "retired_on": notice.retired_on.isoformat(),
+        "rows_at_decision": notice.rows_at_decision,
+        "note": notice.note,
+        "decided_at": notice.decided_at.isoformat(),
+        "reversed_at": notice.reversed_at.isoformat() if notice.reversed_at else None,
+        "decision_id": notice.decision_id,
+    }
 
 
 @router.get("/vehicles/{vehicle_id}/steady-ratio")

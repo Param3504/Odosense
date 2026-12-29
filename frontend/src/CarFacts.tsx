@@ -6,6 +6,7 @@ const CORRECTION_LABELS: Record<string, string> = {
   reading: "Odometer reading",
   fill_quantity: "Fill quantity",
   fill_odometer: "Odometer on a fill",
+  fill_fields: "Fill unit, measure point, amount or charge level",
   fill_time: "Fill time",
 };
 

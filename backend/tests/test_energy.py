@@ -182,13 +182,13 @@ def test_measure_points():
     mixed, _, _ = run(
         [
             ev(1, at(1), 10, etype="ev", unit="kWh", odo=1000),
-            ev(2, at(2), 5, full=False, etype="ev", unit="kWh", mp="wall"),
-            ev(3, at(3), 5, full=True, etype="ev", unit="kWh", mp="battery", odo=1100),
+            ev(2, at(2), 15, full=False, etype="ev", unit="kWh", mp="wall"),
+            ev(3, at(3), 15, full=True, etype="ev", unit="kWh", mp="battery", odo=1100),
         ],
         vehicle=car("ev", 6, "km/kWh"),
     )
-    assert mixed[0]["state"] == "not_assessable" and mixed[0]["reason"] == "mixed_measure_point"
-    assert mixed[0]["measure_point"] == "mixed"
+    assert mixed[0]["state"] == "gap" and mixed[0]["reason"] is None
+    assert mixed[0]["measure_point"] == "mixed" and mixed[0]["parts"]["wall_qty"] == 15
     for point in ("wall", "battery"):
         windows, _, _ = run(
             [

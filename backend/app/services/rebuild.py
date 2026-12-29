@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.config import load_settings
 from app.engine.distance import build_days, choose_series, reset_times, set_apart_km
-from app.engine.energy import apply_overlay, baseline_check, build_energy
+from app.engine.energy import apply_overlay, baseline_check, build_energy, with_field_reviews
 from app.engine.eras import build_eras, mark_baseline_changed
 from app.engine.filltime import check_fill_times
 from app.engine.trips import (
@@ -32,6 +32,7 @@ from app.models import (
     DayRevision,
     DeviceSeen,
     EnergyEvent,
+    EnergyEventFieldReview,
     EnergyEventFullReview,
     EnergyEventOdometerReview,
     EnergyEventResult,
@@ -436,6 +437,10 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
         session.scalars(select(EnergyEvent).where(EnergyEvent.vehicle_id == vehicle.id))
     )
     energy_events = [e for e in energy_events if counted(e.occurred_at, retired, today)]
+    field_reviews = list(
+        session.scalars(select(EnergyEventFieldReview).where(EnergyEventFieldReview.vehicle_id == vehicle.id))
+    )
+    energy_events = with_field_reviews(energy_events, field_reviews)
     _store_silence(session, vehicle, readings, all_trips, energy_events, now)
     _store_overlap_notes(session, vehicle, overlaps, stored_trips, primaries, skipped, settings, now)
     reviews = list(

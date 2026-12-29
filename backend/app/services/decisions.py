@@ -50,13 +50,18 @@ DECISION_ENDPOINTS = {
     ("POST", "/row-conflicts/{conflict_id}/keep"): ("row_conflict_decided",),
     ("POST", "/row-conflicts/{conflict_id}/use"): ("row_conflict_decided",),
     ("POST", "/row-conflicts/{conflict_id}/reverse"): ("row_conflict_decided",),
+    ("DELETE", "/vehicles/{vehicle_id}/retire"): ("retirement_reopened",),
+    ("POST", "/vehicles/{vehicle_id}/retirement-ignore"): ("retirement_ignored",),
+    ("POST", "/vehicles/{vehicle_id}/retirement-ignore/reverse"): ("retirement_ignored",),
+    ("POST", "/unknown-plates/{plate_id}/add-car"): ("unknown_plate_decided",),
+    ("POST", "/unknown-plates/{plate_id}/ignore"): ("unknown_plate_decided",),
+    ("POST", "/unknown-plates/{plate_id}/reverse"): ("unknown_plate_decided",),
     ("POST", "/odometer-readings/{reading_id}/reset"): ("odometer_reset_recorded",),
     ("DELETE", "/odometer-readings/{reading_id}/reset"): ("odometer_reset_removed",),
 }
 
 NOT_DECISIONS = {
     ("POST", "/vehicles/{vehicle_id}/retire"),
-    ("DELETE", "/vehicles/{vehicle_id}/retire"),
 }
 
 
@@ -212,6 +217,9 @@ def decision_text(entry) -> str:
         "car_type_corrected",
         "row_conflict_decided",
         "primary_device",
+        "unknown_plate_decided",
+        "retirement_reopened",
+        "retirement_ignored",
     ):
         body = e["text"]
     else:

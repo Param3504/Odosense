@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.models import (
     DailyReconciliation,
     EnergyEvent,
+    EnergyEventFieldReview,
     EnergyEventOdometerReview,
     EnergyEventResult,
     EnergyEventReview,
@@ -101,17 +102,22 @@ def effect_figures(before: dict, after: dict, withdrawn: int) -> dict:
         ):
             down = True
     bw, aw = before["window"], after["window"]
-    if bw is not None and aw is not None and (bw["state"] != aw["state"] or bw["gap"] != aw["gap"]):
-        unit = aw["unit"]
+    if bw is not None and aw is not None and (
+        bw["state"] != aw["state"] or bw["gap"] != aw["gap"] or bw["unit"] != aw["unit"]
+    ):
         parts.append(
-            f"the energy window went from {bw['state']} ({_gap(bw['gap'])} {unit} gap) "
-            f"to {aw['state']} ({_gap(aw['gap'])} {unit} gap)"
+            f"the energy window went from {bw['state']} ({_gap(bw['gap'])} {bw['unit']} gap) "
+            f"to {aw['state']} ({_gap(aw['gap'])} {aw['unit']} gap)"
         )
         if bw["gap"] is not None and aw["gap"] is not None and aw["gap"] < bw["gap"]:
             down = True
     if withdrawn:
         parts.append(f"{_plural(withdrawn, 'flag')} withdrawn")
     return {"parts": parts, "moved_down": down}
+
+
+def _shown(value):
+    return "not given" if value is None else str(value)
 
 
 def _gap(value):
@@ -208,6 +214,26 @@ def corrections_for_car(session: Session, vehicle_id: int) -> list:
                 "day": event.occurred_at.date().isoformat(),
                 "uploaded": event.occurred_at.isoformat(),
                 "corrected": review.corrected_at.isoformat() if review.corrected_at else None,
+                "unit": None,
+                "note": review.note,
+                "decided_at": review.decided_at,
+            }
+        )
+    for review, event in session.execute(
+        select(EnergyEventFieldReview, EnergyEvent)
+        .join(EnergyEvent, EnergyEvent.id == EnergyEventFieldReview.energy_event_id)
+        .where(EnergyEventFieldReview.vehicle_id == vehicle_id)
+    ):
+        differing = [n for n in review.fields if getattr(review, n) != getattr(event, n)]
+        if not differing:
+            continue
+        rows.append(
+            {
+                "kind": "fill_fields",
+                "item_id": event.id,
+                "day": event.occurred_at.date().isoformat(),
+                "uploaded": ", ".join(f"{n} {_shown(getattr(event, n))}" for n in differing),
+                "corrected": ", ".join(f"{n} {_shown(getattr(review, n))}" for n in differing),
                 "unit": None,
                 "note": review.note,
                 "decided_at": review.decided_at,

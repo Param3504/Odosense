@@ -105,6 +105,36 @@ export type RefusedFiles = {
   text: string;
 };
 
+export type RejectionGroup = {
+  code: string;
+  label: string;
+  rows: number;
+  open: number;
+  vehicle_id: number | null;
+  registration: string | null;
+  plate: string | null;
+  quantity: Record<string, number>;
+  km: number | null;
+  first_line: number;
+  first_day: string | null;
+  last_day: string | null;
+  text: string;
+};
+
+export type Rejections = {
+  rows: number;
+  open: number;
+  cleared: number;
+  groups: RejectionGroup[];
+  more_groups: number;
+  text: string;
+};
+
+export type RejectedRows = {
+  items: { upload_id: number; kind: string; filename: string; at: string; rows_total: number; open: number; text: string }[];
+  text: string;
+};
+
 export type UploadKind = "vehicles" | "odometer" | "trips" | "energy" | "device_seen" | "vehicle_events";
 
 export type UploadResponse = {
@@ -127,6 +157,7 @@ export type UploadResponse = {
   rebuild_message: string | null;
   fills_read?: { message: string | null } | null;
   car_refusals?: { vehicle_id: number; text: string }[];
+  rejections?: Rejections;
 };
 
 export type Headline = {
@@ -136,6 +167,8 @@ export type Headline = {
   freshness: Freshness;
   report_lag: ReportLag;
   refused_files: RefusedFiles;
+  rejected_rows: RejectedRows;
+  after_retirement: { cars: string[]; text: string };
   odometer_silent: OdometerSilentHeadline;
   source_unit: SourceUnit;
   value_not_estimated: ValueNotEstimated;
@@ -548,6 +581,38 @@ export type RecentUpload = {
   fills_text: string | null;
   rows_conflict: number;
   conflicts_text: string | null;
+  rejections: Rejections | null;
+};
+
+export type UnknownPlateItem = {
+  id: number;
+  plate: string;
+  state: string;
+  reopened: boolean;
+  vehicle_id: number | null;
+  rows: number;
+  quantity: Record<string, number>;
+  first_day: string | null;
+  last_day: string | null;
+  upload_ids: number[];
+  waiting_days: number | null;
+  text: string;
+};
+
+export type AfterRetirementCar = {
+  vehicle_id: number;
+  registration: string;
+  retired_on: string;
+  fills: number;
+  fill_quantity: Record<string, number>;
+  trips: number;
+  trip_km: number;
+  readings: number;
+  first_day: string;
+  last_day: string;
+  ignored: boolean;
+  new_rows_since_ignore: number | null;
+  text: string;
 };
 
 export type RowConflictItem = Aged & {
@@ -662,6 +727,8 @@ export type Checks = {
   source_unit: SourceUnit;
   full_assumed: { cars: FullAssumedCar[]; text: string };
   row_conflicts: { items: RowConflictItem[]; text: string };
+  unknown_plates: { items: UnknownPlateItem[]; text: string };
+  after_retirement: { cars: AfterRetirementCar[]; text: string };
   car_type_refused: {
     cars: { vehicle_id: number; registration: string; rows: number; upload_id: number; uploaded_at: string; text: string }[];
     text: string;
@@ -798,7 +865,14 @@ export type SummaryCar = {
   intervals_outside: number;
   energy: (SummaryEnergy & { efficiency_source: string | null; is_estimate: boolean })[];
   recorded: Recorded[];
-  windows: { id: number; opened_at: string | null; closed_at: string | null; used_qty: number; unit: string }[];
+  windows: {
+    id: number;
+    opened_at: string | null;
+    closed_at: string | null;
+    used_qty: number;
+    unit: string;
+    label: string | null;
+  }[];
   open_windows: { energy_type: string; unit: string; opened_at: string | null; used_qty_so_far: number }[];
   events_held: number;
   odometer_silent: boolean;

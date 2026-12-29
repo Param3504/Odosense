@@ -13,6 +13,8 @@ import type {
   RegistrationMatchHeld,
   ReportedCancelled,
   RowConflictItem,
+  AfterRetirementCar,
+  UnknownPlateItem,
 } from "./types";
 
 function show(value: number | string | null | undefined): string {
@@ -602,6 +604,139 @@ export function DeviceOverlapRow({ row, token, reload }: { row: DeviceOverlapIte
           </button>
         ))}
       </div>
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+const PLATE_UNITS: Record<string, string> = { petrol: "km/l", diesel: "km/l", cng: "km/kg", ev: "km/kWh" };
+
+export function UnknownPlateRow({ row, token, reload }: { row: UnknownPlateItem; token: string; reload: () => void }) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [note, setNote] = useState("");
+  const [model, setModel] = useState("");
+  const [type, setType] = useState("petrol");
+  const [baseline, setBaseline] = useState("");
+  const [maxKm, setMaxKm] = useState("");
+  const [capacity, setCapacity] = useState("");
+  const path = `/unknown-plates/${row.id}`;
+  const waiting = row.state === "open" || row.reopened;
+  const valid =
+    model.trim() !== "" &&
+    Number(baseline) > 0 &&
+    (maxKm.trim() === "" || Number(maxKm) > 0) &&
+    (capacity.trim() === "" || Number(capacity) > 0);
+  function addCar() {
+    const body: Record<string, unknown> = {
+      model: model.trim(),
+      energy_type: type,
+      baseline_efficiency: Number(baseline),
+      efficiency_unit: PLATE_UNITS[type],
+    };
+    if (maxKm.trim() !== "") {
+      body.odometer_max_km = Number(maxKm);
+    }
+    if (capacity.trim() !== "") {
+      body.capacity = Number(capacity);
+    }
+    run(`${path}/add-car`, body);
+  }
+  return (
+    <div>
+      <p>{row.text}</p>
+      <Waiting days={waiting ? row.waiting_days : null} keeps={null} />
+      {waiting && (
+        <>
+          <div className="actions">
+            <label>
+              Model <input type="text" value={model} onChange={(e) => setModel(e.target.value)} />
+            </label>{" "}
+            <label>
+              Type{" "}
+              <select value={type} onChange={(e) => setType(e.target.value)}>
+                {Object.keys(PLATE_UNITS).map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </label>{" "}
+            <span>{PLATE_UNITS[type]}</span>{" "}
+            <label>
+              Baseline <input type="number" min="0" value={baseline} onChange={(e) => setBaseline(e.target.value)} />
+            </label>{" "}
+            <label>
+              Odometer maximum (optional){" "}
+              <input type="number" min="0" value={maxKm} onChange={(e) => setMaxKm(e.target.value)} />
+            </label>{" "}
+            <label>
+              Capacity (optional) <input type="number" min="0" value={capacity} onChange={(e) => setCapacity(e.target.value)} />
+            </label>{" "}
+            <button type="button" disabled={busy || !valid} onClick={addCar}>
+              Add this car
+            </button>
+          </div>
+          <NoteField note={note} setNote={setNote} label="Note (needed to say it is not ours)" />
+          <div className="actions">
+            <button
+              type="button"
+              disabled={busy || note.trim() === ""}
+              onClick={() => run(`${path}/ignore`, withNote({}, note))}
+            >
+              Not ours
+            </button>
+          </div>
+        </>
+      )}
+      {row.state === "ignored" && !row.reopened && (
+        <>
+          <NoteField note={note} setNote={setNote} label="Note (needed to take it back)" />
+          <div className="actions">
+            <button
+              type="button"
+              disabled={busy || note.trim() === ""}
+              onClick={() => run(`${path}/reverse`, withNote({}, note))}
+            >
+              Reverse: it is ours
+            </button>
+          </div>
+        </>
+      )}
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+export function AfterRetirementRow({ row, token, reload }: { row: AfterRetirementCar; token: string; reload: () => void }) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [note, setNote] = useState("");
+  const [capped, setCapped] = useState<string | null>(null);
+  async function unretire() {
+    const outcome = await postAction(token, `/vehicles/${row.vehicle_id}/retire`, { note: note.trim() }, "DELETE");
+    if (outcome.ok) {
+      setCapped(null);
+      reload();
+    } else {
+      setCapped(outcome.message.includes("fleet limit") ? `${outcome.message}. Retire another car first.` : outcome.message);
+    }
+  }
+  return (
+    <div>
+      <p>{row.text}</p>
+      <NoteField note={note} setNote={setNote} label="Note (needed to ignore these rows or to put the car back)" />
+      <div className="actions">
+        <button type="button" disabled={busy || note.trim() === ""} onClick={unretire}>
+          This car is not retired
+        </button>
+        <button
+          type="button"
+          disabled={busy || note.trim() === ""}
+          onClick={() => run(`/vehicles/${row.vehicle_id}/retirement-ignore`, withNote({}, note))}
+        >
+          Ignore these rows
+        </button>
+      </div>
+      {capped && <p className="error">{capped}</p>}
       {problem && <p className="error">{problem}</p>}
     </div>
   );

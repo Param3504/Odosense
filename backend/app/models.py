@@ -261,6 +261,64 @@ class UploadRefusal(Base):
     accepted: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class UploadRejection(Base):
+    __tablename__ = "upload_rejections"
+    __table_args__ = (Index("ix_rejection_key", "owner_id", "kind", "row_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    upload_id: Mapped[int] = mapped_column(ForeignKey("uploads.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(24))
+    line: Mapped[int] = mapped_column()
+    code: Mapped[str] = mapped_column(String(24))
+    vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id"), nullable=True)
+    unknown_plate_id: Mapped[int | None] = mapped_column(ForeignKey("unknown_plates.id"), nullable=True)
+    plate: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    row_key: Mapped[str] = mapped_column(String(64))
+    quantity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    unit: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    occurred_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    state: Mapped[str] = mapped_column(String(12), default="open")
+    cleared_upload_id: Mapped[int | None] = mapped_column(nullable=True)
+    cleared_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class UnknownPlate(Base):
+    __tablename__ = "unknown_plates"
+    __table_args__ = (UniqueConstraint("owner_id", "plate_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    plate_key: Mapped[str] = mapped_column(String(32))
+    plate: Mapped[str] = mapped_column(String(32))
+    state: Mapped[str] = mapped_column(String(8), default="open")
+    reopened: Mapped[bool] = mapped_column(Boolean, default=False)
+    vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id"), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    decision_id: Mapped[int | None] = mapped_column(nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class RetirementNotice(Base):
+    __tablename__ = "retirement_notices"
+    __table_args__ = (UniqueConstraint("owner_id", "vehicle_id", "retired_on"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    retired_on: Mapped[date] = mapped_column(Date)
+    state: Mapped[str] = mapped_column(String(8), default="ignored")
+    rows_at_decision: Mapped[int] = mapped_column()
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime)
+    decision_id: Mapped[int | None] = mapped_column(nullable=True)
+    reversed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class UploadIssue(Base):
     __tablename__ = "upload_issues"
 
@@ -427,6 +485,8 @@ class EnergyWindow(Base):
     revision_count: Mapped[int] = mapped_column(default=0)
     previous_state: Mapped[str | None] = mapped_column(String(16), nullable=True)
     previous_gap_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    parts: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    loss_uncertainty_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
     rounding_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
     level_start_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
     level_end_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -487,6 +547,22 @@ class EnergyEventFullReview(Base):
     vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
     energy_event_id: Mapped[int] = mapped_column(ForeignKey("energy_events.id"), unique=True)
     is_full: Mapped[bool] = mapped_column(Boolean)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class EnergyEventFieldReview(Base):
+    __tablename__ = "energy_event_field_reviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"))
+    energy_event_id: Mapped[int] = mapped_column(ForeignKey("energy_events.id"), unique=True)
+    unit: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    measure_point: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    charge_level_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fields: Mapped[list] = mapped_column(JSON)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     decided_at: Mapped[datetime] = mapped_column(DateTime)
 

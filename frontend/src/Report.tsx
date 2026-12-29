@@ -5,6 +5,7 @@ import Summary from "./Summary";
 import Upload from "./Upload";
 import { NotFullyChecked, Unchecked, Waiting } from "./Waiting";
 import {
+  AfterRetirementRow,
   AllDifferentCars,
   CheckedControl,
   EventOdometerRow,
@@ -17,6 +18,7 @@ import {
   OdometerStepRow,
   RegistrationMatchRow,
   ReportedCancelledRow,
+  UnknownPlateRow,
 } from "./Notes";
 import type {
   Car,
@@ -28,6 +30,7 @@ import type {
   HeldReading,
   Notice,
   RefusedFiles,
+  RejectedRows,
   ReportLag,
   WithdrawnRow,
 } from "./types";
@@ -82,6 +85,18 @@ function LagNotice({ lag }: { lag: ReportLag }) {
             {u.kind} file {u.filename}, uploaded {u.uploaded_at}: {u.state}
             {u.error ? ` (${u.error})` : ""}
           </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function RejectedRowsNotice({ rejected }: { rejected: RejectedRows }) {
+  return (
+    <section className="stale refused">
+      <ul>
+        {rejected.items.map((i) => (
+          <li key={i.upload_id}>{i.text}</li>
         ))}
       </ul>
     </section>
@@ -322,6 +337,7 @@ const WAITING_LABELS: Record<string, string> = {
   trips_undecided: "trips",
   car_type_refused: "cars whose fills were refused",
   row_conflicts: "rows that differ from stored figures",
+  unknown_plates: "registrations that are not cars",
 };
 
 function Reg({ car }: { car: Car }) {
@@ -506,13 +522,21 @@ export default function Report({
   const fresh = head.freshness;
   const lag = head.report_lag;
   const refused = head.refused_files;
-  const quiet = fresh.stale || lag.lagging || refused.items.length > 0 || head.odometer_silent.cars.length > 0;
+  const rejected = head.rejected_rows;
+  const quiet =
+    fresh.stale ||
+    lag.lagging ||
+    refused.items.length > 0 ||
+    rejected.items.length > 0 ||
+    head.odometer_silent.cars.length > 0;
   const asOf = lag.lagging && lag.rebuilt_at ? lag.rebuilt_at.slice(0, 10) : fresh.stale ? fresh.latest_data_day : null;
   if (report.week_start === null) {
     return (
       <div className="report">
         {lag.lagging && <LagNotice lag={lag} />}
         {refused.items.length > 0 && <RefusedNotice refused={refused} />}
+        {rejected.items.length > 0 && <RejectedRowsNotice rejected={rejected} />}
+        {head.after_retirement.text && <p className="note silent">{head.after_retirement.text}</p>}
         {head.odometer_silent.text && <p className="note silent">{head.odometer_silent.text}</p>}
         {fresh.stale && <StaleNotice freshness={fresh} />}
         <IgnoredLine freshness={fresh} />
@@ -547,6 +571,8 @@ export default function Report({
       <div className="report">
         {lag.lagging && <LagNotice lag={lag} />}
         {refused.items.length > 0 && <RefusedNotice refused={refused} />}
+        {rejected.items.length > 0 && <RejectedRowsNotice rejected={rejected} />}
+        {head.after_retirement.text && <p className="note silent">{head.after_retirement.text}</p>}
         {head.odometer_silent.text && <p className="note silent">{head.odometer_silent.text}</p>}
         {fresh.stale && <StaleNotice freshness={fresh} />}
         <IgnoredLine freshness={fresh} />
@@ -977,6 +1003,19 @@ export default function Report({
         {report.checks.device_overlap.cars.map((c) => (
           <DeviceOverlapRow key={`${c.vehicle_id}-${c.source}-${c.device_a}-${c.device_b}`} row={c} token={token} reload={reload} />
         ))}
+        <h3>Dated after retirement</h3>
+        {report.checks.after_retirement.cars.length === 0 && <p className="note">No cars.</p>}
+        {report.checks.after_retirement.cars.map((c) => (
+          <AfterRetirementRow key={c.vehicle_id} row={c} token={token} reload={reload} />
+        ))}
+        <h3>Fills on registrations not in your fleet</h3>
+        {report.checks.unknown_plates.items.length === 0 && <p className="note">No registrations.</p>}
+        {report.checks.unknown_plates.items.some((p) => p.state === "open" || p.reopened) && (
+          <p className="note">If the fleet is full, "Not ours" is the way out; retire a car to add another.</p>
+        )}
+        {report.checks.unknown_plates.items.map((p) => (
+          <UnknownPlateRow key={p.id} row={p} token={token} reload={reload} />
+        ))}
         <h3>Rows that differ from stored figures</h3>
         {report.checks.row_conflicts.items.length === 0 && <p className="note">No rows differ.</p>}
         {report.checks.row_conflicts.items.map((c) => (
@@ -1020,6 +1059,20 @@ export default function Report({
             {u.numbers_text ? `. Numbers read: ${u.numbers_text}` : ""}
             {u.fills_text ? `. Fills read: ${u.fills_text}` : ""}
             {u.conflicts_text ? `. ${u.conflicts_text}` : ""}
+            {u.rejections && u.rejections.rows > 0 && (
+              <>
+                {" "}
+                {u.rejections.text}
+                {u.rejections.groups.map((g) => (
+                  <span key={`${g.code}-${g.vehicle_id ?? g.plate}`} className="note">
+                    {" "}
+                    ({g.registration ?? g.plate ?? "no plate"}, line {g.first_line}
+                    {g.first_day ? `, ${g.first_day} to ${g.last_day}` : ""})
+                  </span>
+                ))}
+                {u.rejections.more_groups > 0 && <span className="note"> and {u.rejections.more_groups} more groups</span>}
+              </>
+            )}
           </p>
         ))}
         <h3>Odometer looks like a trip meter</h3>

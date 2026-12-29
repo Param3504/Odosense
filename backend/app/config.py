@@ -92,6 +92,8 @@ class Settings:
     odometer_silent_days: float = 14
     device_overlap_share: float = 0.5
     device_overlap_min_trips: float = 3
+    reject_line_count: float = 5
+    reject_line_share: float = 0.05
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -183,6 +185,8 @@ SETTING_RANGES = {
     "odometer_silent_days": (3, 90, True),
     "device_overlap_share": (0.1, 1.0, False),
     "device_overlap_min_trips": (1, 50, True),
+    "reject_line_count": (1, 1000, True),
+    "reject_line_share": (0.01, 1.0, False),
 }
 
 READ_ONLY_KEYS = ("max_vehicles",)
@@ -248,6 +252,8 @@ LOOSENING = {
             "odometer_silent_days",
             "device_overlap_share",
             "device_overlap_min_trips",
+            "reject_line_count",
+            "reject_line_share",
         )
     },
     "fleet_notice_share": "down",

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     EnergyEvent,
+    EnergyEventFieldReview,
     EnergyEventFullReview,
     EnergyEventOdometerReview,
     EnergyEventReview,
@@ -28,7 +29,7 @@ from app.timeutil import now_ist
 
 LISTED_LIMIT = 20
 DECIDED_STATES = ("kept", "used", "reversed")
-APPLICABLE_FIELDS = ("quantity", "is_full", "odometer_km")
+FIELD_REVIEWED = ("unit", "measure_point", "amount", "charge_level_pct")
 LABELS = {
     "reading_km": ("reading", "km"),
     "distance_km": ("distance", "km"),
@@ -165,17 +166,32 @@ def _days(conflict, subject):
     return [subject.occurred_at.date()]
 
 
+def _unit_side(values: dict, quantity, unit) -> str:
+    rest = {k: v for k, v in values.items() if k not in ("quantity", "unit")}
+    head = f"{plain(values.get('quantity', quantity))} {values['unit']}"
+    return head if not rest else f"{head}, {phrase(rest, unit)}"
+
+
 def _text(conflict, subject, uploaded_on, registration):
     when = _when(conflict, subject).isoformat()
     unit = conflict.unit
     labelled = len(conflict.uploaded) > 1
-    text = (
-        f"{registration}: the file of {uploaded_on} has {phrase(conflict.uploaded, unit)} for {when}; "
-        f"the stored {'figures are' if labelled else 'figure is'} {phrase(conflict.stored, unit, labelled)}."
-    )
+    if conflict.kind == "fill" and "unit" in conflict.uploaded:
+        text = (
+            f"{registration}: the file of {uploaded_on} has "
+            f"{_unit_side(conflict.uploaded, subject.quantity, conflict.uploaded['unit'])} for {when}; "
+            f"the stored figure is {_unit_side(conflict.stored, subject.quantity, conflict.stored['unit'])}."
+        )
+    else:
+        text = (
+            f"{registration}: the file of {uploaded_on} has {phrase(conflict.uploaded, unit)} for {when}; "
+            f"the stored {'figures are' if labelled else 'figure is'} {phrase(conflict.stored, unit, labelled)}."
+        )
     on = conflict.decided_at.date().isoformat() if conflict.decided_at else None
     if conflict.state == "open":
         text += " The stored figure is still used."
+        if conflict.kind == "fill" and conflict.actionable:
+            text += " Use the uploaded figure to correct the stored fill, or Keep the stored figure."
     elif conflict.state == "kept":
         text += f" You kept the stored figure on {on}."
     elif conflict.state == "used":
@@ -302,6 +318,15 @@ def _write_reviews(session, owner_id, conflict, subject, figures, status, note, 
             row = _upsert(session, EnergyEventFullReview, owner_id, conflict, subject.id, EnergyEventFullReview.energy_event_id)
             row.energy_event_id = subject.id
             row.is_full = figures["is_full"]
+            row.note = note
+            row.decided_at = now
+        named = [name for name in FIELD_REVIEWED if name in figures]
+        if named:
+            row = _upsert(session, EnergyEventFieldReview, owner_id, conflict, subject.id, EnergyEventFieldReview.energy_event_id)
+            row.energy_event_id = subject.id
+            for name in named:
+                setattr(row, name, figures[name])
+            row.fields = sorted(set(row.fields or []) | set(named))
             row.note = note
             row.decided_at = now
         if "odometer_km" in figures:
@@ -462,6 +487,8 @@ def use(session, owner, conflict_id, note):
         f"Used the uploaded figure ({phrase(conflict.uploaded, conflict.unit)}) instead of the stored "
         f"figure ({phrase(conflict.stored, conflict.unit)}) for {_when(conflict, subject).isoformat()}"
     )
+    if conflict.kind == "fill" and set(conflict.uploaded) == {"amount"}:
+        head += "; amount is not read by any rule"
     return _decide(
         session, owner, conflict, "used", note, conflict.uploaded, "corrected", head, conflict.stored, conflict.uploaded
     )

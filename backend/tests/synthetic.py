@@ -1134,6 +1134,21 @@ def render(result):
         "(owner question 10). The counted and not-counted product lists proposed in the design are unverified and "
         "have no data behind them.",
         "",
+        "## Rows rejected one by one (EC-099)",
+        "",
+        "Not scored. Rows refused one at a time are recorded with their car or plate, quantity, km and date, and an "
+        "upload whose open rejected rows reach reject_line_count (default 5) or reject_line_share (default 0.05) of "
+        "its rows is named on the headline. Both defaults are unverified placeholders with no data behind them. A "
+        "record clears only when a later file carries a row with the same key and it is stored, found a duplicate "
+        "or found a conflict; a row fixed under another plate or time stays open.",
+        "",
+        "## Wall and battery energy in one window (EC-101)",
+        "",
+        "Not scored. A window with both wall and battery fills is judged in battery terms, and the whole assumed "
+        "wall loss is counted as uncertain: the 0.12 in ev_wall_loss is a guess with no data behind it, so no "
+        "narrower band is claimed. A window with a mixed point is never used for the car's own efficiency history "
+        "and a gap inside the loss is shown as uncertain, not as a flag.",
+        "",
         "## What these numbers do not say",
         "",
         "They do not say that any default is right, that any placeholder is close to a real value, or that a rule "

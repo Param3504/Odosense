@@ -1,6 +1,6 @@
 from datetime import date
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.engine.duplicates import LEFT_OUT
@@ -14,6 +14,7 @@ from app.models import (
     RegistrationMatch,
     RowConflict,
     TripResult,
+    UnknownPlate,
     Upload,
 )
 
@@ -52,6 +53,17 @@ STANDING = (
         (EnergyEventResult.odometer_state == "conflict",),
     ),
     ("conflict", RowConflict, RowConflict.id, (RowConflict.state == "open",)),
+    (
+        "plate",
+        UnknownPlate,
+        UnknownPlate.id,
+        (
+            or_(
+                UnknownPlate.state == "open",
+                and_(UnknownPlate.state == "ignored", UnknownPlate.reopened.is_(True)),
+            ),
+        ),
+    ),
 )
 
 
@@ -149,6 +161,7 @@ def add_waiting(session: Session, owner_id: int, checks: dict, as_of: date) -> N
         ("fill_inside_trip", "fill_time", "event_id", lambda r: None),
         ("event_odometer", "fill_odometer", "event_id", lambda r: None),
         ("row_conflicts", "conflict", "id", lambda r: None),
+        ("unknown_plates", "plate", "id", lambda r: None),
     ):
         for row in _rows(checks, key):
             first = seen.get((kind, row[subject]))

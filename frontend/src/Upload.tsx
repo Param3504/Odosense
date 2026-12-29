@@ -37,6 +37,15 @@ function Result({ body }: { body: UploadResponse }) {
             .join("; ")}
         </p>
       )}
+      {body.rejections && body.rejections.rows > 0 && (
+        <p className="note">
+          {body.rejections.text}{" "}
+          {body.rejections.groups
+            .map((g) => [g.registration ?? g.plate, g.first_day && `${g.first_day} to ${g.last_day}`].filter(Boolean).join(", "))
+            .filter((t) => t !== "")
+            .join("; ")}
+        </p>
+      )}
       {body.conflict_message && <p className="note">{body.conflict_message}</p>}
       {body.fills_read?.message && <p className="note">{body.fills_read.message}</p>}
       {(body.car_refusals ?? []).map((c) => (

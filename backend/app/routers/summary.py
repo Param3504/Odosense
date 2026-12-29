@@ -10,6 +10,7 @@ from app.config import load_settings
 from app.db import get_session
 from app.engine.distance import WITHIN_ROUNDING, is_compared
 from app.engine.duplicates import LEFT_OUT
+from app.engine.explain import mixed_label
 from app.engine.money import price_in_force
 from app.freshness import counted, latest_counted
 from app.models import (
@@ -36,7 +37,7 @@ from app.routers.fleet import (
     _registration_matches_held,
     _report_lag,
 )
-from app.services import conflicts, decisions, devices, export, silence, refusals, settings_log, units
+from app.services import conflicts, decisions, devices, export, silence, refusals, rejections, settings_log, units
 from app.services.checked import checked_times, energy_status_message, open_checked_flags, since_check_row
 from app.services.holds import add_conflict_waiting, add_waiting, not_fully_checked, not_fully_checked_text
 from app.services.peers import peers_for_owner
@@ -133,6 +134,7 @@ def _unchecked_ids(session: Session, owner: Owner, age_days: int, as_of: date, s
         "event_odometer": [],
         "registration_matches_held": _registration_matches_held(session, owner),
         "row_conflicts": conflicts.block(session, owner, vehicles),
+        "unknown_plates": {"items": []},
         "odometer_silent": silence.block(session, owner.id, vehicles, as_of, silent_days),
     }
     add_waiting(session, owner.id, checks, now_ist().date())
@@ -352,6 +354,9 @@ def _window_row(w):
         "state": w.state,
         "reason": w.reason,
         "is_estimate": w.is_estimate,
+        "parts": w.parts,
+        "loss_uncertainty_qty": w.loss_uncertainty_qty,
+        "label": mixed_label(w.parts) if w.parts else None,
     }
 
 
@@ -825,6 +830,11 @@ def build_summary(session: Session, owner: Owner, period, start, end):
     add_conflict_waiting(session, owner.id, conflict_block, date.fromisoformat(freshness["as_of"]))
     for vehicle_id, text in conflicts.car_lines(conflict_block["items"]).items():
         unit_lines.setdefault(vehicle_id, []).append(text)
+    rejected_open = rejections.open_by_car(session, owner.id)
+    for vehicle_id, entry in rejected_open.items():
+        unit_lines.setdefault(vehicle_id, []).append(entry["text"])
+    for car in cars:
+        car["rejected_open"] = rejected_open.get(car["vehicle_id"])
     for car in cars:
         car["caveat_lines"] = _caveat_lines(
             car,
@@ -832,7 +842,7 @@ def build_summary(session: Session, owner: Owner, period, start, end):
             hold_age_days,
             freshness["rhythm"],
             settings_lines,
-            unit_lines.get(car["vehicle_id"], ()),
+            [*unit_lines.get(car["vehicle_id"], ()), *dict.fromkeys(w["label"] for w in car["windows"] if w["label"])],
         )
     base["cars"] = cars
     base["totals"] = {

@@ -80,6 +80,11 @@ class Rejection:
     reason: str
     code: str | None = None
     says: str | None = None
+    reason_code: str = "other"
+
+    def __post_init__(self):
+        if self.reason_code == "other" and self.code is not None:
+            self.reason_code = self.code
 
 
 @dataclass
@@ -141,18 +146,18 @@ def parse_row(kind: str, row: dict, context: ParseContext):
 def _vehicle_row(row, context):
     registration = _text(row, "registration")
     if registration is None:
-        return Rejection("registration is missing")
+        return Rejection("registration is missing", reason_code="bad_value")
     model = _text(row, "model")
     if model is None:
-        return Rejection("model is missing")
+        return Rejection("model is missing", reason_code="bad_value")
     energy_type = (_text(row, "energy_type") or "").lower()
     if energy_type not in ENERGY_TYPES:
         return Rejection(f"energy_type must be one of {', '.join(ENERGY_TYPES)}")
     baseline, error = _number(row, "baseline_efficiency")
     if error:
-        return Rejection(error)
+        return Rejection(error, reason_code="bad_value")
     if baseline <= 0:
-        return Rejection("baseline_efficiency must be above 0")
+        return Rejection("baseline_efficiency must be above 0", reason_code="bad_value")
     unit = _text(row, "efficiency_unit")
     allowed = EFFICIENCY_UNITS_FOR_TYPE[energy_type]
     if unit not in allowed:
@@ -163,18 +168,18 @@ def _vehicle_row(row, context):
     if _text(row, "odometer_max_km") is not None:
         capacity, error = _number(row, "odometer_max_km")
         if error:
-            return Rejection(error)
+            return Rejection(error, reason_code="bad_value")
         if capacity <= 0:
-            return Rejection("odometer_max_km must be above 0")
+            return Rejection("odometer_max_km must be above 0", reason_code="bad_value")
     tank = None
     if _text(row, "capacity") is not None:
         tank, error = _number(row, "capacity")
         if error:
-            return Rejection(error)
+            return Rejection(error, reason_code="bad_value")
         if tank <= 0:
-            return Rejection("capacity must be above 0")
+            return Rejection("capacity must be above 0", reason_code="bad_value")
         if energy_type == "hybrid":
-            return Rejection("capacity is not accepted for a hybrid car")
+            return Rejection("capacity is not accepted for a hybrid car", reason_code="bad_value")
     return {
         "registration": registration,
         "model": model,
@@ -184,6 +189,11 @@ def _vehicle_row(row, context):
         "odometer_max_km": capacity,
         "capacity_qty": tank,
     }
+
+
+def _vehicle_rejection(error):
+    code = "unknown_registration" if error.startswith("unknown registration") else "other"
+    return Rejection(error, reason_code=code)
 
 
 def _vehicle_for(row, context):
@@ -199,15 +209,15 @@ def _vehicle_for(row, context):
 def _odometer_row(row, context):
     vehicle, error = _vehicle_for(row, context)
     if error:
-        return Rejection(error)
+        return _vehicle_rejection(error)
     recorded_at, error = _time(row, "recorded_at")
     if error:
-        return Rejection(error)
+        return Rejection(error, reason_code="bad_value")
     reading, error = _number(row, "reading_km")
     if error:
-        return Rejection(error)
+        return Rejection(error, reason_code="bad_value")
     if reading < 0:
-        return Rejection("reading_km must be at least 0")
+        return Rejection("reading_km must be at least 0", reason_code="bad_value")
     return {
         "vehicle": vehicle,
         "recorded_at": recorded_at,
@@ -220,25 +230,25 @@ def _odometer_row(row, context):
 def _trip_row(row, context):
     vehicle, error = _vehicle_for(row, context)
     if error:
-        return Rejection(error)
+        return _vehicle_rejection(error)
     started_at, error = _time(row, "started_at")
     if error:
-        return Rejection(error)
+        return Rejection(error, reason_code="bad_value")
     ended_at, error = _time(row, "ended_at")
     if error:
-        return Rejection(error)
+        return Rejection(error, reason_code="bad_value")
     if ended_at <= started_at:
-        return Rejection("ended_at before started_at")
+        return Rejection("ended_at before started_at", reason_code="bad_value")
     distance, error = _number(row, "distance_km")
     if error:
-        return Rejection(error)
+        return Rejection(error, reason_code="bad_value")
     if distance < 0:
-        return Rejection("distance_km must be at least 0")
+        return Rejection("distance_km must be at least 0", reason_code="bad_value")
     source = _text(row, "source")
     if source is None:
-        return Rejection("source is missing")
+        return Rejection("source is missing", reason_code="bad_value")
     if source not in context.sources:
-        return Rejection(f"unknown source {source}")
+        return Rejection(f"unknown source {source}", reason_code="unknown_source")
     return {
         "vehicle": vehicle,
         "started_at": started_at,
@@ -268,13 +278,13 @@ STATUS_MESSAGE = (
 def _energy_row(row, context):
     vehicle, error = _vehicle_for(row, context)
     if error:
-        return Rejection(error)
+        return _vehicle_rejection(error)
     occurred_at, error = _time(row, "occurred_at")
     if error:
-        return Rejection(error)
+        return Rejection(error, reason_code="bad_value")
     event_type = (_text(row, "event_type") or "").lower()
     if event_type not in ("refuel", "charge"):
-        return Rejection("event_type must be refuel or charge")
+        return Rejection("event_type must be refuel or charge", reason_code="bad_value")
     energy_type = (_text(row, "energy_type") or "").lower() or None
     type_stated = energy_type is not None
     era_type = _era_type(vehicle, context, occurred_at)
@@ -312,10 +322,10 @@ def _energy_row(row, context):
             return Rejection(STATUS_MESSAGE)
     quantity, error = _number(row, "quantity")
     if error:
-        return Rejection(error)
+        return Rejection(error, reason_code="bad_value")
     if status in STATUS_NOT_COUNTED:
         if quantity < 0:
-            return Rejection("quantity must be 0 or more")
+            return Rejection("quantity must be 0 or more", reason_code="bad_value")
     elif quantity <= 0:
         return Rejection(
             "quantity must be above 0; send a cancelled or refunded transaction as a row "
@@ -331,35 +341,35 @@ def _energy_row(row, context):
         )
     is_full, error = _flag(_text(row, "is_full"))
     if error:
-        return Rejection(error)
+        return Rejection(error, reason_code="bad_value")
     is_full_stated = None if _text(row, "is_full") is None else is_full
     measure_point = (_text(row, "measure_point") or "").lower() or None
     if measure_point is not None:
         if energy_type != "ev":
             return Rejection("measure_point applies to ev only")
         if measure_point not in ("wall", "battery"):
-            return Rejection("measure_point must be wall or battery")
+            return Rejection("measure_point must be wall or battery", reason_code="bad_value")
     amount = None
     if _text(row, "amount") is not None:
         amount, error = _number(row, "amount")
         if error:
-            return Rejection(error)
+            return Rejection(error, reason_code="bad_value")
     odometer_km = None
     if _text(row, "odometer_km") is not None:
         odometer_km, error = _number(row, "odometer_km")
         if error:
-            return Rejection(error)
+            return Rejection(error, reason_code="bad_value")
         if odometer_km < 0:
-            return Rejection("odometer_km must be at least 0")
+            return Rejection("odometer_km must be at least 0", reason_code="bad_value")
     charge_level_pct = None
     if _text(row, "charge_level") is not None:
         if energy_type != "ev":
             return Rejection("charge_level applies to ev only")
         charge_level_pct, error = _number(row, "charge_level")
         if error:
-            return Rejection(error)
+            return Rejection(error, reason_code="bad_value")
         if charge_level_pct < 0 or charge_level_pct > 100:
-            return Rejection("charge_level must be from 0 to 100")
+            return Rejection("charge_level must be from 0 to 100", reason_code="bad_value")
     return {
         "vehicle": vehicle,
         "occurred_at": occurred_at,
@@ -383,32 +393,32 @@ def _energy_row(row, context):
 def _device_seen_row(row, context):
     vehicle, error = _vehicle_for(row, context)
     if error:
-        return Rejection(error)
+        return _vehicle_rejection(error)
     serial = _text(row, "device_serial")
     if serial is None:
-        return Rejection("device_serial is missing")
+        return Rejection("device_serial is missing", reason_code="bad_value")
     raw = _text(row, "seen_on")
     if raw is None:
-        return Rejection("seen_on is missing")
+        return Rejection("seen_on is missing", reason_code="bad_value")
     if not DATE_SHAPE.fullmatch(raw):
-        return Rejection("seen_on is not in the accepted format")
+        return Rejection("seen_on is not in the accepted format", reason_code="bad_value")
     try:
         seen_on = date.fromisoformat(raw)
     except ValueError:
-        return Rejection("seen_on is not an ISO 8601 date")
+        return Rejection("seen_on is not an ISO 8601 date", reason_code="bad_value")
     return {"vehicle": vehicle, "device_serial": serial, "seen_on": seen_on}
 
 
 def _vehicle_event_row(row, context):
     vehicle, error = _vehicle_for(row, context)
     if error:
-        return Rejection(error)
+        return _vehicle_rejection(error)
     kind = (_text(row, "kind") or "").lower()
     if kind not in EVENT_KINDS:
         return Rejection(f"kind must be one of {', '.join(EVENT_KINDS)}")
     effective_at, error = _time(row, "effective_at")
     if error:
-        return Rejection(error)
+        return Rejection(error, reason_code="bad_value")
     serial = _text(row, "device_serial")
     if kind == "tracker_swap" and serial is None:
         return Rejection("device_serial is required for tracker_swap")
@@ -418,12 +428,12 @@ def _vehicle_event_row(row, context):
             return Rejection("energy_type_change does not apply to a hybrid vehicle")
         new_type = (_text(row, "new_energy_type") or "").lower()
         if new_type not in UNIT_FOR_ENERGY_TYPE:
-            return Rejection("new_energy_type must be one of petrol, diesel, cng, ev")
+            return Rejection("new_energy_type must be one of petrol, diesel, cng, ev", reason_code="bad_value")
         new_baseline, error = _number(row, "new_baseline_efficiency")
         if error:
-            return Rejection(error)
+            return Rejection(error, reason_code="bad_value")
         if new_baseline <= 0:
-            return Rejection("new_baseline_efficiency must be above 0")
+            return Rejection("new_baseline_efficiency must be above 0", reason_code="bad_value")
         new_unit = _text(row, "new_efficiency_unit")
         if new_unit not in EFFICIENCY_UNITS_FOR_TYPE[new_type]:
             allowed = " or ".join(EFFICIENCY_UNITS_FOR_TYPE[new_type])

@@ -227,7 +227,7 @@ def test_bh6_a_fill_full_flag_and_odometer_conflict_use_their_own_reviews(client
         assert s.scalars(select(EnergyEventFullReview)).one().is_full is False
 
 
-def test_bh6_a_fill_differing_in_amount_is_listed_and_can_only_be_kept(client, auth):
+def test_bh6_a_fill_differing_in_amount_is_listed_and_can_be_used(client, auth):
     fill_scene(client, auth, quantity=40, odometer=1900)
     changed = "registration,occurred_at,event_type,quantity,unit,is_full,odometer_km,amount\n" + (
         f"{PLATE},2026-11-09T13:00:00,refuel,40,litre,true,1900,100\n"
@@ -235,11 +235,9 @@ def test_bh6_a_fill_differing_in_amount_is_listed_and_can_only_be_kept(client, a
     body = post(client, auth, "energy", changed).json()
     assert body["conflicts"] == 1
     row = conflicts_of(client)[0]
-    assert row.actionable is False and set(row.uploaded) == {"amount"}
-    refused = client.post(f"/row-conflicts/{row.id}/use", json={"note": "slip"}, headers=auth)
-    assert refused.status_code == 409
+    assert row.actionable is True and set(row.uploaded) == {"amount"}
     item = listed(client, auth)["items"][0]
-    assert item["actionable"] is False and "cannot be changed from the page" in item["text"]
+    assert item["actionable"] is True and "cannot be changed from the page" not in item["text"]
     assert waiting(client, auth)["row_conflicts"] == 1
     assert client.post(f"/row-conflicts/{row.id}/keep", headers=auth).json()["state"] == "kept"
 
