@@ -826,6 +826,7 @@ WAITING_KINDS = (
     ("car_type_refused", "car_type_refused"),
     ("row_conflicts", "row_conflicts"),
     ("unknown_plates", "unknown_plates"),
+    ("after_retirement", "after_retirement"),
 )
 
 
@@ -1108,6 +1109,8 @@ def _waiting_for_you(checks: dict) -> dict:
             rows = [r for r in rows["items"] if r["state"] == "open"]
         if key == "unknown_plates":
             rows = [r for r in rows["items"] if r["state"] == "open" or r["reopened"]]
+        if key == "after_retirement":
+            rows = rows["cars"]
         if key == "fill_inside_trip":
             rows = [r for r in rows if r["state"] == "noted"]
         if key == "odometer_steps":

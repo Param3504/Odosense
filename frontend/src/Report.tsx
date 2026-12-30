@@ -338,6 +338,7 @@ const WAITING_LABELS: Record<string, string> = {
   car_type_refused: "cars whose fills were refused",
   row_conflicts: "rows that differ from stored figures",
   unknown_plates: "registrations that are not cars",
+  after_retirement: "retired cars with rows after their date",
 };
 
 function Reg({ car }: { car: Car }) {
