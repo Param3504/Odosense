@@ -73,6 +73,8 @@ class Settings:
     hold_age_days: float = 14
     dup_fill_hours: float = 6
     dup_fill_share: float = 0.05
+    fill_far_multiple: float = 3.0
+    fill_far_min_fills: float = 5
     resolution_cap_share: float = 0.01
     checked_building_share: float = 0.1
     checked_many_count: float = 3
@@ -166,6 +168,8 @@ SETTING_RANGES = {
     "hold_age_days": (1, 90, True),
     "dup_fill_hours": (1, 48, False),
     "dup_fill_share": (0, 0.5, False),
+    "fill_far_multiple": (1.5, 50, False),
+    "fill_far_min_fills": (3, 50, True),
     "resolution_cap_share": (0, 0.05, False),
     "checked_building_share": (0, 1, False),
     "checked_many_count": (2, 20, True),
@@ -254,6 +258,8 @@ LOOSENING = {
             "device_overlap_min_trips",
             "reject_line_count",
             "reject_line_share",
+            "fill_far_multiple",
+            "fill_far_min_fills",
         )
     },
     "fleet_notice_share": "down",

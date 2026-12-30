@@ -1149,6 +1149,14 @@ def render(result):
         "narrower band is claimed. A window with a mixed point is never used for the car's own efficiency history "
         "and a gap inside the loss is shown as uncertain, not as a flag.",
         "",
+        "## A fill far above the car's own fills (EC-105)",
+        "",
+        "Not scored. With no capacity recorded, a fill at or above fill_far_multiple (default 3.0) times the largest "
+        "earlier fill of the same car and energy unit is held out of the energy check once the car has "
+        "fill_far_min_fills (default 5) earlier fills that count. Both defaults are unverified placeholders with no "
+        "data behind them. The hold raises no flag; the owner keeps the fill as entered or enters the right "
+        "quantity, and the largest earlier fill is shown only as a lower bound for the tank size, never recorded.",
+        "",
         "## What these numbers do not say",
         "",
         "They do not say that any default is right, that any placeholder is close to a real value, or that a rule "

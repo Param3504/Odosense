@@ -707,7 +707,7 @@ def _held_flags(results, latest_day):
     for result in results:
         if not result.held or latest_day is None:
             continue
-        if getattr(result, "held_reason", None) in DUPLICATE_REASONS:
+        if getattr(result, "held_reason", None) in DUPLICATE_REASONS + ("far_above_own_fills",):
             continue
         day = result.occurred_at.date()
         flags.append(

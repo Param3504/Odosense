@@ -600,6 +600,18 @@ def _duplicate_of(session: Session, owner: Owner, result: EnergyEventResult):
     }
 
 
+def _far(result: EnergyEventResult):
+    if result.held_reason != "far_above_own_fills":
+        return None
+    return {
+        "multiple": result.far_multiple,
+        "reference_qty": result.far_reference_qty,
+        "earlier_fills": result.far_earlier_fills,
+        "unit": result.unit,
+        "capacity_at_least_qty": result.far_reference_qty,
+    }
+
+
 def _fills_held(session: Session, owner: Owner, vehicles: list) -> list:
     registrations = {v.id: v.registration for v in vehicles}
     rows = session.execute(
@@ -634,6 +646,7 @@ def _fills_held(session: Session, owner: Owner, vehicles: list) -> list:
             "energy_type": event.energy_type,
             "reason": result.held_reason,
             "capacity_qty": result.capacity_effective_qty,
+            "far": _far(result),
             "source": event.source,
             "duplicate_of": _duplicate_of(session, owner, result),
         }

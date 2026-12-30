@@ -167,6 +167,9 @@ class _Walk:
         return None, low, high
 
 
+FAR_ABOVE = "far_above_own_fills"
+
+
 def _clusters(events, settings):
     limit = settings.energy_dup_minutes * 60
     groups = []
@@ -202,11 +205,24 @@ def _classify_events(events, reviews, vehicle, settings, eras):
     streams = {}
     for event in sorted(events, key=lambda e: (e.occurred_at, e.id)):
         streams.setdefault(event.energy_type, []).append(event)
+    far_multiple = settings.fill_far_multiple
+    far_min = int(settings.fill_far_min_fills)
     for stream in streams.values():
+        earlier = []
         for cluster in _clusters(stream, settings):
             effective = _effective_capacity(vehicle, cluster, settings, eras)
             real = [e for e in cluster if e.id not in duplicates and e.id not in left_out]
-            over = effective is not None and sum(quantity[e.id] for e in real) > effective
+            total = sum(quantity[e.id] for e in real)
+            over = effective is not None and total > effective
+            far = None
+            if effective is None and real and len(earlier) >= far_min:
+                confirmed_any = any(
+                    by_event.get(e.id) is not None and by_event[e.id].status == "confirmed" for e in real
+                )
+                reference = max(earlier)
+                if not confirmed_any and reference > 0 and total >= far_multiple * reference:
+                    far = (total / reference, reference, len(earlier))
+            cluster_held = False
             for event in cluster:
                 review = by_event.get(event.id)
                 confirmed = review is not None and review.status == "confirmed"
@@ -216,16 +232,25 @@ def _classify_events(events, reviews, vehicle, settings, eras):
                     reason = POSSIBLE_DUPLICATE
                 elif over and not confirmed:
                     reason = "over_capacity" if len(real) == 1 else "cluster_over_capacity"
+                elif far is not None:
+                    reason = FAR_ABOVE
                 else:
                     reason = None
+                if reason is not None and event.id in {e.id for e in real}:
+                    cluster_held = True
                 info[event.id] = {
                     "held": reason is not None,
                     "held_reason": reason,
                     "duplicate_of_id": duplicates.get(event.id),
                     "capacity_checked": effective is not None,
                     "capacity_effective_qty": _round(effective),
+                    "far_multiple": round(far[0], 1) if reason == FAR_ABOVE else None,
+                    "far_reference_qty": _round(far[1]) if reason == FAR_ABOVE else None,
+                    "far_earlier_fills": far[2] if reason == FAR_ABOVE else None,
                     "reviewed": review.status if review is not None else None,
                 }
+            if real and not cluster_held:
+                earlier.append(total)
     return streams, quantity, info
 
 

@@ -15,7 +15,7 @@ FACTS = (
     ("odometer_max", "odometer_max_km", "odometer maximum"),
     ("resolution", "odometer_resolution_km", "odometer resolution"),
 )
-HELD_REASONS = ("over_capacity", "cluster_over_capacity")
+HELD_REASONS = ("over_capacity", "cluster_over_capacity", "far_above_own_fills")
 FILLS_SHOWN = 20
 
 

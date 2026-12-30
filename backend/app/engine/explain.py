@@ -463,6 +463,7 @@ def implausible_trip_text(row):
 FILL_HELD_REASONS = {
     "over_capacity": "it is more than the car can hold",
     "cluster_over_capacity": "fills close together in time add up to more than the car can hold",
+    "far_above_own_fills": "it is far above the car's own fills",
 }
 
 
@@ -473,6 +474,16 @@ def fill_held_text(row):
             f"A fill of {qty(row['quantity'])} {row['unit']} on {row['occurred_at']} from {row['source']} "
             f"may be the same fill as {qty(other['quantity'])} {other['unit']} on {other['occurred_at']} "
             f"from {other['source']}, so it is held out of the energy check. Keep both or leave this one out."
+        )
+    far = row.get("far")
+    if far is not None and row.get("corrected_quantity") is None:
+        return (
+            f"A fill of {qty(row['quantity'])} {far['unit']} on {row['occurred_at']} is held out of the "
+            f"energy check because it is {far['multiple']:.1f} times the largest earlier fill of this car "
+            f"({qty(far['reference_qty'])} {far['unit']}, of {far['earlier_fills']} earlier fills) and no "
+            "capacity is recorded. Keep it as entered if it is right, or enter the right quantity. If you "
+            f"know the tank size, record it as the car's capacity; it is at least "
+            f"{qty(far['capacity_at_least_qty'])} {far['unit']}. Nothing is recorded for you."
         )
     reason = FILL_HELD_REASONS.get(row["reason"], "it cannot be right")
     capacity = ""

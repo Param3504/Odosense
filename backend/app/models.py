@@ -1,6 +1,18 @@
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -510,6 +522,9 @@ class EnergyEventResult(Base):
     duplicate_of_id: Mapped[int | None] = mapped_column(ForeignKey("energy_events.id"), nullable=True)
     capacity_checked: Mapped[bool] = mapped_column(Boolean, default=False)
     capacity_effective_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    far_multiple: Mapped[float | None] = mapped_column(Float, nullable=True)
+    far_reference_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    far_earlier_fills: Mapped[int | None] = mapped_column(Integer, nullable=True)
     reviewed: Mapped[str | None] = mapped_column(String(12), nullable=True)
     distance_since_previous_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     distance_uncertainty_km: Mapped[float | None] = mapped_column(Float, nullable=True)
