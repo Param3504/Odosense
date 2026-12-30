@@ -56,7 +56,7 @@ from app.models import (
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
 from app.services.rebuild import _owner_latest_day
-from app.services import car_facts, conflicts, devices, silence, corrections, decisions, refusals, registrations, rejections, retirement, settings_log, unknown_plates, units
+from app.services import car_facts, conflicts, devices, silence, corrections, decisions, refusals, registrations, rejection_dismissals, rejections, retirement, settings_log, unknown_plates, units
 from app.services.peers import peers_for_owner
 from app.services.checked import (
     building_rows,
@@ -1328,6 +1328,9 @@ def fleet_report(
             "car_type_refused": _car_type_refused(session, owner, vehicles),
             "row_conflicts": conflicts.block(session, owner, vehicles),
             "unknown_plates": unknown_plates.block(session, owner),
+            "rejection_dismissals": rejection_dismissals.block(
+                session, owner, {v.id: v.registration for v in vehicles}
+            ),
             "after_retirement": {"cars": [], "text": ""},
             "odometer_silent": {"cars": [], "text": ""},
             "device_overlap": devices.block(session, owner.id, vehicles),
@@ -1400,6 +1403,9 @@ def fleet_report(
         session, owner.id, vehicles, today, int(settings.odometer_silent_days)
     )
     base["headline"]["odometer_silent"] = silence.headline(base["checks"]["odometer_silent"])
+    base["checks"]["rejection_dismissals"] = rejection_dismissals.block(
+        session, owner, {v.id: v.registration for v in vehicles}
+    )
     base["checks"]["after_retirement"] = retirement.block(session, owner, vehicles, today)
     base["headline"]["after_retirement"] = retirement.headline(base["checks"]["after_retirement"])
     silent_by_car = {c["vehicle_id"]: c["text"] for c in base["checks"]["odometer_silent"]["cars"]}

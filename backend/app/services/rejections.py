@@ -5,7 +5,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.ingest.parsers import NUMBER_SHAPE, TIME_SHAPE
-from app.models import UnknownPlate, Upload, UploadRejection
+from app.models import RejectionDismissal, UnknownPlate, Upload, UploadRejection
 from app.registration import registration_key
 from app.services.holds import sync_hold_marks
 from app.services.refusals import mostly_rejected
@@ -194,6 +194,7 @@ def write_events(session: Session, owner_id: int, upload_id: int, tally):
                 UploadRejection.kind == kind,
                 UploadRejection.row_key == facts["row_key"],
                 UploadRejection.state == "open",
+                UploadRejection.upload_id != upload_id,
             )
             .values(state="superseded")
         )
@@ -223,6 +224,82 @@ def write_events(session: Session, owner_id: int, upload_id: int, tally):
 
 MAX_GROUPS = 10
 HEADLINE_LIMIT = 5
+
+
+def who_key(row) -> str:
+    if row.vehicle_id is not None:
+        return f"v{row.vehicle_id}"
+    key = registration_key(row.plate or "")
+    return f"p{key}" if key else ""
+
+
+def group_key(row) -> tuple:
+    return (row.kind, row.code, who_key(row))
+
+
+class Coverage:
+    def __init__(self, dismissals, open_rows, covered):
+        self.dismissals = dismissals
+        self.open_rows = open_rows
+        self.covered = covered
+
+    def active(self, key):
+        found = self.dismissals.get(key)
+        return found if found is not None and found.reversed_at is None else None
+
+    def more(self, key) -> int:
+        return sum(1 for r in self.open_rows.get(key, []) if r.id not in self.covered)
+
+    def dismissible(self, key) -> bool:
+        rows = self.open_rows.get(key, [])
+        return bool(rows) and all(r.unknown_plate_id is None for r in rows)
+
+
+def covered_ids(session: Session, owner_id: int, dismissal, rows: list) -> set:
+    known = set()
+    for row in session.scalars(
+        select(UploadRejection).where(
+            UploadRejection.owner_id == owner_id,
+            UploadRejection.kind == dismissal.kind,
+            UploadRejection.code == dismissal.code,
+            UploadRejection.created_at <= dismissal.decided_at,
+        )
+    ):
+        if who_key(row) == dismissal.who_key:
+            known.add(row.row_key)
+    covered = set()
+    unkeyed = {}
+    for row in rows:
+        if row.created_at <= dismissal.decided_at:
+            covered.add(row.id)
+        elif row.occurred_on is not None:
+            if row.row_key in known:
+                covered.add(row.id)
+        else:
+            unkeyed.setdefault(row.upload_id, []).append(row)
+    for upload_rows in unkeyed.values():
+        for row in sorted(upload_rows, key=lambda r: (r.line, r.id))[: dismissal.max_unkeyed_per_upload]:
+            covered.add(row.id)
+    return covered
+
+
+def coverage(session: Session, owner_id: int) -> Coverage:
+    dismissals = {
+        (d.kind, d.code, d.who_key): d
+        for d in session.scalars(select(RejectionDismissal).where(RejectionDismissal.owner_id == owner_id))
+    }
+    open_rows = {}
+    for row in session.scalars(
+        select(UploadRejection)
+        .where(UploadRejection.owner_id == owner_id, UploadRejection.state == "open")
+        .order_by(UploadRejection.id)
+    ):
+        open_rows.setdefault(group_key(row), []).append(row)
+    covered = set()
+    for key, dismissal in dismissals.items():
+        if dismissal.reversed_at is None and key in open_rows:
+            covered |= covered_ids(session, owner_id, dismissal, open_rows[key])
+    return Coverage(dismissals, open_rows, covered)
 
 
 def plain(value) -> str:
@@ -260,6 +337,7 @@ def _groups(rows: list, registrations: dict) -> tuple:
                 "first_day": None,
                 "last_day": None,
                 "kind": row.kind,
+                "who_key": who_key(row),
             },
         )
         group["rows"] += 1
@@ -286,27 +364,55 @@ def _groups(rows: list, registrations: dict) -> tuple:
         group["first_day"] = group["first_day"].isoformat() if group["first_day"] else None
         group["last_day"] = group["last_day"].isoformat() if group["last_day"] else None
         del group["not_read"]
-        del group["kind"]
     return groups[:MAX_GROUPS], max(0, len(groups) - MAX_GROUPS)
 
 
-def upload_block(rows: list, registrations: dict) -> dict:
+def _public(group: dict, cover: Coverage) -> dict:
+    key = (group.pop("kind"), group["code"], group.pop("who_key"))
+    active = cover.active(key)
+    dismissal = None
+    if active is not None:
+        dismissal = {
+            "id": active.id,
+            "on": active.decided_at.date().isoformat(),
+            "note": active.note,
+            "more": cover.more(key),
+        }
+    dismiss = None
+    if cover.dismissible(key):
+        dismiss = {
+            "kind": key[0],
+            "code": key[1],
+            "vehicle_id": group["vehicle_id"],
+            "plate_key": registration_key(group["plate"] or "") if group["vehicle_id"] is None else None,
+            "rows": len(cover.open_rows[key]),
+        }
+    group["dismissal"] = dismissal
+    group["dismiss"] = dismiss
+    return group
+
+
+def upload_block(rows: list, registrations: dict, cover: Coverage) -> dict:
     groups, more = _groups(rows, registrations)
     open_rows = sum(1 for r in rows if r.state == "open")
+    dismissed = sum(1 for r in rows if r.id in cover.covered)
     text = " ".join(g["text"] for g in groups)
     if rows:
-        text = f"{text} {open_rows} still not loaded."
+        text = f"{text} {open_rows} still not loaded"
+        text += f" ({dismissed} dismissed)." if dismissed else "."
     return {
         "rows": len(rows),
         "open": open_rows,
         "cleared": sum(1 for r in rows if r.state == "cleared"),
-        "groups": groups,
+        "dismissed": dismissed,
+        "groups": [_public(g, cover) for g in groups],
         "more_groups": more,
         "text": text,
     }
 
 
 def blocks_for(session: Session, owner_id: int, upload_ids: list, registrations: dict) -> dict:
+    cover = coverage(session, owner_id)
     by_upload = {upload_id: [] for upload_id in upload_ids}
     if upload_ids:
         for row in session.scalars(
@@ -315,7 +421,7 @@ def blocks_for(session: Session, owner_id: int, upload_ids: list, registrations:
             .order_by(UploadRejection.id)
         ):
             by_upload[row.upload_id].append(row)
-    return {upload_id: upload_block(rows, registrations) for upload_id, rows in by_upload.items()}
+    return {upload_id: upload_block(rows, registrations, cover) for upload_id, rows in by_upload.items()}
 
 
 def headline_block(session: Session, owner_id: int, settings, registrations: dict) -> dict:
@@ -335,11 +441,14 @@ def headline_block(session: Session, owner_id: int, settings, registrations: dic
         ):
             if row.created_at <= ignored[row.unknown_plate_id]:
                 known[row.unknown_plate_id].add(row.row_key)
+    cover = coverage(session, owner_id)
     open_rows = {}
     for row in session.scalars(
         select(UploadRejection).where(UploadRejection.owner_id == owner_id, UploadRejection.state == "open")
     ):
         if row.unknown_plate_id in ignored and row.row_key in known[row.unknown_plate_id]:
+            continue
+        if row.id in cover.covered:
             continue
         open_rows.setdefault(row.upload_id, []).append(row)
     items = []
@@ -354,7 +463,14 @@ def headline_block(session: Session, owner_id: int, settings, registrations: dic
         for group in groups:
             who = group["registration"] or group["plate"]
             rest = group["text"].rstrip(".").replace(f"{group['rows']} rows rejected: ", "")
-            described.append(f"{group['rows']} rows, {rest}" + (f" ({who})" if who else ""))
+            line = f"{group['rows']} rows, {rest}" + (f" ({who})" if who else "")
+            dismissed = cover.active((group["kind"], group["code"], group["who_key"]))
+            if dismissed is not None:
+                line += (
+                    f" ({group['rows']} more rows since you dismissed this on "
+                    f"{dismissed.decided_at.date().isoformat()})"
+                )
+            described.append(line)
         text = (
             f"The {upload.kind} file {upload.filename} of {upload.uploaded_at.date().isoformat()} had "
             f"{len(rows)} of {upload.rows_total} rows rejected and not loaded: {'; '.join(described)}."
@@ -376,6 +492,7 @@ def headline_block(session: Session, owner_id: int, settings, registrations: dic
 
 
 def open_by_car(session: Session, owner_id: int) -> dict:
+    cover = coverage(session, owner_id)
     found = {}
     for row in session.scalars(
         select(UploadRejection)
@@ -386,6 +503,8 @@ def open_by_car(session: Session, owner_id: int) -> dict:
         )
         .order_by(UploadRejection.id)
     ):
+        if row.id in cover.covered:
+            continue
         found.setdefault(row.vehicle_id, []).append(row)
     out = {}
     for vehicle_id, rows in found.items():

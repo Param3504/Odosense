@@ -56,6 +56,8 @@ DECISION_ENDPOINTS = {
     ("POST", "/unknown-plates/{plate_id}/add-car"): ("unknown_plate_decided",),
     ("POST", "/unknown-plates/{plate_id}/ignore"): ("unknown_plate_decided",),
     ("POST", "/unknown-plates/{plate_id}/reverse"): ("unknown_plate_decided",),
+    ("POST", "/upload-rejections/dismiss"): ("rejections_dismissed",),
+    ("POST", "/upload-rejections/dismissals/{dismissal_id}/reverse"): ("rejections_dismissed",),
     ("POST", "/odometer-readings/{reading_id}/reset"): ("odometer_reset_recorded",),
     ("DELETE", "/odometer-readings/{reading_id}/reset"): ("odometer_reset_removed",),
 }
@@ -129,6 +131,8 @@ def decision_text(entry) -> str:
     e = entry.effect or {}
     kind, choice = entry.kind, entry.choice
     when = entry.item_date.isoformat() if entry.item_date else None
+    if kind == "rejections_dismissed" and choice == "dismissed":
+        return f"{e['text']}: {entry.note}"
     if kind == "trip_review":
         if choice == "excluded":
             body = f"Left out {_num(e['distance_km'])} km of trips on {when} ({_times(e)})."
@@ -218,6 +222,7 @@ def decision_text(entry) -> str:
         "row_conflict_decided",
         "primary_device",
         "unknown_plate_decided",
+        "rejections_dismissed",
         "retirement_reopened",
         "retirement_ignored",
     ):

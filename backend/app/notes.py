@@ -295,9 +295,9 @@ NOTE_REGISTER = (
     {
         "kind": "upload_rejections",
         "edge_case": "EC-099",
-        "checks_key": None,
+        "checks_key": "rejection_dismissals",
         "section": "Recent uploads and the headline",
-        "action": "fix the rows and upload the file again",
+        "action": "fix the rows and upload the file again, or dismiss with a note",
     },
     {
         "kind": "unknown_plate",

@@ -8,6 +8,7 @@ import {
   AfterRetirementRow,
   AllDifferentCars,
   CheckedControl,
+  DismissGroup,
   EventOdometerRow,
   FillHeldRow,
   FillTimeRow,
@@ -17,6 +18,7 @@ import {
   ImplausibleTripRow,
   OdometerStepRow,
   RegistrationMatchRow,
+  RejectionDismissalRow,
   ReportedCancelledRow,
   UnknownPlateRow,
 } from "./Notes";
@@ -1075,6 +1077,23 @@ export default function Report({
               </>
             )}
           </p>
+        ))}
+        {report.checks.recent_uploads.map(
+          (u) =>
+            u.rejections &&
+            u.rejections.groups.map((g) => (
+              <DismissGroup
+                key={`d${u.upload_id}-${g.code}-${g.vehicle_id ?? g.plate}`}
+                group={g}
+                token={token}
+                reload={reload}
+              />
+            )),
+        )}
+        <h3>Rejected rows dismissed with a note</h3>
+        {report.checks.rejection_dismissals.items.length === 0 && <p className="note">None dismissed.</p>}
+        {report.checks.rejection_dismissals.items.map((d) => (
+          <RejectionDismissalRow key={d.id} row={d} token={token} reload={reload} />
         ))}
         <h3>Odometer looks like a trip meter</h3>
         {report.checks.odometer_trip_meter.length === 0 && <p className="note">No notes.</p>}

@@ -119,12 +119,15 @@ export type RejectionGroup = {
   first_day: string | null;
   last_day: string | null;
   text: string;
+  dismissal: { id: number; on: string; note: string; more: number } | null;
+  dismiss: { kind: string; code: string; vehicle_id: number | null; plate_key: string | null; rows: number } | null;
 };
 
 export type Rejections = {
   rows: number;
   open: number;
   cleared: number;
+  dismissed: number;
   groups: RejectionGroup[];
   more_groups: number;
   text: string;
@@ -600,6 +603,23 @@ export type UnknownPlateItem = {
   text: string;
 };
 
+export type RejectionDismissalItem = {
+  id: number;
+  kind: string;
+  code: string;
+  label: string;
+  registration: string | null;
+  plate: string | null;
+  rows: number;
+  quantity: Record<string, number>;
+  km: number | null;
+  note: string;
+  on: string;
+  more_since: number | null;
+  reversed_on: string | null;
+  text: string;
+};
+
 export type AfterRetirementCar = {
   vehicle_id: number;
   registration: string;
@@ -729,6 +749,7 @@ export type Checks = {
   full_assumed: { cars: FullAssumedCar[]; text: string };
   row_conflicts: { items: RowConflictItem[]; text: string };
   unknown_plates: { items: UnknownPlateItem[]; text: string };
+  rejection_dismissals: { items: RejectionDismissalItem[]; text: string };
   after_retirement: { cars: AfterRetirementCar[]; text: string };
   car_type_refused: {
     cars: { vehicle_id: number; registration: string; rows: number; upload_id: number; uploaded_at: string; text: string }[];

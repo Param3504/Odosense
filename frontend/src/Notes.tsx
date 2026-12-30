@@ -14,6 +14,8 @@ import type {
   ReportedCancelled,
   RowConflictItem,
   AfterRetirementCar,
+  RejectionDismissalItem,
+  RejectionGroup,
   UnknownPlateItem,
 } from "./types";
 
@@ -737,6 +739,80 @@ export function AfterRetirementRow({ row, token, reload }: { row: AfterRetiremen
         </button>
       </div>
       {capped && <p className="error">{capped}</p>}
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+export function DismissGroup({ group, token, reload }: { group: RejectionGroup; token: string; reload: () => void }) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [note, setNote] = useState("");
+  if (group.dismissal) {
+    return (
+      <p className="note">
+        {group.registration ?? group.plate ?? "no plate"}: dismissed on {group.dismissal.on}: {group.dismissal.note}
+        {group.dismissal.more > 0 ? ` (${group.dismissal.more} more rows since)` : ""}
+      </p>
+    );
+  }
+  const target = group.dismiss;
+  if (!target) {
+    return null;
+  }
+  return (
+    <div>
+      <NoteField note={note} setNote={setNote} label={`Note (needed to dismiss ${target.rows} rows of ${group.registration ?? group.plate ?? "no plate"})`} />
+      <div className="actions">
+        <button
+          type="button"
+          disabled={busy || note.trim() === ""}
+          onClick={() =>
+            run("/upload-rejections/dismiss", {
+              kind: target.kind,
+              code: target.code,
+              vehicle_id: target.vehicle_id,
+              plate_key: target.plate_key,
+              expected_rows: target.rows,
+              note: note.trim(),
+            })
+          }
+        >
+          Dismiss with a note
+        </button>
+      </div>
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+export function RejectionDismissalRow({
+  row,
+  token,
+  reload,
+}: {
+  row: RejectionDismissalItem;
+  token: string;
+  reload: () => void;
+}) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [note, setNote] = useState("");
+  return (
+    <div>
+      <p>{row.text}</p>
+      {row.reversed_on === null && (
+        <>
+          <NoteField note={note} setNote={setNote} label="Note (needed to count these rows again)" />
+          <div className="actions">
+            <button
+              type="button"
+              disabled={busy || note.trim() === ""}
+              onClick={() => run(`/upload-rejections/dismissals/${row.id}/reverse`, withNote({}, note))}
+            >
+              Count these rows again
+            </button>
+          </div>
+        </>
+      )}
       {problem && <p className="error">{problem}</p>}
     </div>
   );

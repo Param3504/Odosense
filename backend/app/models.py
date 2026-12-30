@@ -297,6 +297,27 @@ class UploadRejection(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime)
 
 
+class RejectionDismissal(Base):
+    __tablename__ = "rejection_dismissals"
+    __table_args__ = (UniqueConstraint("owner_id", "kind", "code", "who_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(24))
+    code: Mapped[str] = mapped_column(String(24))
+    who_key: Mapped[str] = mapped_column(String(40))
+    vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id"), nullable=True)
+    plate_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    rows_at_decision: Mapped[int] = mapped_column()
+    max_unkeyed_per_upload: Mapped[int] = mapped_column()
+    quantity: Mapped[dict] = mapped_column(JSON)
+    km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    note: Mapped[str] = mapped_column(Text)
+    decided_at: Mapped[datetime] = mapped_column(DateTime)
+    decision_id: Mapped[int | None] = mapped_column(nullable=True)
+    reversed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class UnknownPlate(Base):
     __tablename__ = "unknown_plates"
     __table_args__ = (UniqueConstraint("owner_id", "plate_key"),)

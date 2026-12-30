@@ -29,6 +29,7 @@ DATA_TABLES = (
     "upload_rejections",
     "unknown_plates",
     "retirement_notices",
+    "rejection_dismissals",
     "energy_event_field_reviews",
     "device_seen",
     "baseline_checks",
