@@ -12,6 +12,7 @@ import type {
   OdometerStep,
   RegistrationMatchHeld,
   ReportedCancelled,
+  RowConflictGroup,
   RowConflictItem,
   AfterRetirementCar,
   RejectionDismissalItem,
@@ -813,6 +814,64 @@ export function RejectionDismissalRow({
           </div>
         </>
       )}
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+export function ConflictGroupRow({ group, token, reload }: { group: RowConflictGroup; token: string; reload: () => void }) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [note, setNote] = useState("");
+  const noted = note.trim() !== "";
+  const body = {
+    kind: group.kind,
+    fields: group.fields,
+    upload_id: group.upload_id,
+    vehicle_id: group.vehicle_id,
+    unit: group.unit,
+    expected: group.count,
+  };
+  return (
+    <div>
+      <p>
+        {group.text} {group.registrations.join(", ")}
+      </p>
+      <NoteField note={note} setNote={setNote} label={`Note (needed to use the uploaded figures of all ${group.count})`} />
+      <div className="actions">
+        <button type="button" disabled={busy} onClick={() => run("/row-conflicts/bulk/keep", withNote(body, note))}>
+          Keep the stored figures ({group.count})
+        </button>
+        <button
+          type="button"
+          disabled={busy || !noted || !group.actionable}
+          onClick={() => run("/row-conflicts/bulk/use", withNote(body, note))}
+        >
+          Use the uploaded figures ({group.count})
+        </button>
+      </div>
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+export function ConflictBatchRow({ batchId, count, token, reload }: { batchId: number; count: number; token: string; reload: () => void }) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [note, setNote] = useState("");
+  return (
+    <div>
+      <p>
+        {count} uploaded figures were used together (batch {batchId}).
+      </p>
+      <NoteField note={note} setNote={setNote} label="Note (needed to reverse the batch)" />
+      <div className="actions">
+        <button
+          type="button"
+          disabled={busy || note.trim() === ""}
+          onClick={() => run("/row-conflicts/bulk/reverse", withNote({ batch_id: batchId, expected: count }, note))}
+        >
+          Reverse the batch: use the stored figures again ({count})
+        </button>
+      </div>
       {problem && <p className="error">{problem}</p>}
     </div>
   );

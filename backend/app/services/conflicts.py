@@ -28,6 +28,8 @@ from app.services.rebuild import rebuild
 from app.timeutil import now_ist
 
 LISTED_LIMIT = 20
+GROUP_MINIMUM = 3
+BATCH_LIMIT = 200
 DECIDED_STATES = ("kept", "used", "reversed")
 FIELD_REVIEWED = ("unit", "measure_point", "amount", "charge_level_pct")
 LABELS = {
@@ -245,12 +247,63 @@ def block(session: Session, owner, vehicles: list) -> dict:
                 "decided_at": conflict.decided_at.isoformat() if conflict.decided_at else None,
                 "upload_id": conflict.upload_id,
                 "line": conflict.row_number,
+                "batch_id": conflict.batch_id,
                 "waiting_days": None,
                 "keeps": None,
                 "text": _text(conflict, subject, uploaded_on, registration),
             }
         )
-    return {"items": items, "text": " ".join(i["text"] for i in items if i["state"] == "open")}
+    groups = _groups(items, uploads)
+    used = {}
+    for batch_id in session.scalars(
+        select(RowConflict.batch_id).where(
+            RowConflict.owner_id == owner.id, RowConflict.state == "used", RowConflict.batch_id.is_not(None)
+        )
+    ):
+        used[batch_id] = used.get(batch_id, 0) + 1
+    batches = [{"batch_id": b, "count": n} for b, n in sorted(used.items(), reverse=True) if n > 1]
+    return {
+        "items": items,
+        "groups": groups,
+        "batches": batches,
+        "text": " ".join(i["text"] for i in items if i["state"] == "open"),
+    }
+
+
+def _groups(items: list, uploads: dict) -> list:
+    found = {}
+    for item in items:
+        if item["state"] != "open":
+            continue
+        key = (item["kind"], tuple(sorted(item["uploaded"])), item["upload_id"], item["unit"])
+        found.setdefault(key, []).append(item)
+    groups = []
+    for (kind, fields, upload_id, unit), rows in found.items():
+        if len(rows) < GROUP_MINIMUM:
+            continue
+        days = sorted(r["when"][:10] for r in rows)
+        cars = {r["vehicle_id"] for r in rows}
+        registrations = sorted({r["registration"] for r in rows})[:10]
+        on = uploads.get(upload_id)
+        groups.append(
+            {
+                "kind": kind,
+                "fields": list(fields),
+                "upload_id": upload_id,
+                "vehicle_id": next(iter(cars)) if len(cars) == 1 else None,
+                "unit": unit,
+                "count": len(rows),
+                "actionable": all(r["actionable"] for r in rows),
+                "first_day": days[0],
+                "last_day": days[-1],
+                "registrations": registrations,
+                "text": (
+                    f"{len(rows)} {kind}s from the file of {on} differ from stored figures in "
+                    f"{', '.join(fields)}; {days[0]} to {days[-1]}."
+                ),
+            }
+        )
+    return sorted(groups, key=lambda g: (-g["count"], g["kind"], g["upload_id"] or 0))
 
 
 def car_lines(rows: list) -> dict:
@@ -359,48 +412,69 @@ def _moved(stored, uploaded):
     return None
 
 
-def _decide(session, owner, conflict, choice, note, figures, status, head, source, target):
-    now = now_ist()
+def _prepare(session, conflict):
     subject = _subject(session, conflict)
     days = _days(conflict, subject)
     event_id = subject.id if conflict.kind == "fill" else None
+    before = corrections.snapshot(session, conflict.vehicle_id, days, event_id)
+    return {
+        "subject": subject,
+        "days": days,
+        "event_id": event_id,
+        "before": before,
+        "held_before": _held(session, conflict, subject, before),
+    }
+
+
+def _finish(session, owner, conflict, prep, choice, note, head, source, target, now, extra=None):
+    after = corrections.snapshot(session, conflict.vehicle_id, prep["days"], prep["event_id"])
+    held_after = _held(session, conflict, prep["subject"], after)
+    effect = corrections.build_effect(
+        head,
+        source,
+        target,
+        conflict.unit,
+        _moved(source, target),
+        prep["held_before"],
+        held_after,
+        prep["before"],
+        after,
+        corrections.withdrawn_now(session, conflict.vehicle_id, now),
+        {
+            "conflict_id": conflict.id,
+            "kind": conflict.kind,
+            "stored": conflict.stored,
+            "uploaded_figure": conflict.uploaded,
+            **(extra or {}),
+        },
+    )
+    leaves = effect.pop("leaves_evidence_out")
+    entry = decisions.record(
+        session,
+        owner.id,
+        conflict.vehicle_id,
+        "row_conflict_decided",
+        ("row_conflict", conflict.id, _when(conflict, prep["subject"]).date()),
+        choice,
+        note,
+        effect,
+        leaves,
+        now,
+    )
+    conflict.state = "used" if choice == "used" else "reversed"
+    conflict.note = note
+    conflict.decided_at = now
+    conflict.decision_id = entry.id
+    return entry
+
+
+def _decide(session, owner, conflict, choice, note, figures, status, head, source, target):
+    now = now_ist()
     try:
-        before = corrections.snapshot(session, conflict.vehicle_id, days, event_id)
-        held_before = _held(session, conflict, subject, before)
-        _write_reviews(session, owner.id, conflict, subject, figures, status, note, now)
+        prep = _prepare(session, conflict)
+        _write_reviews(session, owner.id, conflict, prep["subject"], figures, status, note, now)
         rebuild(session, owner.id, {conflict.vehicle_id}, None, now, "data_changed", commit=False)
-        after = corrections.snapshot(session, conflict.vehicle_id, days, event_id)
-        held_after = _held(session, conflict, subject, after)
-        effect = corrections.build_effect(
-            head,
-            source,
-            target,
-            conflict.unit,
-            _moved(source, target),
-            held_before,
-            held_after,
-            before,
-            after,
-            corrections.withdrawn_now(session, conflict.vehicle_id, now),
-            {"conflict_id": conflict.id, "kind": conflict.kind, "stored": conflict.stored, "uploaded_figure": conflict.uploaded},
-        )
-        leaves = effect.pop("leaves_evidence_out")
-        entry = decisions.record(
-            session,
-            owner.id,
-            conflict.vehicle_id,
-            "row_conflict_decided",
-            ("row_conflict", conflict.id, _when(conflict, subject).date()),
-            choice,
-            note,
-            effect,
-            leaves,
-            now,
-        )
-        conflict.state = "used" if choice == "used" else "reversed"
-        conflict.note = note
-        conflict.decided_at = now
-        conflict.decision_id = entry.id
+        _finish(session, owner, conflict, prep, choice, note, head, source, target, now)
         session.commit()
     except HTTPException:
         session.rollback()
@@ -415,41 +489,49 @@ def _clean(note, required):
     return corrections.clean_note(note, required)
 
 
+def _keep_one(session, owner, conflict, note, now, together=None):
+    subject = _subject(session, conflict)
+    text = (
+        f"Kept the stored figure ({phrase(conflict.stored, conflict.unit)}) and did not use the "
+        f"uploaded figure ({phrase(conflict.uploaded, conflict.unit)}): no change"
+    )
+    if together:
+        text += f" (decided together with {together} others)"
+    entry = decisions.record(
+        session,
+        owner.id,
+        conflict.vehicle_id,
+        "row_conflict_decided",
+        ("row_conflict", conflict.id, _when(conflict, subject).date()),
+        "kept",
+        note,
+        {
+            "conflict_id": conflict.id,
+            "kind": conflict.kind,
+            "stored": conflict.stored,
+            "uploaded_figure": conflict.uploaded,
+            "unit": conflict.unit,
+            "change": "no change",
+            "text": text,
+        },
+        False,
+        now,
+    )
+    conflict.state = "kept"
+    conflict.note = note
+    conflict.decided_at = now
+    conflict.decision_id = entry.id
+    return entry
+
+
 def keep(session, owner, conflict_id, note):
     conflict = _get(session, owner, conflict_id)
     if conflict.state != "open":
         raise HTTPException(status_code=409, detail="this conflict is not open")
     note = _clean(note, False)
     now = now_ist()
-    subject = _subject(session, conflict)
     try:
-        entry = decisions.record(
-            session,
-            owner.id,
-            conflict.vehicle_id,
-            "row_conflict_decided",
-            ("row_conflict", conflict.id, _when(conflict, subject).date()),
-            "kept",
-            note,
-            {
-                "conflict_id": conflict.id,
-                "kind": conflict.kind,
-                "stored": conflict.stored,
-                "uploaded_figure": conflict.uploaded,
-                "unit": conflict.unit,
-                "change": "no change",
-                "text": (
-                    f"Kept the stored figure ({phrase(conflict.stored, conflict.unit)}) and did not use the "
-                    f"uploaded figure ({phrase(conflict.uploaded, conflict.unit)}): no change"
-                ),
-            },
-            False,
-            now,
-        )
-        conflict.state = "kept"
-        conflict.note = note
-        conflict.decided_at = now
-        conflict.decision_id = entry.id
+        _keep_one(session, owner, conflict, note, now)
         session.flush()
         sync_hold_marks(session, owner.id, now.date())
         session.commit()
@@ -457,6 +539,43 @@ def keep(session, owner, conflict_id, note):
         session.rollback()
         raise HTTPException(status_code=500, detail="the decision could not be applied; nothing was changed")
     return conflict
+
+
+def _left_out(session, conflict, subject) -> bool:
+    if conflict.kind == "trip":
+        return (
+            session.scalars(
+                select(TripReview).where(TripReview.gps_trip_id == subject.id, TripReview.status == "excluded")
+            ).first()
+            is not None
+        )
+    if conflict.kind == "fill":
+        return (
+            session.scalars(
+                select(EnergyEventReview).where(
+                    EnergyEventReview.energy_event_id == subject.id, EnergyEventReview.status == "excluded"
+                )
+            ).first()
+            is not None
+        )
+    return False
+
+
+def _use_head(conflict, subject) -> str:
+    head = (
+        f"Used the uploaded figure ({phrase(conflict.uploaded, conflict.unit)}) instead of the stored "
+        f"figure ({phrase(conflict.stored, conflict.unit)}) for {_when(conflict, subject).isoformat()}"
+    )
+    if conflict.kind == "fill" and set(conflict.uploaded) == {"amount"}:
+        head += "; amount is not read by any rule"
+    return head
+
+
+def _reverse_head(conflict, subject) -> str:
+    return (
+        f"Reversed the use of the uploaded figure ({phrase(conflict.uploaded, conflict.unit)}): the stored "
+        f"figure ({phrase(conflict.stored, conflict.unit)}) is used again for {_when(conflict, subject).isoformat()}"
+    )
 
 
 def use(session, owner, conflict_id, note):
@@ -469,28 +588,19 @@ def use(session, owner, conflict_id, note):
         )
     note = _clean(note, True)
     subject = _subject(session, conflict)
-    if conflict.kind == "trip":
-        left_out = session.scalars(
-            select(TripReview).where(TripReview.gps_trip_id == subject.id, TripReview.status == "excluded")
-        ).first()
-    elif conflict.kind == "fill":
-        left_out = session.scalars(
-            select(EnergyEventReview).where(
-                EnergyEventReview.energy_event_id == subject.id, EnergyEventReview.status == "excluded"
-            )
-        ).first()
-    else:
-        left_out = None
-    if left_out is not None:
+    if _left_out(session, conflict, subject):
         raise HTTPException(status_code=409, detail="reverse the earlier decision first")
-    head = (
-        f"Used the uploaded figure ({phrase(conflict.uploaded, conflict.unit)}) instead of the stored "
-        f"figure ({phrase(conflict.stored, conflict.unit)}) for {_when(conflict, subject).isoformat()}"
-    )
-    if conflict.kind == "fill" and set(conflict.uploaded) == {"amount"}:
-        head += "; amount is not read by any rule"
     return _decide(
-        session, owner, conflict, "used", note, conflict.uploaded, "corrected", head, conflict.stored, conflict.uploaded
+        session,
+        owner,
+        conflict,
+        "used",
+        note,
+        conflict.uploaded,
+        "corrected",
+        _use_head(conflict, subject),
+        conflict.stored,
+        conflict.uploaded,
     )
 
 
@@ -500,11 +610,167 @@ def reverse(session, owner, conflict_id, note):
         raise HTTPException(status_code=409, detail="only a conflict that was used can be reversed")
     note = _clean(note, True)
     subject = _subject(session, conflict)
-    head = (
-        f"Reversed the use of the uploaded figure ({phrase(conflict.uploaded, conflict.unit)}): the stored "
-        f"figure ({phrase(conflict.stored, conflict.unit)}) is used again for {_when(conflict, subject).isoformat()}"
-    )
     figures = {k: v for k, v in conflict.stored.items()}
     return _decide(
-        session, owner, conflict, "reversed", note, figures, "confirmed", head, conflict.uploaded, conflict.stored
+        session,
+        owner,
+        conflict,
+        "reversed",
+        note,
+        figures,
+        "confirmed",
+        _reverse_head(conflict, subject),
+        conflict.uploaded,
+        conflict.stored,
     )
+
+
+def _members(session, owner, body) -> list:
+    query = select(RowConflict).where(
+        RowConflict.owner_id == owner.id,
+        RowConflict.state == "open",
+        RowConflict.kind == body.kind,
+        RowConflict.upload_id == body.upload_id,
+    )
+    if body.vehicle_id is not None:
+        query = query.where(RowConflict.vehicle_id == body.vehicle_id)
+    rows = [c for c in session.scalars(query.order_by(RowConflict.id)) if sorted(c.uploaded) == sorted(body.fields)]
+    if body.kind == "fill" or body.unit is not None:
+        rows = [c for c in rows if c.unit == body.unit]
+    return rows
+
+
+def _checked_group(session, owner, body) -> list:
+    if body.kind == "fill" and body.unit is None:
+        raise HTTPException(status_code=422, detail="a unit is required for fills")
+    rows = _members(session, owner, body)
+    if len(rows) > BATCH_LIMIT:
+        raise HTTPException(
+            status_code=422,
+            detail=f"a batch holds at most {BATCH_LIMIT} conflicts; decide the rest in a second group",
+        )
+    if len(rows) != body.expected:
+        raise HTTPException(status_code=409, detail=f"the group now holds {len(rows)} conflicts, not {body.expected}")
+    return rows
+
+
+def _label_batch(entries, conflicts):
+    batch_id = entries[0].id
+    for conflict, entry in zip(conflicts, entries):
+        conflict.batch_id = batch_id
+        entry.effect = {**entry.effect, "batch": {"id": batch_id, "size": len(entries)}}
+    return batch_id
+
+
+def _failed(session):
+    session.rollback()
+    raise HTTPException(status_code=500, detail="the decision could not be applied; nothing was changed")
+
+
+def bulk_keep(session, owner, body):
+    rows = _checked_group(session, owner, body)
+    note = _clean(body.note, False)
+    now = now_ist()
+    try:
+        entries = [
+            _keep_one(session, owner, c, note, now, len(rows) - 1 if len(rows) > 1 else None) for c in rows
+        ]
+        session.flush()
+        batch_id = _label_batch(entries, rows)
+        sync_hold_marks(session, owner.id, now.date())
+        session.commit()
+    except Exception:
+        _failed(session)
+    return {"batch_id": batch_id, "decided": len(rows), "ids": [c.id for c in rows]}
+
+
+def bulk_use(session, owner, body):
+    rows = _checked_group(session, owner, body)
+    note = _clean(body.note, True)
+    subjects = {c.id: _subject(session, c) for c in rows}
+    refused = [c.id for c in rows if not c.actionable or _left_out(session, c, subjects[c.id])]
+    if refused:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "some conflicts cannot be used; nothing was changed", "ids": refused},
+        )
+    now = now_ist()
+    try:
+        preps = {c.id: _prepare(session, c) for c in rows}
+        for c in rows:
+            _write_reviews(session, owner.id, c, preps[c.id]["subject"], c.uploaded, "corrected", note, now)
+        rebuild(session, owner.id, {c.vehicle_id for c in rows}, None, now, "data_changed", commit=False)
+        entries = [
+            _finish(
+                session,
+                owner,
+                c,
+                preps[c.id],
+                "used",
+                note,
+                _use_head(c, subjects[c.id]) + f" (decided together with {len(rows) - 1} others)",
+                c.stored,
+                c.uploaded,
+                now,
+            )
+            for c in rows
+        ]
+        session.flush()
+        batch_id = _label_batch(entries, rows)
+        session.commit()
+    except HTTPException:
+        session.rollback()
+        raise
+    except Exception:
+        _failed(session)
+    return {"batch_id": batch_id, "decided": len(rows), "ids": [c.id for c in rows]}
+
+
+def bulk_reverse(session, owner, body):
+    batch = list(
+        session.scalars(
+            select(RowConflict)
+            .where(RowConflict.owner_id == owner.id, RowConflict.batch_id == body.batch_id)
+            .order_by(RowConflict.id)
+        )
+    )
+    if not batch:
+        raise HTTPException(status_code=404, detail="batch not found")
+    rows = [c for c in batch if c.state == "used"]
+    skipped = [{"id": c.id, "state": c.state} for c in batch if c.state != "used"]
+    if len(rows) > BATCH_LIMIT:
+        raise HTTPException(
+            status_code=422,
+            detail=f"a batch holds at most {BATCH_LIMIT} conflicts; decide the rest in a second group",
+        )
+    if len(rows) != body.expected:
+        raise HTTPException(status_code=409, detail=f"the batch now holds {len(rows)} used conflicts, not {body.expected}")
+    note = _clean(body.note, True)
+    now = now_ist()
+    try:
+        subjects = {c.id: _subject(session, c) for c in rows}
+        preps = {c.id: _prepare(session, c) for c in rows}
+        for c in rows:
+            _write_reviews(session, owner.id, c, subjects[c.id], dict(c.stored), "confirmed", note, now)
+        rebuild(session, owner.id, {c.vehicle_id for c in rows}, None, now, "data_changed", commit=False)
+        for c in rows:
+            _finish(
+                session,
+                owner,
+                c,
+                preps[c.id],
+                "reversed",
+                note,
+                _reverse_head(c, subjects[c.id]) + f" (decided together with {len(rows) - 1} others)",
+                c.uploaded,
+                c.stored,
+                now,
+                {"batch": {"id": body.batch_id, "size": len(rows)}},
+            )
+        session.commit()
+    except HTTPException:
+        session.rollback()
+        raise
+    except Exception:
+        _failed(session)
+    return {"batch_id": body.batch_id, "reversed": len(rows), "ids": [c.id for c in rows], "skipped": skipped}

@@ -943,6 +943,7 @@ class RowConflict(Base):
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     decision_id: Mapped[int | None] = mapped_column(nullable=True)
+    batch_id: Mapped[int | None] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
 
 

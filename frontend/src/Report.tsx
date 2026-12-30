@@ -15,6 +15,8 @@ import {
   FullAssumedRow,
   RowConflictRow,
   DeviceOverlapRow,
+  ConflictBatchRow,
+  ConflictGroupRow,
   ImplausibleTripRow,
   OdometerStepRow,
   RegistrationMatchRow,
@@ -1021,6 +1023,12 @@ export default function Report({
         ))}
         <h3>Rows that differ from stored figures</h3>
         {report.checks.row_conflicts.items.length === 0 && <p className="note">No rows differ.</p>}
+        {report.checks.row_conflicts.groups.map((g) => (
+          <ConflictGroupRow key={`${g.kind}-${g.upload_id}-${g.unit}-${g.fields.join("-")}`} group={g} token={token} reload={reload} />
+        ))}
+        {report.checks.row_conflicts.batches.map((b) => (
+          <ConflictBatchRow key={`b${b.batch_id}`} batchId={b.batch_id} count={b.count} token={token} reload={reload} />
+        ))}
         {report.checks.row_conflicts.items.map((c) => (
           <RowConflictRow key={c.id} row={c} token={token} reload={reload} />
         ))}

@@ -339,7 +339,7 @@ def test_bh11_another_owner_a_read_and_the_register(client, auth):
     other = make_owner(client, "B Cabs", "token-b")
     for action in ("keep", "use", "reverse"):
         assert client.post(f"/row-conflicts/{cid}/{action}", json={"note": "x"}, headers=other).status_code == 404
-    assert report(client, other)["checks"]["row_conflicts"] == {"items": [], "text": ""}
+    assert report(client, other)["checks"]["row_conflicts"] == {"items": [], "groups": [], "batches": [], "text": ""}
     with client.session_factory() as s:
         before = [s.scalar(select(func.count()).select_from(t)) for t in (RowConflict, DecisionLog, HoldMark, Upload)]
     report(client, auth)

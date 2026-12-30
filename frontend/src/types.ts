@@ -651,6 +651,21 @@ export type RowConflictItem = Aged & {
   decided_at: string | null;
   upload_id: number | null;
   line: number;
+  batch_id: number | null;
+  text: string;
+};
+
+export type RowConflictGroup = {
+  kind: string;
+  fields: string[];
+  upload_id: number | null;
+  vehicle_id: number | null;
+  unit: string | null;
+  count: number;
+  actionable: boolean;
+  first_day: string;
+  last_day: string;
+  registrations: string[];
   text: string;
 };
 
@@ -747,7 +762,12 @@ export type Checks = {
   settings_changed: { items: SettingDiffers[]; text: string };
   source_unit: SourceUnit;
   full_assumed: { cars: FullAssumedCar[]; text: string };
-  row_conflicts: { items: RowConflictItem[]; text: string };
+  row_conflicts: {
+    items: RowConflictItem[];
+    groups: RowConflictGroup[];
+    batches: { batch_id: number; count: number }[];
+    text: string;
+  };
   unknown_plates: { items: UnknownPlateItem[]; text: string };
   rejection_dismissals: { items: RejectionDismissalItem[]; text: string };
   after_retirement: { cars: AfterRetirementCar[]; text: string };
