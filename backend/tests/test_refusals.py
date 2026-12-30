@@ -91,19 +91,28 @@ def test_be4_a_date_refusal_carries_its_code_and_the_accepted_shape(client, auth
 
 def test_be5_file_errors_store_code_file_and_keep_their_status(client, auth):
     add_vehicles(client, auth)
+    utf16 = "This file is UTF-16 text. Save it as CSV UTF-8 and upload it again. Nothing was loaded."
     cases = [
-        (b"", 422, "file is empty"),
-        (b"\xff\xfe\x00bad", 422, "file is not valid UTF-8"),
-        (b"registration,reading_km\nKA01AA0001,5\n", 422, "missing required columns: recorded_at"),
-        (b"x" * (5 * 1024 * 1024 + 1), 413, "file is larger than 5 MB"),
+        (b"", 422, "file is empty", "file"),
+        (b"\xff\xfe\x00bad", 422, {"code": "encoding", "line": None, "message": utf16}, "encoding"),
+        (
+            b"registration,reading_km\nKA01AA0001,5\n",
+            422,
+            "missing required columns: recorded_at. Columns found: registration, reading_km",
+            "file",
+        ),
+        (b"x" * (5 * 1024 * 1024 + 1), 413, "file is larger than 5 MB", "file"),
     ]
-    for content, status, reason in cases:
+    for content, status, reason, _ in cases:
         response = client.post(
             "/uploads/odometer", files={"file": ("f.csv", content, "text/csv")}, headers=auth
         )
         assert response.status_code == status and response.json()["detail"] == reason
     rows = refusals(client)
-    assert [(r.status_code, r.code, r.reason) for r in rows] == [(s, "file", r) for _, s, r in cases]
+    expected = [
+        (s, code, r["message"] if isinstance(r, dict) else r) for _, s, r, code in cases
+    ]
+    assert [(r.status_code, r.code, r.reason) for r in rows] == expected
     assert all(r.column is None and r.line is None and r.value is None for r in rows)
     assert counts(client)[0] == 1
 

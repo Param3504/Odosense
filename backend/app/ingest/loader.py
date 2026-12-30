@@ -51,13 +51,38 @@ MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 50000
 
 
+DELIMITERS = (("semicolon", ";"), ("tab", "\t"), ("pipe", "|"))
+COLUMNS_SHOWN = 20
+CELL_SHOWN = 40
+SAVE_AS = "Save it as CSV UTF-8 and upload it again. Nothing was loaded."
+
+
+def _refuse(code: str, line, message: str):
+    return UploadError(422, {"code": code, "line": line, "message": message})
+
+
+def _decode(content: bytes) -> str:
+    if content[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        raise _refuse("encoding", None, f"This file is UTF-16 text. {SAVE_AS}")
+    if content[:2] == b"PK":
+        raise _refuse("encoding", None, "This file is a workbook, not a CSV. Save the sheet as CSV UTF-8 and upload it again. Nothing was loaded.")
+    offset = 3 if content[:3] == b"\xef\xbb\xbf" else 0
+    try:
+        return content[offset:].decode("utf-8")
+    except UnicodeDecodeError as error:
+        line = content.count(b"\n", 0, offset + error.start) + 1
+        raise _refuse(
+            "encoding",
+            line,
+            f"Line {line} has a character that is not UTF-8 (the file looks saved in a Windows or other "
+            f"code page). {SAVE_AS}",
+        )
+
+
 def _read_rows(content: bytes, kind: str):
     if len(content) > MAX_BYTES:
         raise UploadError(413, "file is larger than 5 MB")
-    try:
-        text = content.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        raise UploadError(422, "file is not valid UTF-8")
+    text = _decode(content)
     reader = csv.reader(io.StringIO(text, newline=""))
     try:
         header = next(reader)
@@ -66,7 +91,23 @@ def _read_rows(content: bytes, kind: str):
     columns = [c.strip().lower() for c in header]
     missing = [c for c in REQUIRED_COLUMNS[kind] if c not in columns]
     if missing:
-        raise UploadError(422, f"missing required columns: {', '.join(missing)}")
+        first_line = text.splitlines()[0] if text else ""
+        for name, mark in DELIMITERS:
+            cells = [c.strip().lower() for c in first_line.split(mark)]
+            if all(c in cells for c in REQUIRED_COLUMNS[kind]):
+                raise _refuse(
+                    "delimiter",
+                    1,
+                    f"Line 1 looks {name} separated, not comma separated. Save the file as comma separated "
+                    "CSV and upload it again. Nothing was loaded.",
+                )
+        found = ", ".join(c[:CELL_SHOWN] for c in header[:COLUMNS_SHOWN])
+        raise UploadError(422, f"missing required columns: {', '.join(missing)}. Columns found: {found}")
+    seen = set()
+    for column in columns:
+        if column and column in seen:
+            raise _refuse("duplicate_column", 1, f"Column {column} appears twice on line 1. Nothing was loaded.")
+        seen.add(column)
     rows = []
     previous_line = reader.line_num
     for values in reader:
