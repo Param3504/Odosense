@@ -409,6 +409,7 @@ function HeldCar({ car, token, reload }: { car: Car; token: string; reload: () =
         <Reg car={car} />
       </h3>
       {car.learning_text && <p className="note">{car.learning_text}</p>}
+      {car.too_few_text && <p className="note">{car.too_few_text}</p>}
       {car.checked_times && <p className="note">{car.checked_times.text}</p>}
       {car.held.map((f) => (
         <FlagView key={f.id} flag={f} token={token} reload={reload} />
@@ -439,6 +440,7 @@ function FlaggedCar({ car, token, reload }: { car: Car; token: string; reload: (
         {car.settling_label && <span className="badge"> {car.settling_label}</span>}
       </h3>
       {car.learning_text && <p className="note">{car.learning_text}</p>}
+      {car.too_few_text && <p className="note">{car.too_few_text}</p>}
       {car.checked_times && <p className="note">{car.checked_times.text}</p>}
       <div className="figures">
         {car.unexplained_km !== null && <span>Unexplained distance {car.unexplained_km_shown} km</span>}

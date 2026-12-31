@@ -106,12 +106,24 @@ def qty(value, unit):
     return shown(value, unit)
 
 
+def _used_span(f):
+    if f.get("used_days_covered") is None:
+        return ""
+    return f" Over {f['used_days_covered']} used days between {f['first_day']} and {f['last_day']}."
+
+
 def _promoted(f):
     if f.get("tier") != "flag" or not f.get("promotion_reason"):
         return ""
     if f["promotion_reason"] == "persisted":
         return f" Raised from a watch after {f['promotion_days']} days."
     return " Raised from a watch because the gap grew."
+
+
+def _over(f):
+    if f.get("used_days_covered") is None:
+        return f"over {f['watch_days']} days"
+    return f"over {f['used_days_covered']} used days between {f['first_day']} and {f['last_day']}"
 
 
 def _watch(f):
@@ -129,7 +141,7 @@ def _watch(f):
         )
     return (
         f"Small gap building up, not yet a flag: {km(f['unexplained_km'])} km of unexplained "
-        f"distance over {f['watch_days']} days, though no {f['persistence_days']} days in a row. "
+        f"distance {_over(f)}, though no {f['persistence_days']} days in a row. "
         f"It becomes a flag if it keeps going for {f['watch_promote_days']} days or grows."
         + _cause(f)
         + _steady(f)
@@ -140,6 +152,7 @@ def _persistent(f):
     return (
         f"{f['units']} days in a row where the odometer showed more distance than the GPS trips, "
         f"{km(f['unexplained_km'])} km in total. Days with no data or problems were not counted."
+        + _used_span(f)
         + _cause(f)
         + _steady(f)
     )
@@ -149,6 +162,7 @@ def _slow_surplus(f):
     return (
         f"A small surplus on most of the last {f['window_days']} days adds up to "
         f"{km(f['unexplained_km'])} km, though no single day was large."
+        + _used_span(f)
         + _cause(f)
         + _steady(f)
         + _promoted(f)

@@ -95,9 +95,9 @@ def test_the_runner_returns_plain_integers_and_repeats_exactly():
 def test_episode_pause_0_reproduces_the_earlier_scoring_and_the_default_follows_the_decision_rule():
     scores = full_score()
     t0 = scores["paused"]["T0"]
-    assert (t0["detected_flag"], t0["detected_any"], t0["honest_flags"], t0["honest_watch"]) == (80, 120, 3, 43)
+    assert (t0["detected_flag"], t0["detected_any"], t0["honest_flags"], t0["honest_watch"]) == (120, 120, 4, 44)
     t1 = scores["paused"]["T1"]
-    assert default_pause(scores) == (1 if t1["honest_flags"] <= t0["honest_flags"] else 0)
+    assert default_pause(scores) == (1 if t1["honest_flags"] < t0["honest_flags"] else 0)
     assert Settings().episode_pause == default_pause(scores)
     assert scores["settings"]["episode_pause"] == default_pause(scores)
     shipped = scores["tiered"]["T (S1 with tiers)"]

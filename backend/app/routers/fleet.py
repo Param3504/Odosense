@@ -6,6 +6,8 @@ from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.engine.figures import add_twins, shown
+from app.engine import used_days
+from app.engine.used_days import count_used_days, learning_text, too_few, too_few_text
 from app.auth import current_owner
 from app.db import get_session
 from app.engine.duplicates import LEFT_OUT, POSSIBLE_DUPLICATE
@@ -1474,13 +1476,7 @@ def fleet_report(
             .order_by(Flag.first_as_of, Flag.id)
         )
     )
-    days_of_data = dict(
-        session.execute(
-            select(DailyReconciliation.vehicle_id, func.count())
-            .where(DailyReconciliation.owner_id == owner.id, DailyReconciliation.state != "no_data")
-            .group_by(DailyReconciliation.vehicle_id)
-        ).all()
-    )
+    days_of_data = used_days.days_of_data(session, owner.id)
     learning_days = int(settings.learning_days)
     earlier = session.execute(
         select(func.count(), func.max(Flag.last_as_of)).where(
@@ -1530,6 +1526,7 @@ def fleet_report(
         sources = sorted({r.trip_source for r in mine if r.trip_source})
         odometer = next((r.odometer_source for r in reversed(mine) if r.odometer_source), None)
         settling = sum(1 for r in mine if r.settling)
+        used_in_week = count_used_days(mine)
         cars.append(
             {
                 "vehicle_id": vehicle.id,
@@ -1572,11 +1569,13 @@ def fleet_report(
                 "value_withheld": vehicle.id in withheld_ids,
                 "learning": days_of_data.get(vehicle.id, 0) < learning_days,
                 "learning_text": (
-                    f"{days_of_data.get(vehicle.id, 0)} days of data; fewer than {learning_days} means "
-                    "the car's own figures are still being learned."
+                    learning_text(days_of_data.get(vehicle.id, 0), learning_days)
                     if days_of_data.get(vehicle.id, 0) < learning_days
                     else None
                 ),
+                "used_days": used_in_week,
+                "too_few_to_judge": too_few(used_in_week, settings.min_used_days),
+                "too_few_text": too_few_text(used_in_week) if too_few(used_in_week, settings.min_used_days) else None,
             }
         )
     if priced:

@@ -199,7 +199,7 @@ def test_u1_days_of_data_and_learning_ignore_no_data_days(client, auth):
     assert cars[ids[1]]["days_of_data"] == 30 and cars[ids[1]]["learning"] is False
     assert cars[ids[2]]["days_of_data"] == 3 and cars[ids[2]]["learning"] is True
     assert cars[ids[0]]["learning_text"] == (
-        "10 days of data; fewer than 28 means the car's own figures are still being learned."
+        "10 of 28 used days; fewer than 28 means the car's own figures are still being learned."
     )
     assert cars[ids[1]]["learning_text"] is None
     head = body["headline"]["learning_cars"]

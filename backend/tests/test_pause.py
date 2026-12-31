@@ -11,7 +11,7 @@ from test_upload import auth
 PAUSED = replace(Settings(), episode_pause=1)
 CALENDAR = replace(Settings(), episode_pause=0)
 FROM_FIRST_DAY = replace(PAUSED, cum_min_units=1, cum_min_km=5)
-ONE_DAY = replace(PAUSED, window_days=1, cum_min_units=1, cum_min_km=5)
+ONE_DAY = replace(PAUSED, window_days=1, cum_min_units=1, cum_min_km=5, min_used_days=1)
 
 
 def line(pattern, excess=8.0, odo=100.0):
@@ -41,13 +41,13 @@ def cumulative(units, settings, shadow=False):
     ]
 
 
-def test_a_hold_between_two_runs_is_one_episode_with_the_pause_and_two_without():
+def test_a_hold_between_two_runs_is_one_episode_with_the_pause_and_with_used_days():
     units = line("G" * 10 + "H" * 3 + "G" * 17)
     paused = cumulative(units, PAUSED)
     assert len(paused) == 1
     assert paused[0]["first_as_of"] == START + timedelta(days=5)
     assert paused[0]["last_as_of"] == START + timedelta(days=29)
-    assert len(cumulative(units, CALENDAR)) == 2
+    assert len(cumulative(units, CALENDAR)) == 1
 
 
 def test_the_window_stays_full_across_the_hold():
@@ -55,7 +55,7 @@ def test_the_window_stays_full_across_the_hold():
     paused = cumulative(units, PAUSED)
     assert len(paused) == 1 and paused[0]["last_as_of"] == START + timedelta(days=13)
     calendar = cumulative(units, CALENDAR)
-    assert len(calendar) == 1 and calendar[0]["last_as_of"] == START + timedelta(days=9)
+    assert len(calendar) == 1 and calendar[0]["last_as_of"] == START + timedelta(days=13)
 
 
 def test_judged_days_are_counted_and_promotion_happens_on_the_21st_judged_day():
@@ -76,7 +76,7 @@ def test_closing_needs_clean_days_and_pauses_of_no_data_or_settling_do_not_close
     assert len(cumulative(line("G" + "OO" + "G"), ONE_DAY)) == 1
     assert len(cumulative(line("G" + "NNN" + "G"), ONE_DAY)) == 1
     assert len(cumulative(line("G" + "SSS" + "G"), ONE_DAY)) == 1
-    assert len(cumulative(line("G" + "NNN" + "G"), replace(ONE_DAY, episode_pause=0))) == 2
+    assert len(cumulative(line("G" + "NNN" + "G"), replace(ONE_DAY, episode_pause=0))) == 1
     for pause, episodes in ((21, 1), (23, 1), (24, 2), (25, 2)):
         assert len(cumulative(line("G" + "N" * pause + "G"), ONE_DAY)) == episodes
 
@@ -84,7 +84,7 @@ def test_closing_needs_clean_days_and_pauses_of_no_data_or_settling_do_not_close
 def test_days_with_no_unit_at_all_are_paused_too():
     units = [unit(0, "gap", 8.0, 100.0), unit(4, "gap", 8.0, 100.0)]
     assert len(cumulative(units, ONE_DAY)) == 1
-    assert len(cumulative(units, replace(ONE_DAY, episode_pause=0))) == 2
+    assert len(cumulative(units, replace(ONE_DAY, episode_pause=0))) == 1
 
 
 def test_a_persistence_run_crosses_a_hold_and_an_ok_day_still_breaks_it():

@@ -96,6 +96,8 @@ class Settings:
     device_overlap_min_trips: float = 3
     reject_line_count: float = 5
     reject_line_share: float = 0.05
+    used_day_cap_days: float = 21
+    min_used_days: float = 3
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -149,6 +151,8 @@ SETTING_RANGES = {
     "usual_day_min_days": (3, 28, True),
     "own_worse_pct": (0.03, 0.40, False),
     "episode_pause": (0, 1, True),
+    "used_day_cap_days": (7, 90, True),
+    "min_used_days": (1, 14, True),
     "ratio_grace_days": (0, 90, True),
     "reg_match_min_len": (4, 12, True),
     "window_min_km": (0, 200, False),
@@ -264,6 +268,7 @@ LOOSENING = {
     },
     "fleet_notice_share": "down",
     "fleet_notice_min_cars": "down",
+    "min_used_days": "down",
 }
 
 

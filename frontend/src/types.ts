@@ -360,6 +360,9 @@ export type Correction = {
 export type Formerly = { alias_id: number; registration: string; until: string };
 
 export type Car = {
+  used_days: number;
+  too_few_to_judge: boolean;
+  too_few_text: string | null;
   unexplained_km_shown: string;
   estimated_value_shown: string;
   vehicle_id: number;
@@ -926,6 +929,8 @@ export type Recorded = {
 };
 
 export type SummaryCar = {
+  used_days: number;
+  too_few_to_judge: boolean;
   vehicle_id: number;
   registration: string;
   energy_type: string;

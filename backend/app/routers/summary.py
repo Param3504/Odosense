@@ -6,6 +6,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.engine.figures import FIGURES_NOTE, add_twins, shown
+from app.engine import used_days
+from app.engine.used_days import count_used_days, learning_text, too_few, too_few_text
 from app.auth import current_owner
 from app.config import load_settings
 from app.db import get_session
@@ -563,11 +565,10 @@ def _caveat_lines(car, learning_days, hold_age_days, rhythm=None, settings_lines
         lines.append(
             f"{car['intervals_outside']} interval(s) end after this period and are not counted here"
         )
+    if car["too_few_to_judge"]:
+        lines.append(too_few_text(car["used_days"]))
     if car["learning"]:
-        lines.append(
-            f"{car['days_of_data']} days of data; fewer than {learning_days} means the car's own "
-            "figures are still being learned."
-        )
+        lines.append(learning_text(car["days_of_data"], learning_days))
     if rhythm is not None:
         lines.append(rhythm["text"])
     lines.extend(settings_lines)
@@ -713,13 +714,7 @@ def build_summary(session: Session, owner: Owner, period, start, end):
             flags[f.vehicle_id]["held"] += 1
         else:
             flags[f.vehicle_id]["flag"] += 1
-    days_of_data = dict(
-        session.execute(
-            select(DailyReconciliation.vehicle_id, func.count())
-            .where(DailyReconciliation.owner_id == owner.id, DailyReconciliation.state != "no_data")
-            .group_by(DailyReconciliation.vehicle_id)
-        ).all()
-    )
+    days_of_data = used_days.days_of_data(session, owner.id)
     learning_days = int(settings.learning_days)
     as_of = date.fromisoformat(freshness["as_of"])
     unchecked = _unchecked_ids(session, owner, int(settings.hold_age_days), as_of, int(settings.odometer_silent_days))
@@ -762,6 +757,7 @@ def build_summary(session: Session, owner: Owner, period, start, end):
             ):
                 members[r.interval_id].append(r)
         distance = _distance_block(mine, counted, members, {i.id for i in outside})
+        used = count_used_days(mine)
         entries = _energy_entries(windows.get(vehicle.id, []), open_windows.get(vehicle.id, []))
         all_entries.extend(entries)
         cars.append(
@@ -772,6 +768,8 @@ def build_summary(session: Session, owner: Owner, period, start, end):
                 "retired_on": vehicle.retired_on.isoformat() if vehicle.retired_on else None,
                 "learning": days_of_data.get(vehicle.id, 0) < learning_days,
                 "days_of_data": days_of_data.get(vehicle.id, 0),
+                "used_days": used,
+                "too_few_to_judge": too_few(used, settings.min_used_days),
                 "days": _days_block(mine, days_in_period, counted),
                 "distance": distance,
                 "intervals": [

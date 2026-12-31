@@ -93,30 +93,42 @@ def build_units(day_rows, intervals):
     return units
 
 
+CODES_WITH_USED_SPAN = ("distance_persistent", "distance_cumulative", "tracker_offline")
+
+
 def _ordinal(day):
     return day.toordinal()
 
 
 def judged_clock(units, settings, latest_day, shadow=False):
-    if not settings.episode_pause or not units:
+    if not units:
         return _ordinal
     judged = set()
+    used = set()
     every = []
     for unit in units:
         every.extend(unit["days"])
         if unit["counting"] and not unit.get("settling") and (shadow or not unit["held"]):
             judged.update(unit["days"])
+            used.add(unit["day"])
+    if not judged and not settings.episode_pause:
+        return _ordinal
     start = min(every)
     end = max(every)
     if latest_day is not None and latest_day > end:
         end = latest_day
     limit = int(settings.watch_promote_days)
+    last_used = max(used) if used else end
+    used_mode = not settings.episode_pause
     table = {}
     counter = 0
     run = 0
     day = start
     while day <= end:
-        if day in judged:
+        if used_mode:
+            if day in used or day > last_used:
+                counter += 1
+        elif day in judged:
             counter += 1
             run = 0
         else:
@@ -133,10 +145,14 @@ def judged_clock(units, settings, latest_day, shadow=False):
             return table[end] + (d - end).days
         return table[d]
 
+    position.cap = int(settings.used_day_cap_days) if used_mode else None
     return position
 
 
 def _age(clock, d, unit):
+    cap = getattr(clock, "cap", None)
+    if cap is not None and (d - unit["day"]).days >= cap:
+        return float("inf")
     return clock(d) - clock(unit["day"])
 
 
@@ -204,6 +220,8 @@ def _episodes(kind, hits, settings, latest_day, facts_for, clock=_ordinal):
         first, last = group[0][0], group[-1][0]
         extra = group[-1][2]
         facts = facts_for(units, extra)
+        if kind in CODES_WITH_USED_SPAN and getattr(clock, "cap", None) is not None:
+            facts["used_days_covered"] = clock(units[-1]["day"]) - clock(units[0]["day"]) + 1
         km = None
         if kind in ("distance_persistent", "distance_cumulative", "tracker_offline"):
             km = _r1(sum(u["excess_km"] or 0 for u in units))
@@ -408,6 +426,8 @@ def build_distance_flags(units, settings, latest_day, heartbeat=True, shadow=Fal
     )
     for kind, rule in rules:
         hits = []
+        if kind == "distance_cumulative" and len(counting) < settings.min_used_days:
+            continue
         for i, unit in enumerate(counting):
             result = rule(counting, i, settings, clock)
             if result is None:

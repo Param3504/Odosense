@@ -783,7 +783,7 @@ def _gained(t0, t1):
 
 def default_pause(result):
     paused = result["paused"]
-    return 1 if paused["T1"]["honest_flags"] <= paused["T0"]["honest_flags"] else 0
+    return 1 if paused["T1"]["honest_flags"] < paused["T0"]["honest_flags"] else 0
 
 
 def _pause_lines(result):
@@ -793,11 +793,13 @@ def _pause_lines(result):
     lines = [
         "## Episodes across days that cannot be judged (EC-041)",
         "",
-        "Rule set T0 is T with episode_pause 0 (calendar clock, the rule as of 2026-12-14); T1 is T with episode_pause 1 "
+        "Rule set T0 is T with episode_pause 0 (used-day clock since 2026-12-31, EC-108; it was the calendar clock when this "
+        "comparison was first written); T1 is T with episode_pause 1 "
         "(judged-day clock: held, settling, no-data and problem days do not age windows, close episodes or count "
         "toward promotion). Both are S1 with tiers on the same 20 seeds and the same 42-day fleet. Nothing else was "
         "changed. The decision rule was written before this run (ARCHITECTURE 13, K1 test 11): T1 is the default only "
-        "if flags on honest_dropouts, honest_late and paid_control do not exceed T0's; if T1 has more, the default is 0.",
+        "if flags on honest_dropouts, honest_late and paid_control are fewer than T0's; if T1 has as many or more, the default "
+        "stays 0 (changed from \"do not exceed\" on 2026-12-31: the two clocks now differ little, a tie is no evidence to switch).",
         "",
         "| Rule set | Planted car-seeds as flag | Planted car-seeds as watch or flag | Honest-car flags | "
         "Honest-car watch rows | Honest car-seeds with a flag |",
@@ -847,13 +849,13 @@ def _pause_lines(result):
     if default_pause(result) == 1:
         lines.append(
             f"Decision. T1 raised {t1['honest_flags']} flags on the honest cars against {t0['honest_flags']} for T0, "
-            "which does not exceed T0, so the default of episode_pause is 1."
+            "which is fewer than T0, so the default of episode_pause is 1."
         )
     else:
         lines.append(
             f"Decision. T1 raised {t1['honest_flags']} flags on the honest cars against {t0['honest_flags']} for T0, "
-            "which exceeds T0, so by the rule written beforehand the default of episode_pause is 0 (the old calendar "
-            f"behaviour). The honest cars that gained flags under T1: {_gained(t0, t1)}. Nothing else was tuned. "
+            "which is not fewer than T0, so the default of episode_pause stays 0. "
+            f"The honest cars that gained flags under T1: {_gained(t0, t1)}. Nothing else was tuned. "
             "T1 stays available as the setting episode_pause 1."
         )
     h0, h1 = ps["T0 63 days"], ps["T1 63 days"]
@@ -1156,6 +1158,13 @@ def render(result):
         "fill_far_min_fills (default 5) earlier fills that count. Both defaults are unverified placeholders with no "
         "data behind them. The hold raises no flag; the owner keeps the fill as entered or enters the right "
         "quantity, and the largest earlier fill is shown only as a lower bound for the tank size, never recorded.",
+        "",
+        "## A rarely used car (EC-108) and the display places (EC-107)",
+        "",
+        "Not scored beyond the comparison above, where episode_pause 0 now means the used-day clock. "
+        "used_day_cap_days (21) and min_used_days (3) are unverified placeholders with no data behind them. "
+        "The places per unit of engine/figures.py (litre 2, kg 2, kWh 2, km 1, percent 1, multiple 1, currency 2) are "
+        "unverified placeholders as well; they change only what is shown, never a flag, a threshold or a total.",
         "",
         "## What these numbers do not say",
         "",

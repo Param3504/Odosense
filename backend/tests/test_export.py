@@ -167,9 +167,9 @@ def test_am3_a_car_with_a_held_trip_says_so_and_a_learning_car_has_the_learning_
     rows = {r["registration"]: r for r in parse(fetch(client, auth)) if r["row_kind"] == "car"}
     held = rows["KA01AA0001"]
     assert held["not_fully_checked"] == "yes" and "not fully checked" in held["caveats"]
-    assert "days of data; fewer than 28" in held["caveats"]
+    assert "of 28 used days; fewer than 28" in held["caveats"]
     assert "not fully checked" not in rows["KA01AA0003"]["caveats"]
-    assert "days of data; fewer than 28" in rows["KA01AA0003"]["caveats"]
+    assert "of 28 used days; fewer than 28" in rows["KA01AA0003"]["caveats"]
 
 
 def test_am4_the_period_as_of_data_through_freshness_and_lag_are_on_every_row(client, auth):
