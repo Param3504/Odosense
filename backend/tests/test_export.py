@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import event, func, select
 
 from app.models import DecisionLog, EnergyWindow, Vehicle
+from app.engine.figures import add_twins
 from app.services import export
 from test_report import build, report
 from test_summary import summary, two_fills
@@ -69,7 +70,8 @@ def hand_summary():
             "not_judged_qty": 0.0,
         }
 
-    return {
+    return add_twins({
+        "figures_note": "Figures are rounded for display; flags and totals use the unrounded figures.",
         "start": "2026-11-01",
         "end": "2026-11-07",
         "as_of": "2026-11-08",
@@ -95,7 +97,7 @@ def hand_summary():
             "energy": [entry("petrol", "litre", 5.0, 4.0, 1.0), entry("cng", "kg", 3.0, 3.22, -0.22)],
             "recorded": [],
         },
-    }
+    })
 
 
 def test_am1_every_figure_cell_equals_the_json_and_a_null_is_the_text_not_judged(client, auth):
@@ -218,7 +220,7 @@ def test_am6_a_text_cell_starting_with_a_formula_character_is_escaped(client, au
 def test_am6_a_negative_number_is_a_number_and_is_not_escaped():
     text = export.to_csv(hand_summary()).decode("utf-8")
     rows = list(csv.DictReader(io.StringIO(text[1:])))
-    assert [r["gap_qty"] for r in rows if r["row_kind"] == "total_energy"] == ["-0.22", "1.0"]
+    assert [r["gap_qty"] for r in rows if r["row_kind"] == "total_energy"] == ["-0.22", "1.00"]
 
 
 def test_am7_owners_are_separate_a_read_writes_nothing_and_the_name_has_no_registration(client, auth):

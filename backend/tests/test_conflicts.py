@@ -100,7 +100,7 @@ def test_bh1_a_changed_reading_is_listed_with_both_figures_and_the_stored_one_st
     assert len(block["items"]) == 1
     item = block["items"][0]
     assert item["registration"] == PLATE and item["kind"] == "reading" and item["unit"] == "km"
-    assert item["stored"] == {"reading_km": 2000.0} and item["uploaded"] == {"reading_km": 2090.0}
+    assert item["stored"] == {"reading_km": 2000.0, "reading_km_shown": "2000.0"} and item["uploaded"] == {"reading_km": 2090.0, "reading_km_shown": "2090.0"}
     assert item["text"].startswith(f"{PLATE}: the file of ")
     assert "has reading 2090 km for 2026-11-10T20:00:00; the stored figure is 2000 km." in item["text"]
     assert item["text"].endswith("The stored figure is still used.")
@@ -292,7 +292,7 @@ def test_bh8_a_different_uploaded_figure_supersedes_the_open_one(client, auth):
     assert [r.state for r in rows] == ["superseded", "open"]
     assert [r.uploaded for r in rows] == [{"reading_km": 2090.0}, {"reading_km": 2095.0}]
     items = listed(client, auth)["items"]
-    assert len(items) == 1 and items[0]["uploaded"] == {"reading_km": 2095.0}
+    assert len(items) == 1 and items[0]["uploaded"] == {"reading_km": 2095.0, "reading_km_shown": "2095.0"}
     assert waiting(client, auth)["row_conflicts"] == 1
     post(client, auth, "odometer", readings((10, 2090)))
     assert [r.state for r in conflicts_of(client)] == ["open", "superseded"]

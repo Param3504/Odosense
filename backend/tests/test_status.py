@@ -51,7 +51,7 @@ def test_aq1_a_cancelled_row_is_not_in_the_window_and_is_listed_with_its_figures
     rows = report(client, auth)["checks"]["energy_status"]["not_counted"]
     assert len(rows) == 1
     assert rows[0]["quantity"] == 25 and rows[0]["unit"] == "litre" and rows[0]["status"] == "cancelled"
-    assert rows[0]["text"] == "Not counted: cancelled. 25 litre on 2026-11-03 (manual)."
+    assert rows[0]["text"] == "Not counted: cancelled. 25.00 litre on 2026-11-03 (manual)."
     with client.session_factory() as s:
         assert s.scalars(select(EnergyEvent).where(EnergyEvent.quantity == 25)).first() is None
 

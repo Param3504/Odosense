@@ -3,13 +3,14 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.engine.figures import shown
 from app.engine.flagging import growth_threshold
 from app.models import DecisionLog, EnergyNotCounted, Flag, Upload
 
 
 
-def _num(value):
-    return f"{round(value, 2):g}"
+def _num(value, unit="km"):
+    return shown(value, unit)
 
 
 def checked_figure(flag):
@@ -50,8 +51,8 @@ def since_check_row(flag, settings):
         "checked_through": through,
         "growth_threshold": round(threshold, 2),
         "text": (
-            f"Checked on {on}. Since then {_num(flag.since_check_value)} {unit} more, against "
-            f"{_num(threshold)} {unit} that would raise a new flag."
+            f"Checked on {on}. Since then {_num(flag.since_check_value, unit)} {unit} more, against "
+            f"{_num(threshold, unit)} {unit} that would raise a new flag."
         ),
     }
 
@@ -96,7 +97,7 @@ def building_rows(flags, registrations, settings):
 
 def building_line(row):
     return (
-        f"Checked, still building: {row['registration']} +{_num(row['since_check_value'])} "
+        f"Checked, still building: {row['registration']} +{_num(row['since_check_value'], row['unit'])} "
         f"{row['unit']} since {row['checked_on']}"
     )
 
@@ -138,7 +139,7 @@ def checked_times(session: Session, owner_id: int, vehicle_id: int, today: date,
     parts = []
     if seen_km:
         parts.append(f"{_num(total_km)} km")
-    parts.extend(f"{_num(e['value'])} {e['unit']}" for e in total_energy)
+    parts.extend(f"{_num(e['value'], e['unit'])} {e['unit']}" for e in total_energy)
     text = f"Checked {len(entries)} times in {weeks} weeks"
     text += f"; {' and '.join(parts)} unexplained in all." if parts else "."
     return {
@@ -158,7 +159,7 @@ STATUS_MISSING = (
 
 def not_counted_text(row):
     return (
-        f"Not counted: {row.status}. {_num(row.quantity)} {row.unit} on "
+        f"Not counted: {row.status}. {_num(row.quantity, row.unit)} {row.unit} on "
         f"{row.occurred_at.date().isoformat()} ({row.source})."
     )
 

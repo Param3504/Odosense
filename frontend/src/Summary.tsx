@@ -21,8 +21,8 @@ function show(value: number | string | null | undefined): string {
   return value === null || value === undefined ? "not judged" : String(value);
 }
 
-function km(value: number | null): string {
-  return value === null ? "not judged" : `${value} km`;
+function km(shownText: string): string {
+  return shownText === "not judged" ? shownText : `${shownText} km`;
 }
 
 function when(value: string | null): string {
@@ -59,31 +59,31 @@ function DistanceCell({
   return (
     <div>
       <p>
-        Compared over {distance.compared_days} {days}: GPS {km(distance.gps_km)}, odometer {km(distance.odometer_km)},
-        unexplained {km(distance.unexplained_km)}
+        Compared over {distance.compared_days} {days}: GPS {km(distance.gps_km_shown)}, odometer {km(distance.odometer_km_shown)},
+        unexplained {km(distance.unexplained_km_shown)}
       </p>
       {distance.unexplained_km !== null && (
         <ul>
-          <li>on gap days {km(split.on_gap_days.km)}</li>
-          <li>within the daily tolerance {km(split.within_tolerance.km)}</li>
+          <li>on gap days {km(split.on_gap_days.km_shown)}</li>
+          <li>within the daily tolerance {km(split.within_tolerance.km_shown)}</li>
           {split.within_tolerance.of_which_rounding_km !== null && split.within_tolerance.of_which_rounding_km > 0 && (
-            <li>of which allowed for reading rounding {km(split.within_tolerance.of_which_rounding_km)}</li>
+            <li>of which allowed for reading rounding {km(split.within_tolerance.of_which_rounding_km_shown)}</li>
           )}
-          {split.learning.days > 0 && <li>learning {km(split.learning.km)}</li>}
+          {split.learning.days > 0 && <li>learning {km(split.learning.km_shown)}</li>}
         </ul>
       )}
       {distance.gps_exceeds_odometer_km !== null && (
-        <p>GPS above the odometer by {distance.gps_exceeds_odometer_km} km</p>
+        <p>GPS above the odometer by {distance.gps_exceeds_odometer_km_shown} km</p>
       )}
       {notCompared && not_compared.days > 0 && (
         <>
           <p>
-            not compared: {not_compared.gps_km} km GPS on {not_compared.days} {days}
+            not compared: {not_compared.gps_km_shown} km GPS on {not_compared.days} {days}
           </p>
           <ul>
             {not_compared.reasons.map((r) => (
               <li key={r.why}>
-                {r.gps_km} km GPS on {r.days} {days}: {NOT_COMPARED_WHY[r.why] ?? r.why}
+                {r.gps_km_shown} km GPS on {r.days} {days}: {NOT_COMPARED_WHY[r.why] ?? r.why}
               </li>
             ))}
           </ul>
@@ -102,8 +102,8 @@ function EnergyLines({ entries, notes }: { entries: SummaryEnergy[]; notes: bool
           <div key={name}>
             {e.windows_judged > 0 ? (
               <p>
-                {name}: used {show(e.used_qty)} {e.unit}, expected {show(e.expected_qty)} {e.unit}, gap{" "}
-                {show(e.gap_qty)} {e.unit} in {e.windows_judged} windows judged
+                {name}: used {e.used_qty_shown} {e.unit}, expected {e.expected_qty_shown} {e.unit}, gap{" "}
+                {e.gap_qty_shown} {e.unit} in {e.windows_judged} windows judged
               </p>
             ) : (
               <p>
@@ -112,12 +112,12 @@ function EnergyLines({ entries, notes }: { entries: SummaryEnergy[]; notes: bool
             )}
             {notes && e.gap_unconfirmed_qty !== null && e.gap_unconfirmed_qty > 0 && (
               <p>
-                {e.gap_unconfirmed_qty} {e.unit} of the gap is within the stated uncertainty
+                {e.gap_unconfirmed_qty_shown} {e.unit} of the gap is within the stated uncertainty
               </p>
             )}
             {notes && e.not_judged.map((n) => (
               <p key={n.why}>
-                not judged: {n.qty} {e.unit} in {n.windows} windows, {whyWindow(n.why)}
+                not judged: {n.qty_shown} {e.unit} in {n.windows} windows, {whyWindow(n.why)}
               </p>
             ))}
           </div>
@@ -148,9 +148,9 @@ function RecordedLines({ entries }: { entries: Recorded[] }) {
         const name = `${e.energy_type} ${e.unit}${e.measure_point ? ` (${e.measure_point})` : ""}`;
         return (
           <p key={name}>
-            {name}: {e.quantity} {e.unit} in {e.events} fills or charges
-            {e.held_events > 0 ? `, of which ${e.held_quantity} ${e.unit} in ${e.held_events} held or left out` : ""}
-            ; {e.value === null ? noValue(e) : `${e.value} ${e.currency} at your recorded price`}
+            {name}: {e.quantity_shown} {e.unit} in {e.events} fills or charges
+            {e.held_events > 0 ? `, of which ${e.held_quantity_shown} ${e.unit} in ${e.held_events} held or left out` : ""}
+            ; {e.value === null ? noValue(e) : `${e.value_shown} ${e.currency} at your recorded price`}
           </p>
         );
       })}
@@ -287,7 +287,7 @@ function CarRow({
         <DistanceCell distance={distance} days="days" notCompared={false} />
         {car.intervals.map((i) => (
           <p key={`${i.start_day}-${i.end_day}`}>
-            interval {i.start_day} to {i.end_day}: GPS {km(i.gps_km)}, odometer {km(i.odo_km)}
+            interval {i.start_day} to {i.end_day}: GPS {km(i.gps_km_shown)}, odometer {km(i.odo_km_shown)}
           </p>
         ))}
       </td>
@@ -295,13 +295,13 @@ function CarRow({
         <EnergyLines entries={car.energy} notes={false} />
         {car.windows.map((w) => (
           <p key={w.id}>
-            window {when(w.opened_at)} to {when(w.closed_at)}: {w.used_qty} {w.unit}
+            window {when(w.opened_at)} to {when(w.closed_at)}: {w.used_qty_shown} {w.unit}
             {w.label && <span className="note"> {w.label}</span>}
           </p>
         ))}
         {car.open_windows.map((w) => (
           <p key={`${w.energy_type}-${w.opened_at}`}>
-            open since {when(w.opened_at)}: {w.used_qty_so_far} {w.unit} so far
+            open since {when(w.opened_at)}: {w.used_qty_so_far_shown} {w.unit} so far
           </p>
         ))}
         <RecordedLines entries={car.recorded} />
@@ -412,6 +412,7 @@ export default function Summary({ token, version }: { token: string; version: Fl
           {data.report_lag.lagging && <p className="note">{data.report_lag.message}</p>}
           {data.upload_refused.text && <p className="note">{data.upload_refused.text}</p>}
           {data.value_not_estimated.text && <p className="note">{data.value_not_estimated.text}</p>}
+          <p className="note">{data.figures_note}</p>
           {data.freshness.stale && <p className="note">{data.freshness.message}</p>}
           <p className="note">
             {PERIOD_NAMES[period]}: {show(data.start)} to {show(data.end)}, {data.days_in_period} days.

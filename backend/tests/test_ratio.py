@@ -223,7 +223,7 @@ def test_a_steady_twelve_percent_car_gets_a_proposal_and_keeps_its_flags(session
     assert stored.days_used == 20
     flags = stored_flags(session, car)
     assert len(flags) == 1
-    assert "confirm it" in flags[0].explanation and "12 percent" in flags[0].explanation
+    assert "confirm it" in flags[0].explanation and "12.0 percent" in flags[0].explanation
     assert flags[0].facts["steady_ratio_days"] == 20
 
 
@@ -342,7 +342,7 @@ def test_flag_text_says_a_ratio_is_applied(client, auth):
         s.commit()
     client.post("/rebuild", headers=auth)
     flags = [f for f in client.get("/flags", params={"vehicle_id": car_id}, headers=auth).json() if f["status"] != "withdrawn"]
-    assert len(flags) == 1 and "confirmed steady difference of 12 percent" in flags[0]["explanation"]
+    assert len(flags) == 1 and "confirmed steady difference of 12.0 percent" in flags[0]["explanation"]
 
 
 def test_a_leak_on_top_of_the_ratio_is_a_gap_on_the_extra_only(client, auth):

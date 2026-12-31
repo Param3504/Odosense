@@ -8,6 +8,7 @@ from test_energy import add_event
 from test_flagging import add_pattern
 from test_report import NOW, build, report
 from test_summary import summary
+from shownless import plain
 from test_upload import auth, make_owner
 
 
@@ -55,7 +56,7 @@ def test_ae1_a_gap_inside_the_resolution_is_ok_with_a_reason_and_does_not_persis
         live = s.scalars(select(Flag).where(Flag.kind == "distance_persistent", Flag.status != "withdrawn")).all()
         assert live == []
     distance = summary(client, auth)["cars"][0]["distance"]
-    assert distance["split"]["within_tolerance"] == {"days": 5, "km": 52.5, "of_which_rounding_km": 52.5}
+    assert plain(distance["split"]["within_tolerance"]) == {"days": 5, "km": 52.5, "of_which_rounding_km": 52.5}
     assert summary(client, auth)["totals"]["split"]["within_tolerance"]["of_which_rounding_km"] == 52.5
 
 

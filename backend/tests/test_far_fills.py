@@ -11,6 +11,7 @@ from test_flagging import numbers
 from test_not_checked import age
 from test_report import build, report
 from test_summary import summary
+from shownless import plain
 from test_upload import auth, make_owner
 
 USUAL = [38, 40, 42, 39, 41, 40, 38, 42, 40, 39]
@@ -52,7 +53,7 @@ def test_bq1_a_fill_far_above_the_car_s_own_fills_is_held_with_no_flag(client, a
     assert len(fills) == 1
     row = fills[0]
     assert row["reason"] == FAR and row["quantity"] == 2000 and row["capacity_qty"] is None
-    assert row["far"] == {
+    assert plain(row["far"]) == {
         "multiple": 47.6,
         "reference_qty": 42,
         "earlier_fills": 10,

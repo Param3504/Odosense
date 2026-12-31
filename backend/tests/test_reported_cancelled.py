@@ -45,7 +45,7 @@ def test_as1_a_cancelled_report_for_a_counted_fill_is_listed_with_both_rows_and_
     assert row["fill"]["quantity"] == 30 and row["fill"]["unit"] == "litre"
     assert [r["status"] for r in row["reports"]] == ["cancelled"]
     assert row["window"]["state"] and row["window"]["start"]
-    assert row["text"].startswith(f"{CAR}: a fill of 30 litre on 2026-11-03 is counted, and a later file reported it cancelled.")
+    assert row["text"].startswith(f"{CAR}: a fill of 30.00 litre on 2026-11-03 is counted, and a later file reported it cancelled.")
     assert row["text"].endswith("Nothing was changed.")
     assert waiting(client, auth) == {"total": 1, "items": [{"kind": "fills_reported_cancelled", "count": 1}]}
     assert used(client) == [30.0, 30.0]

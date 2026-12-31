@@ -75,7 +75,7 @@ def test_bc2_every_row_false_says_none_is_full_and_lists_every_car(client, auth)
     first = next(c for c in listed["cars"] if c["registration"] == plates[0])
     assert first["fills"] == 3 and first["quantity"] == 90 and first["unit"] == "litre"
     assert first["text"] == (
-        f"{plates[0]}: 3 fills in the last {first['days']} days (90 litre) and none is marked full, "
+        f"{plates[0]}: 3 fills in the last {first['days']} days (90.00 litre) and none is marked full, "
         "so energy cannot be judged until one is."
     )
 

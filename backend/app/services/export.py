@@ -1,9 +1,13 @@
 import csv
 import io
+import re
+
+from app.engine.figures import shown
 
 NOT_JUDGED = "not judged"
 NOT_PRICED = "not priced"
 JOIN = " | "
+NUMBER = re.compile(r"-?\d+(\.\d+)?")
 
 COLUMNS = (
     "row_kind",
@@ -53,8 +57,8 @@ ALL_CARS = "all cars"
 HEADERS = {"days_judged": "days_judged (days judged as part of a longer reading are not in this column)"}
 
 
-def _figure(value):
-    return NOT_JUDGED if value is None else value
+def _figure(block, key):
+    return block[f"{key}_shown"]
 
 
 def _context(summary):
@@ -76,14 +80,14 @@ def _distance(block):
     split = block["split"]
     return {
         "compared_days": block["compared_days"],
-        "gps_km": _figure(block["gps_km"]),
-        "odometer_km": _figure(block["odometer_km"]),
-        "unexplained_km": _figure(block["unexplained_km"]),
-        "gps_exceeds_odometer_km": _figure(block["gps_exceeds_odometer_km"]),
-        "on_gap_days_km": _figure(split["on_gap_days"]["km"]) if block["compared_days"] else NOT_JUDGED,
-        "within_tolerance_km": _figure(split["within_tolerance"]["km"]) if block["compared_days"] else NOT_JUDGED,
-        "learning_km": _figure(split["learning"]["km"]) if block["compared_days"] else NOT_JUDGED,
-        "not_compared_gps_km": block["not_compared"]["gps_km"],
+        "gps_km": _figure(block, "gps_km"),
+        "odometer_km": _figure(block, "odometer_km"),
+        "unexplained_km": _figure(block, "unexplained_km"),
+        "gps_exceeds_odometer_km": _figure(block, "gps_exceeds_odometer_km"),
+        "on_gap_days_km": _figure(split["on_gap_days"], "km") if block["compared_days"] else NOT_JUDGED,
+        "within_tolerance_km": _figure(split["within_tolerance"], "km") if block["compared_days"] else NOT_JUDGED,
+        "learning_km": _figure(split["learning"], "km") if block["compared_days"] else NOT_JUDGED,
+        "not_compared_gps_km": block["not_compared"]["gps_km_shown"],
         "not_compared_days": block["not_compared"]["days"],
     }
 
@@ -111,18 +115,18 @@ def _energy_rows(kind, registration, context, energy, recorded):
             "unit": key[1],
             "measure_point": key[2] or "",
             **context,
-            "used_qty": _figure(e["used_qty"]) if e else NOT_JUDGED,
-            "expected_qty": _figure(e["expected_qty"]) if e else NOT_JUDGED,
-            "gap_qty": _figure(e["gap_qty"]) if e else NOT_JUDGED,
-            "gap_unconfirmed_qty": _figure(e["gap_unconfirmed_qty"]) if e else NOT_JUDGED,
-            "not_judged_qty": _figure(e["not_judged_qty"]) if e else NOT_JUDGED,
-            "recorded_qty": r["quantity"] if r else 0,
-            "recorded_held_qty": r["held_quantity"] if r else 0,
+            "used_qty": _figure(e, "used_qty") if e else NOT_JUDGED,
+            "expected_qty": _figure(e, "expected_qty") if e else NOT_JUDGED,
+            "gap_qty": _figure(e, "gap_qty") if e else NOT_JUDGED,
+            "gap_unconfirmed_qty": _figure(e, "gap_unconfirmed_qty") if e else NOT_JUDGED,
+            "not_judged_qty": _figure(e, "not_judged_qty") if e else NOT_JUDGED,
+            "recorded_qty": r["quantity_shown"] if r else shown(0, key[1]),
+            "recorded_held_qty": r["held_quantity_shown"] if r else shown(0, key[1]),
             "recorded_value": "",
             "currency": "",
         }
         if r:
-            row["recorded_value"] = NOT_PRICED if r["value"] is None else r["value"]
+            row["recorded_value"] = NOT_PRICED if r["value"] is None else r["value_shown"]
             row["currency"] = r["currency"] if r["value"] is not None and r["currency"] else ""
         rows.append(row)
     return rows
@@ -151,13 +155,21 @@ def summary_to_rows(summary: dict) -> list:
         rows.extend(_energy_rows("energy", car["registration"], context, car["energy"], car["recorded"]))
     totals = summary["totals"]
     rows.append(
-        {"row_kind": "total", "registration": ALL_CARS, **context, **_distance(totals)}
+        {
+            "row_kind": "total",
+            "registration": ALL_CARS,
+            **context,
+            **_distance(totals),
+            "caveats": summary["figures_note"],
+        }
     )
     rows.extend(_energy_rows("total_energy", ALL_CARS, context, totals["energy"], totals["recorded"]))
     return rows
 
 
 def _safe(value):
+    if isinstance(value, str) and NUMBER.fullmatch(value):
+        return value
     if isinstance(value, str) and value[:1] in ("=", "+", "-", "@", "\t"):
         return "'" + value
     return value

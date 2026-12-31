@@ -137,8 +137,8 @@ def test_bd1_ten_cars_at_62_percent_give_one_source_note_and_ten_flags_without_m
     assert len(item["vehicle_ids"]) == 10 and item["per_car"] is False
     assert round(item["ratio"] * 100) == 62 and item["days"] == 28
     assert item["text"] == (
-        f"All 10 cars on platform read about 62 percent of the odometer over 28 days "
-        f"({item['gps_km']:g} km of GPS against {item['odo_km']:g} km). That is close to a miles "
+        f"All 10 cars on platform read about 62.0 percent of the odometer over 28 days "
+        f"({item['gps_km']:.1f} km of GPS against {item['odo_km']:.1f} km). That is close to a miles "
         "conversion, so the source may report miles. Nothing was converted; check the unit of the source."
     )
     assert block["text"] == item["text"]
@@ -190,7 +190,7 @@ def test_bd2_two_cars_get_a_note_each_and_nothing_is_held_or_withheld(client, au
     flags = flags_of(client, ids)
     assert flags
     for flag in flags:
-        assert flag["explanation"].startswith("This car alone reads about 62 percent of the odometer; a single car can also have a real gap. ")
+        assert flag["explanation"].startswith("This car alone reads about 62.0 percent of the odometer; a single car can also have a real gap. ")
         assert "value_withheld" not in flag["facts"]
         assert flag.get("estimated_value") is not None
     body = report(client, auth)

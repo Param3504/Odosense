@@ -3,19 +3,20 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.engine.figures import shown
 from app.models import OdometerSilence
 
 
 def _fills_text(fills: list) -> str:
     if not fills:
         return "no fills"
-    return "fills of " + " and ".join(f"{f['quantity']:g} {f['unit']}" for f in fills)
+    return "fills of " + " and ".join(f"{shown(f['quantity'], f['unit'])} {f['unit']}" for f in fills)
 
 
 def _text(registration, row, silent_days, last):
     since = f"last on {last}" if last else "none yet"
     if row.trips:
-        trips = f"GPS shows {row.gps_km:g} km in {row.trips} {'trip' if row.trips == 1 else 'trips'}"
+        trips = f"GPS shows {shown(row.gps_km, 'km')} km in {row.trips} {'trip' if row.trips == 1 else 'trips'}"
     else:
         trips = "no GPS trips"
     return (

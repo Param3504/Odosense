@@ -544,6 +544,11 @@ def _energy_gap_flags(windows, settings, latest_day):
             used = sum(w.used_qty or 0 for w in members)
             expected = sum(w.expected_qty or 0 for w in members)
             gap = sum(max(unit["gap"] or 0, 0) for unit in run)
+            shares = [
+                w.gap_qty / w.expected_qty * 100
+                for w in members
+                if w.gap_qty is not None and w.expected_qty
+            ]
             reference = latest_day or last
             flags.append(
                 _energy_episode(
@@ -575,6 +580,8 @@ def _energy_gap_flags(windows, settings, latest_day):
                         "used_qty": _r2(used),
                         "expected_qty": _r2(expected),
                         "gap_qty": _r2(gap),
+                        "lowest_gap_pct": min(shares) if shares else None,
+                        "tol_pct": settings.energy_tol_pct * 100,
                         "unit": unit_name,
                         "measure_point": members[-1].measure_point,
                         "energy_type": energy_type,

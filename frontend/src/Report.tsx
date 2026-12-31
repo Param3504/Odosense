@@ -149,17 +149,17 @@ function HeldReadingRow({ row, token, reload }: { row: HeldReading; token: strin
         <Unchecked id={row.vehicle_id} />
       </td>
       <td>{row.recorded_at.slice(0, 10)}</td>
-      <td>{row.reading_km} km</td>
+      <td>{row.reading_km_shown} km</td>
       <td>
-        {show(row.previous_recorded_at?.slice(0, 10))}, {show(row.previous_km)} km
+        {show(row.previous_recorded_at?.slice(0, 10))}, {row.previous_km_shown} km
       </td>
       <td>
-        {show(row.next_recorded_at?.slice(0, 10))}, {show(row.next_km)} km
+        {show(row.next_recorded_at?.slice(0, 10))}, {row.next_km_shown} km
       </td>
       <td>
         {row.hold_reason === "trip_meter"
           ? "not compared with GPS"
-          : `${show(row.previous_gps_km)} km before, ${show(row.next_gps_km)} km after`}
+          : `${row.previous_gps_km_shown} km before, ${row.next_gps_km_shown} km after`}
       </td>
       <td>
         <p>{row.hold_reason === "trip_meter" ? "this reading looks like a trip meter" : "this reading looks wrong"}</p>
@@ -244,10 +244,10 @@ function EvidenceView({ evidence }: { evidence: Evidence }) {
             {evidence.days.map((d) => (
               <tr key={d.day}>
                 <td>{d.day}</td>
-                <td>{show(d.odo_km)}</td>
-                <td>{show(d.gps_km)}</td>
-                <td>{show(d.unexplained_km)}</td>
-                <td>{show(d.excess_km)}</td>
+                <td>{d.odo_km_shown}</td>
+                <td>{d.gps_km_shown}</td>
+                <td>{d.unexplained_km_shown}</td>
+                <td>{d.excess_km_shown}</td>
                 <td>{d.state}</td>
                 <td>{d.problem}</td>
                 <td>{show(d.reason)}</td>
@@ -279,17 +279,17 @@ function EvidenceView({ evidence }: { evidence: Evidence }) {
                 <td>{show(w.opened_at)}</td>
                 <td>{show(w.closed_at)}</td>
                 <td>
-                  {show(w.used_qty)} {w.unit}
+                  {w.used_qty_shown} {w.unit}
                 </td>
                 <td>
-                  {show(w.expected_qty)} {w.unit}
+                  {w.expected_qty_shown} {w.unit}
                 </td>
                 <td>
-                  {show(w.gap_qty)} {w.unit}
+                  {w.gap_qty_shown} {w.unit}
                 </td>
-                <td>{show(w.gap_pct)}</td>
-                <td>{show(w.distance_km)}</td>
-                <td>{show(w.uncertainty_km)}</td>
+                <td>{w.gap_pct_shown}</td>
+                <td>{w.distance_km_shown}</td>
+                <td>{w.uncertainty_km_shown}</td>
                 <td>
                   {w.state}
                   {w.is_estimate ? " (estimate)" : ""}
@@ -318,7 +318,7 @@ function EvidenceView({ evidence }: { evidence: Evidence }) {
               <tr key={e.id}>
                 <td>{e.occurred_at}</td>
                 <td>
-                  {e.quantity} {e.unit}
+                  {e.quantity_shown} {e.unit}
                 </td>
                 <td>{show(e.reason)}</td>
               </tr>
@@ -367,11 +367,11 @@ function FlagView({ flag, token, reload }: { flag: FlagRow; token: string; reloa
     <article className={flag.suppressed_by_notice ? "flag held" : "flag"}>
       <div className="meta">
         {flag.kind} from {flag.first_as_of} to {flag.last_as_of}
-        {flag.unexplained_km !== null && <span> | unexplained {flag.unexplained_km} km</span>}
+        {flag.unexplained_km !== null && <span> | unexplained {flag.unexplained_km_shown} km</span>}
         {flag.unexplained_energy !== null && (
           <span>
             {" "}
-            | unexplained {flag.unexplained_energy} {show(flag.energy_unit)}
+            | unexplained {flag.unexplained_energy_shown} {show(flag.energy_unit)}
           </span>
         )}
         {flag.held_label && <span className="badge"> {flag.held_label}: held back by a fleet notice</span>}
@@ -441,17 +441,17 @@ function FlaggedCar({ car, token, reload }: { car: Car; token: string; reload: (
       {car.learning_text && <p className="note">{car.learning_text}</p>}
       {car.checked_times && <p className="note">{car.checked_times.text}</p>}
       <div className="figures">
-        {car.unexplained_km !== null && <span>Unexplained distance {car.unexplained_km} km</span>}
+        {car.unexplained_km !== null && <span>Unexplained distance {car.unexplained_km_shown} km</span>}
         {car.value_withheld && <span>Not estimated: the source may report another unit.</span>}
         {!car.value_withheld && car.estimated_value !== undefined && car.estimated_value !== null && (
           <span>
-            Estimate at your recorded price {car.estimated_value} {show(car.flags[0]?.value_currency)}
+            Estimate at your recorded price {car.estimated_value_shown} {show(car.flags[0]?.value_currency)}
             {car.value_partial ? ", not counting flags that have no value" : ""}
           </span>
         )}
         {car.unexplained_energy !== null && (
           <span>
-            Unexplained energy {car.unexplained_energy.value} {car.unexplained_energy.unit}
+            Unexplained energy {car.unexplained_energy.value_shown} {car.unexplained_energy.unit}
           </span>
         )}
       </div>
@@ -477,7 +477,7 @@ function WatchCar({ car, token, reload }: { car: Car; token: string; reload: () 
         <article key={w.id} className="flag watch">
           <div className="meta">
             Small gap building up, not yet a flag. Days building: {show(w.building_days)}. Days not judged:{" "}
-            {show(w.paused_days)}. Running total: {show(w.running_km)} km.
+            {show(w.paused_days)}. Running total: {w.running_km_shown} km.
           </div>
           <p>{w.explanation}</p>
           <CheckedControl flag={w} token={token} reload={reload} />
@@ -665,7 +665,7 @@ export default function Report({
 
         {head.estimated_value_total !== null && (
           <p className="note">
-            Estimate at your recorded price for the cars flagged: {head.estimated_value_total} {show(head.value_currency)}
+            Estimate at your recorded price for the cars flagged: {head.estimated_value_total_shown} {show(head.value_currency)}
           </p>
         )}
         {head.value_not_estimated.cars.length > 0 && head.value_currency && (
@@ -688,7 +688,7 @@ export default function Report({
             {head.long_running_watch.map((r) => (
               <p key={r.flag_id}>
                 {r.registration}
-                <Unchecked id={r.vehicle_id} />: small gap building for {show(r.weeks_building)} weeks, {show(r.running_km)} km so far.
+                <Unchecked id={r.vehicle_id} />: small gap building for {show(r.weeks_building)} weeks, {r.running_km_shown} km so far.
                 Days building: {show(r.building_days)}.
               </p>
             ))}
@@ -933,7 +933,7 @@ export default function Report({
               {c.registration}
               <Unchecked id={c.vehicle_id} />: review {c.steady_ratio.review_state}, ratio {c.steady_ratio.applying ? "applying" : "not applying"}
               {c.steady_ratio.lapses_on ? `, stops applying on ${c.steady_ratio.lapses_on}` : ""}. Takes off about{" "}
-              {show(c.steady_ratio.ignored_km_week)} km a week. {c.steady_ratio.applied_text}
+              {c.steady_ratio.ignored_km_week_shown} km a week. {c.steady_ratio.applied_text}
             </p>
           ))}
           <h3>Own baseline against the model figure</h3>
@@ -1172,10 +1172,10 @@ export default function Report({
                     <td>{n.last_day}</td>
                     <td>{n.event_count}</td>
                     <td>
-                      {n.quantity} {n.unit}
+                      {n.quantity_shown} {n.unit}
                     </td>
                     <td>
-                      {n.minimum} {n.unit}
+                      {n.minimum_shown} {n.unit}
                     </td>
                     <td>{n.text}</td>
                   </tr>

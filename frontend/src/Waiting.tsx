@@ -12,7 +12,7 @@ function kept(keeps: Keeps): string {
     return "";
   }
   if ("odometer_km" in keeps) {
-    const odometer = keeps.odometer_km === null ? "odometer km not known" : `${keeps.odometer_km} km on the odometer`;
+    const odometer = keeps.odometer_km === null ? "odometer km not known" : `${keeps.odometer_km_shown} km on the odometer`;
     return `; keeps ${keeps.days} days unjudged, ${odometer}`;
   }
   if ("judged_as_one" in keeps) {
@@ -21,7 +21,7 @@ function kept(keeps: Keeps): string {
   if ("rows" in keeps) {
     return `; keeps ${keeps.rows} rows out`;
   }
-  return `; keeps ${keeps.quantity} ${keeps.unit} out of the energy check`;
+  return `; keeps ${keeps.quantity_shown} ${keeps.unit} out of the energy check`;
 }
 
 export function Waiting({ days, keeps }: { days: number | null; keeps: Keeps }) {

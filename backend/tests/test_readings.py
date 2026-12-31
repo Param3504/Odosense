@@ -109,8 +109,8 @@ def test_w1_swapped_digits_hold_the_reading_and_the_report_names_it(client, auth
         | {row["reading_km"], row["previous_km"], row["next_km"], row["previous_gps_km"], row["next_gps_km"]}
     )
     assert numbers_in(row["text"]) <= allowed
-    assert row["text"].startswith("This odometer reading (1020 km on 2026-11-02T12:00:00) looks wrong.")
-    assert "agree with the GPS trips (100 km and 100 km between them and this reading)" in row["text"]
+    assert row["text"].startswith("This odometer reading (1020.0 km on 2026-11-02T12:00:00) looks wrong.")
+    assert "agree with the GPS trips (100.0 km and 100.0 km between them and this reading)" in row["text"]
     assert row["text"].endswith("Confirm it or enter the right figure.")
 
 

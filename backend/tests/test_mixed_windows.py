@@ -45,8 +45,8 @@ def test_bp2_a_larger_surplus_is_a_gap_and_the_label_is_the_stored_numbers():
     w = window(8)
     assert w["state"] == "gap" and w["measure_point"] == "mixed"
     assert mixed_label(w["parts"]) == (
-        "wall and battery energy in one window: 30 kWh at the wall, 20 kWh at the battery; the wall part is "
-        "read at 12 percent loss and that loss is counted as uncertain (3.21 kWh)."
+        "wall and battery energy in one window: 30.00 kWh at the wall, 20.00 kWh at the battery; the wall part is "
+        "read at 12.0 percent loss and that loss is counted as uncertain (3.21 kWh)."
     )
 
 
@@ -101,7 +101,7 @@ def test_bp6_the_summary_row_and_caveat_carry_the_label_once(client, auth):
     rows = [w for w in car_row["windows"] if w["parts"]]
     assert len(rows) == 1 and rows[0]["measure_point"] == "mixed"
     label = rows[0]["label"]
-    assert label.startswith("wall and battery energy in one window: 30 kWh at the wall, 20 kWh at the battery;")
+    assert label.startswith("wall and battery energy in one window: 30.00 kWh at the wall, 20.00 kWh at the battery;")
     assert car_row["caveat_lines"].count(label) == 1
     assert abs(rows[0]["used_qty"] - rows[0]["parts"]["battery_equivalent_qty"]) < 0.001
 

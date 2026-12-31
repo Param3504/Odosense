@@ -668,7 +668,7 @@ def test_i3_car_checks_compare_each_held_day_with_the_cars_usual_day(session):
     assert flag.facts["held_days"] == 3 and flag.facts["held_high_days"] == 3
     assert flag.facts["usual_day_km"] == 100.0 and flag.facts["held_odo_multiple"] == 2.0
     assert (
-        "On 3 of the 3 held days the odometer showed at least 2 times this car's usual 100 km a day "
+        "On 3 of the 3 held days the odometer showed at least 2.0 times this car's usual 100.0 km a day "
         "while GPS was lost. The cause is unknown."
     ) in flag.explanation
     text = flag.explanation.lower()
@@ -781,7 +781,7 @@ def test_i3_the_report_lists_high_held_cars_first_and_does_not_count_them_flagge
     body = client.get("/fleet/report", headers=auth).json()
     notice = [n for n in body["notices"] if n["kind"] == "notice"][0]
     assert notice["car_checks"][0]["vehicle_id"] == high_id and notice["car_checks"][0]["high"] is True
-    assert "usual 100 km a day" in notice["car_checks"][0]["text"]
+    assert "usual 100.0 km a day" in notice["car_checks"][0]["text"]
     assert all(c["high"] is not True for c in notice["car_checks"][1:])
     assert body["checks"]["held_odometer_high"] == [high_id]
     by_id = {c["vehicle_id"]: c for c in body["cars"]}

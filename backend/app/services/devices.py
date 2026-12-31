@@ -2,6 +2,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.engine.figures import shown
 from app.models import DailyReconciliation, Device, DeviceOverlapNote, TripPrimaryDevice
 from app.services import decisions
 from app.services.rebuild import rebuild
@@ -9,7 +10,7 @@ from app.timeutil import now_ist
 
 
 def _figure(value) -> str:
-    return f"{value:g}"
+    return shown(value, "km")
 
 
 def _text(registration, note, serials, primary):

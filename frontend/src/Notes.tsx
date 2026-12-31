@@ -52,13 +52,13 @@ export function ImplausibleTripRow({ row, token, reload }: { row: ImplausibleTri
       </td>
       <td>{row.started_at}</td>
       <td>{row.ended_at}</td>
-      <td>{row.distance_km} km</td>
+      <td>{row.distance_km_shown} km</td>
       <td>{show(row.speed_kmh)} km per hour</td>
       <td>
         {row.day_figures.map((f) => (
           <p key={f.day}>
-            {f.day}: with the trip GPS {show(f.with_trip.gps_km)} km, unexplained {show(f.with_trip.unexplained_km)} km;
-            without it GPS {show(f.without_trip.gps_km)} km, unexplained {show(f.without_trip.unexplained_km)} km
+            {f.day}: with the trip GPS {f.with_trip.gps_km_shown} km, unexplained {f.with_trip.unexplained_km_shown} km;
+            without it GPS {f.without_trip.gps_km_shown} km, unexplained {f.without_trip.unexplained_km_shown} km
           </p>
         ))}
       </td>
@@ -137,15 +137,15 @@ export function FillHeldRow({ row, token, reload }: { row: FillHeld; token: stri
       </td>
       <td>{row.occurred_at}</td>
       <td>
-        {row.quantity} {row.unit} from {row.source}
+        {row.quantity_shown} {row.unit} from {row.source}
         {duplicate && (
           <p>
-            other fill: {duplicate.quantity} {duplicate.unit} on {duplicate.occurred_at} from {duplicate.source}
+            other fill: {duplicate.quantity_shown} {duplicate.unit} on {duplicate.occurred_at} from {duplicate.source}
           </p>
         )}
       </td>
       <td>
-        {row.capacity_qty === null ? "not recorded" : `${row.capacity_qty} ${row.unit}`}
+        {row.capacity_qty === null ? "not recorded" : `${row.capacity_qty_shown} ${row.unit}`}
       </td>
       <td>
         <p>{row.text}</p>
@@ -160,7 +160,7 @@ export function FillHeldRow({ row, token, reload }: { row: FillHeld; token: stri
             {duplicate
               ? "Keep both"
               : row.corrected_quantity !== null
-                ? `Keep as entered (${row.uploaded_quantity} ${row.unit})`
+                ? `Keep as entered (${row.uploaded_quantity_shown} ${row.unit})`
                 : "Keep as entered"}
           </button>
           {duplicate && (
@@ -218,12 +218,12 @@ export function ReportedCancelledRow({
         <Unchecked id={row.vehicle_id} />
       </td>
       <td>
-        {row.fill.occurred_at}: {row.fill.quantity} {row.fill.unit} from {row.fill.source}
+        {row.fill.occurred_at}: {row.fill.quantity_shown} {row.fill.unit} from {row.fill.source}
       </td>
       <td>
         {row.reports.map((r) => (
           <p key={r.not_counted_id}>
-            {r.status}: {r.quantity} {r.unit} from {r.source}
+            {r.status}: {r.quantity_shown} {r.unit} from {r.source}
           </p>
         ))}
       </td>
@@ -280,7 +280,7 @@ export function OdometerStepRow({
         <Unchecked id={row.vehicle_id} />
       </td>
       <td>
-        {row.from_km} km to {row.to_km} km on {row.recorded_at}
+        {row.from_km_shown} km to {row.to_km_shown} km on {row.recorded_at}
       </td>
       <td>
         <p>{row.text}</p>
@@ -435,8 +435,8 @@ export function EventOdometerRow({
     <div>
       <p>
         {registration}
-        <Unchecked id={row.vehicle_id} />: {row.label}. Entered {show(row.entered_km)} km on {row.occurred_at}, readings around it{" "}
-        {show(row.before_km)} km and {show(row.after_km)} km.
+        <Unchecked id={row.vehicle_id} />: {row.label}. Entered {row.entered_km_shown} km on {row.occurred_at}, readings around it{" "}
+        {row.before_km_shown} km and {row.after_km_shown} km.
       </p>
       <Waiting days={row.waiting_days} keeps={row.keeps} />
       <div className="actions">
@@ -516,7 +516,7 @@ export function FullAssumedRow({ row, token, reload }: { row: FullAssumedCar; to
       <ul>
         {row.events.map((e) => (
           <li key={e.event_id}>
-            {e.occurred_at}: {e.quantity} {e.unit}{" "}
+            {e.occurred_at}: {e.quantity_shown} {e.unit}{" "}
             <button
               type="button"
               disabled={busy}

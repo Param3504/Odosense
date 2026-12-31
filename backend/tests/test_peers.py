@@ -101,7 +101,7 @@ def test_ay4_a_car_above_the_floor_multiple_is_noted(client, auth):
     fleet(client, auth, (0.02, 0.02, 0.02, 0.02, 0.25))
     odd = by_plate(client, auth)["GJ05EE7878"]
     assert odd["state"] == "noted"
-    assert "read as 10 percent, the usual tolerance" in odd["text"]
+    assert "read as 10.0 percent, the usual tolerance" in odd["text"]
 
 
 def mixed_text(plate, switch_day, days=30):

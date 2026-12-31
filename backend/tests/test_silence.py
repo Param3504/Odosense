@@ -4,6 +4,7 @@ from app.models import DecisionLog, HoldMark, OdometerSilence, Upload
 from app.notes import NOTE_REGISTER
 from test_notes import report
 from test_summary import summary
+from shownless import plain
 from test_upload import add_source, add_vehicles, auth, make_owner, post
 
 PLATE = "KA01AA0001"
@@ -49,11 +50,11 @@ def test_bi1_a_car_with_trips_and_fills_and_no_reading_for_20_days_is_named(clie
     car = cars[0]
     assert car["registration"] == PLATE and car["silent_days"] == 20 and car["last_reading_on"] == "2026-11-10"
     assert car["trips"] == 20 and car["gps_km"] == 1000
-    assert car["fills"] == [{"unit": "litre", "quantity": 60.0, "count": 2}]
+    assert plain(car["fills"]) == [{"unit": "litre", "quantity": 60.0, "count": 2}]
     assert car["latest_activity_on"] == "2026-11-30"
     assert car["text"] == (
-        f"{PLATE}: no odometer reading for 20 days (last on 2026-11-10). In that time GPS shows 1000 km in "
-        "20 trips and fills of 60 litre (through 2026-11-30). These days and windows are not judged."
+        f"{PLATE}: no odometer reading for 20 days (last on 2026-11-10). In that time GPS shows 1000.0 km in "
+        "20 trips and fills of 60.00 litre (through 2026-11-30). These days and windows are not judged."
     )
     head = body["headline"]["odometer_silent"]
     assert head["cars"] == [{"vehicle_id": car["vehicle_id"], "registration": PLATE, "silent_days": 20}]
@@ -95,11 +96,11 @@ def test_bi4_fills_in_two_units_stay_two_entries(client, auth):
     )
     post(client, auth, "energy", text)
     car = silent(client, auth)["checks"]["odometer_silent"]["cars"][0]
-    assert car["fills"] == [
+    assert plain(car["fills"]) == [
         {"unit": "kg", "quantity": 5.0, "count": 1},
         {"unit": "litre", "quantity": 20.0, "count": 2},
     ]
-    assert "fills of 5 kg and 20 litre" in car["text"]
+    assert "fills of 5.00 kg and 20.00 litre" in car["text"]
 
 
 def test_bi5_a_new_reading_clears_the_line_and_the_interval_is_judged_as_one(client, auth):

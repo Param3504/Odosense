@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.engine.figures import add_twins, shown
 from app.auth import current_owner
 from app.db import get_session
 from app.engine.duplicates import LEFT_OUT, POSSIBLE_DUPLICATE
@@ -677,9 +678,8 @@ def _registration_matches_held(session: Session, owner: Owner) -> list:
     return found
 
 
-def _num_text(value) -> str:
-    rounded = round(value, 2)
-    return str(int(rounded)) if rounded == int(rounded) else str(rounded)
+def _num_text(value, unit="km") -> str:
+    return shown(value, unit)
 
 
 def _odometer_steps(session: Session, owner: Owner, vehicles: list) -> list:
@@ -804,7 +804,7 @@ def _energy_reported_cancelled(session: Session, owner: Owner, vehicles: list) -
         }
         statuses = " and ".join(dict.fromkeys(r.status for r in reports))
         text = (
-            f"{row['registration']}: a fill of {_num_text(event.quantity)} {event.unit} on "
+            f"{row['registration']}: a fill of {_num_text(event.quantity, event.unit)} {event.unit} on "
             f"{event.occurred_at.date().isoformat()} is counted, and a later file reported it {statuses}."
         )
         if window is not None and window.close_day is not None:
@@ -931,7 +931,7 @@ def _fills_no_full(session: Session, owner: Owner, vehicles: list, settings) -> 
                         "days": days,
                         "text": (
                             f"{vehicle.registration}: {len(mine)} fills in the last {days} days "
-                            f"({_plain_number(quantity)} {unit}) and none is marked full, so energy "
+                            f"({shown(quantity, unit)} {unit}) and none is marked full, so energy "
                             "cannot be judged until one is."
                         ),
                     }
@@ -1424,7 +1424,7 @@ def fleet_report(
         base["checks"]["odometer_trip_meter"] = _trip_meter(base["checks"]["odometer_readings_held"])
         base["headline"]["odometer_trip_meter"] = _named(base["checks"]["odometer_trip_meter"])
         base["headline"]["not_fully_checked"] = not_fully_checked(base["checks"], vehicles, age_days)
-        return base
+        return add_twins(base)
     start = end - timedelta(days=6)
     base["week_start"] = start.isoformat()
     base["week_end"] = end.isoformat()
@@ -1663,4 +1663,4 @@ def fleet_report(
     base["headline"]["standing_notices"] = sum(1 for n in base["notices"] if n["standing"])
     base["cars_flagged"] = sum(1 for c in cars if c["flagged"])
     base["cars_watched"] = sum(1 for c in cars if c["watch"] and not c["flagged"])
-    return base
+    return add_twins(base)

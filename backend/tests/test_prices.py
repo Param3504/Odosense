@@ -131,7 +131,7 @@ def test_m2_a_measured_energy_flag_is_valued_from_the_unexplained_litres(client,
         assert flag.unexplained_energy == 6.0
         assert flag.estimated_value == 540.0 and flag.value_basis == "measured_energy" and flag.value_currency == "INR"
         assert (
-            "Estimate at your recorded price: 540.0 INR (6.0 litre at 90.0 INR per litre, price from 2026-10-01)."
+            "Estimate at your recorded price: 540.00 INR (6.00 litre at 90.00 INR per litre, price from 2026-10-01)."
             in flag.explanation
         )
         assert numbers(flag.explanation) <= fact_numbers(flag.facts)

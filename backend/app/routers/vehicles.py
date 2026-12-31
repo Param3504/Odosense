@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.engine.figures import add_twins
 from app.auth import current_owner
 from app.config import load_settings
 from app.db import get_session
@@ -1077,7 +1078,7 @@ def vehicle_days(
         from_day = to_day - timedelta(days=DEFAULT_RANGE_DAYS - 1)
     extras = energy_extras(session, vehicle, from_day, to_day)
     if to_day is None:
-        return {"days": [], "intervals": [], **extras}
+        return add_twins({"days": [], "intervals": [], **extras})
     rows = list(
         session.scalars(
             select(DailyReconciliation)
@@ -1111,8 +1112,10 @@ def vehicle_days(
         )
         .order_by(ReconciliationInterval.start_day)
     )
-    return {
-        "days": [shape_day(row, revisions.get(row.day, [])) for row in rows],
-        "intervals": [shape_interval(i) for i in intervals],
-        **extras,
-    }
+    return add_twins(
+        {
+            "days": [shape_day(row, revisions.get(row.day, [])) for row in rows],
+            "intervals": [shape_interval(i) for i in intervals],
+            **extras,
+        }
+    )

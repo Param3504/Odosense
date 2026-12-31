@@ -52,8 +52,8 @@ def test_at1_an_honest_step_down_is_listed_and_still_flagged_with_the_continues_
     assert row["odometer_reading_id"] == ids[6] and row["continues"] is True and row["state"] == "open"
     assert row["from_km"] == 150500.0 and row["to_km"] == 220.0 and row["readings_since"] == 5
     assert row["text"] == (
-        "KA01AA0001: the odometer dropped from 150500 km to 220 km on 2026-11-07 and continues from "
-        "220 km. The data cannot say why. Check the car."
+        "KA01AA0001: the odometer dropped from 150500.0 km to 220.0 km on 2026-11-07 and continues from "
+        "220.0 km. The data cannot say why. Check the car."
     )
     days = days_of(client, car_id)
     assert days[7].problem == "odometer_backward" and days[7].odo_km is None
@@ -115,7 +115,7 @@ def test_at4_a_low_last_reading_is_listed_without_an_action_and_does_not_wait(cl
     car_id, ids = run(client, figures)
     row = steps(client, auth)[0]
     assert row["continues"] is False and row["readings_since"] == 0
-    assert "no later reading continues from 120 km yet" in row["text"]
+    assert "no later reading continues from 120.0 km yet" in row["text"]
     refused = post(client, auth, ids[6])
     assert refused.status_code == 422
     body = report(client, auth)

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.engine.figures import FIGURES_NOTE, add_twins, shown
 from app.auth import current_owner
 from app.config import load_settings
 from app.db import get_session
@@ -546,17 +547,17 @@ def _caveat_lines(car, learning_days, hold_age_days, rhythm=None, settings_lines
         )
     not_compared = distance["not_compared"]
     if not_compared["days"] > 0:
-        lines.append(f"not compared: {not_compared['gps_km']} km GPS on {not_compared['days']} days")
+        lines.append(f"not compared: {shown(not_compared['gps_km'], 'km')} km GPS on {not_compared['days']} days")
         for r in not_compared["reasons"]:
             lines.append(
-                f"{r['gps_km']} km GPS on {r['days']} days: {NOT_COMPARED_WHY.get(r['why'], r['why'])}"
+                f"{shown(r['gps_km'], 'km')} km GPS on {r['days']} days: {NOT_COMPARED_WHY.get(r['why'], r['why'])}"
             )
     if distance["includes_empty_running"]:
         lines.append("includes empty running to pickups")
     if distance["ratio_covered_km"] is not None:
-        lines.append(f"the confirmed ratio covers {distance['ratio_covered_km']} km")
+        lines.append(f"the confirmed ratio covers {shown(distance['ratio_covered_km'], 'km')} km")
     for w in car["watch"]:
-        figure = "not judged" if w["running_km"] is None else f"{w['running_km']} km"
+        figure = "not judged" if w["running_km"] is None else f"{shown(w['running_km'], 'km')} km"
         lines.append(f"on watch: {figure} so far")
     if car["intervals_outside"] > 0:
         lines.append(
@@ -597,10 +598,10 @@ def _caveat_lines(car, learning_days, hold_age_days, rhythm=None, settings_lines
     for e in car["energy"]:
         name = _energy_name(e)
         if e["gap_unconfirmed_qty"] is not None and e["gap_unconfirmed_qty"] > 0:
-            lines.append(f"{name}: {e['gap_unconfirmed_qty']} {e['unit']} of the gap is within the stated uncertainty")
+            lines.append(f"{name}: {shown(e['gap_unconfirmed_qty'], e['unit'])} {e['unit']} of the gap is within the stated uncertainty")
         for n in e["not_judged"]:
             why = WINDOW_WHY.get(n["why"], n["why"].replace("_", " "))
-            lines.append(f"{name}: not judged: {n['qty']} {e['unit']} in {n['windows']} windows, {why}")
+            lines.append(f"{name}: not judged: {shown(n['qty'], e['unit'])} {e['unit']} in {n['windows']} windows, {why}")
     return lines
 
 
@@ -634,11 +635,12 @@ def build_summary(session: Session, owner: Owner, period, start, end):
         "report_lag": lag,
         "upload_refused": refusals.refused_files(session, owner.id, settings.upload_reject_share),
         "value_not_estimated": _value_not_estimated(session, owner),
+        "figures_note": FIGURES_NOTE,
         "cars": [],
         "totals": {"cars": 0, **_total_distance([]), "energy": [], "recorded": []},
     }
     if first is None:
-        return base
+        return add_twins(base)
     days_in_period = base["days_in_period"]
     rows = defaultdict(list)
     for r in session.scalars(
@@ -851,7 +853,7 @@ def build_summary(session: Session, owner: Owner, period, start, end):
         "energy": _merge_energy(all_entries),
         "recorded": _merge_recorded([e for c in cars for e in c["recorded"]]),
     }
-    return base
+    return add_twins(base)
 
 
 @router.get("/fleet/summary")

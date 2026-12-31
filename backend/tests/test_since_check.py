@@ -63,7 +63,7 @@ def test_an1_a_flag_checked_at_100_km_shows_the_running_line_for_four_steps_and_
     assert len(flags) == 1 and flags[0]["id"] == flag_id and flags[0]["status"] == "open"
     since = flags[0]["since_check"]
     assert since["value"] == 40.0 and since["unit"] == "km" and since["growth_threshold"] == 50.0
-    assert "50 km" in since["text"] and "40 km more" in since["text"]
+    assert "50.0 km" in since["text"] and "40.0 km more" in since["text"]
     data = report(client, auth)
     assert data["cars_flagged"] == before
     building = data["headline"]["checked_building"]
@@ -71,7 +71,7 @@ def test_an1_a_flag_checked_at_100_km_shows_the_running_line_for_four_steps_and_
     row = building["cars"][0]
     assert row["registration"] == "KA01AA0001" and row["since_check_value"] == 40.0 and row["unit"] == "km"
     assert row["checked_figure"] == 100.0 and row["flag_id"] == flag_id
-    assert row["text"].startswith("Checked, still building: KA01AA0001 +40 km since ")
+    assert row["text"].startswith("Checked, still building: KA01AA0001 +40.0 km since ")
     assert car_row(data, car_id)["flags"][0]["since_check"] == since
 
 
@@ -116,7 +116,7 @@ def test_an3_an_energy_flag_shows_its_figure_in_litres_never_km(session):
     assert flag.since_check_value == 5.0 and flag.since_check_unit == "litre"
     row = since_check_row(flag, Settings())
     assert row["unit"] == "litre" and row["growth_threshold"] == 6.0
-    assert "km" not in row["text"] and "5 litre more, against 6 litre" in row["text"]
+    assert "km" not in row["text"] and "5.00 litre more, against 6.00 litre" in row["text"]
 
 
 def test_an4_a_kind_with_no_figure_says_so_and_has_no_value(client, auth):
@@ -183,7 +183,7 @@ def test_an6_three_checks_in_twelve_weeks_give_a_repeat_count_with_distinct_flag
     assert times["count"] == 4 and times["weeks"] == 12
     assert times["total_km"] == 30.0 + 45.0 + 20.0
     assert times["total_energy"] == []
-    assert times["text"] == "Checked 4 times in 12 weeks; 95 km unexplained in all."
+    assert times["text"] == "Checked 4 times in 12 weeks; 95.0 km unexplained in all."
     car = car_row(summary(client, auth), car_id)
     assert car["checked_times"] == times
     assert times["text"] in car["caveat_lines"]

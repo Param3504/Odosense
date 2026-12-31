@@ -25,6 +25,7 @@ from test_energy import add_event
 from test_fleet import CHECK_START, add_series, outage_series
 from test_flagging import START, add_pattern, fact_numbers, numbers
 from test_ratio import api_car, make_car, noisy
+from shownless import plain
 from test_upload import auth, make_owner
 
 NOW = datetime(2026, 12, 1, 9)
@@ -71,7 +72,7 @@ def test_flagged_cars_come_first_with_figures_and_no_driver_field(client, auth):
     by_id = {c["vehicle_id"]: c for c in body["cars"]}
     assert by_id[ids[2]]["flagged"] and by_id[ids[2]]["unexplained_km"] == 36.0
     assert by_id[ids[2]]["unexplained_energy"] is None
-    assert by_id[ids[1]]["unexplained_energy"] == {"value": 20.0, "unit": "litre"}
+    assert by_id[ids[1]]["unexplained_energy"] == {"value": 20.0, "value_shown": "20.00", "unit": "litre"}
     clean = by_id[ids[0]]
     assert clean["flagged"] is False and clean["flags"] == [] and clean["unexplained_km"] is None
     assert clean["state_counts"]["ok"] == 3 and clean["sources"] == {"trips": ["platform"], "odometer": "manual"}
@@ -155,7 +156,7 @@ def test_withdrawn_flags_of_the_week_carry_reason_and_note(client, auth):
     car = body["cars"][0]
     assert car["flags"] == [] and len(car["withdrawn"]) == 2
     assert all(w["withdrawn_reason"] == "data_changed" and "steady ratio" in w["withdrawn_note"] for w in car["withdrawn"])
-    assert car["steady_ratio"]["status"] == "confirmed" and "12 percent" in car["steady_ratio"]["applied_text"]
+    assert car["steady_ratio"]["status"] == "confirmed" and "12.0 percent" in car["steady_ratio"]["applied_text"]
     assert body["rebuilt_at"] is not None
     assert car["sources"]["trips"] == ["platform"]
 
@@ -270,7 +271,7 @@ def test_j1_evidence_days_are_the_stored_day_rows_newest_first(client, auth):
         stored = {r.day.isoformat(): r for r in s.scalars(select(DailyReconciliation).where(DailyReconciliation.vehicle_id == ids[0]))}
     for entry in evidence["days"]:
         row = stored[entry["day"]]
-        assert entry == {
+        assert plain(entry) == {
             "day": entry["day"],
             "odo_km": row.odo_km,
             "gps_km": row.gps_km,
@@ -318,11 +319,11 @@ def test_j1_an_energy_flag_carries_windows_with_units_and_held_events_carry_even
     assert len(gap["windows"]) == 2 and gap["events"] == []
     for window in gap["windows"]:
         assert window["unit"] == "litre" and window["gap_qty"] == 6.0 and window["state"] == "gap"
-        assert set(window) == {"id", "energy_type", "unit", "opened_at", "closed_at", "used_qty", "expected_qty",
+        assert {k for k in window if not k.endswith("_shown")} == {"id", "energy_type", "unit", "opened_at", "closed_at", "used_qty", "expected_qty",
                                "gap_qty", "gap_pct", "distance_km", "uncertainty_km", "state", "reason", "is_estimate",
                                    "less_certain_reason"}
     held = flags["energy_event_held"]["evidence"]
-    assert held["events"] == [
+    assert plain(held["events"]) == [
         {"id": event_id, "occurred_at": "2026-11-29T13:00:00", "quantity": 80.0, "unit": "litre", "reason": "over_capacity"}
     ]
 
@@ -509,9 +510,9 @@ def test_j3_3_a_long_running_watch_row_is_stored_and_listed(client, auth):
     listed = head["long_running_watch"]
     assert [r["vehicle_id"] for r in listed] == [ids[1], ids[0]]
     for row in listed:
-        assert set(row) == {"vehicle_id", "registration", "flag_id", "running_km", "weeks_building", "building_days"}
+        assert set(plain(row)) == {"vehicle_id", "registration", "flag_id", "running_km", "weeks_building", "building_days"}
     assert listed[0]["running_km"] > listed[1]["running_km"]
-    assert listed[1] == {
+    assert plain(listed[1]) == {
         "vehicle_id": ids[0],
         "registration": "KA01AA0001",
         "flag_id": long_row["id"],

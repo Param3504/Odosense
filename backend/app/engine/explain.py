@@ -1,3 +1,5 @@
+from app.engine.figures import against, shown
+
 ASSUMED_FULL_REASON = "full fill assumed, not stated"
 PAID_ONLY_TEXT = (
     " The gap includes empty running; the baseline is learned per car and never shared."
@@ -23,7 +25,7 @@ def source_unit_text(per_car, cars, source, percent, days, gps_km, odo_km, label
     else:
         head = f"All {cars} cars on {source} read"
     text = (
-        f"{head} about {percent} percent of the odometer over {days} days "
+        f"{head} about {shown(percent, 'percent')} percent of the odometer over {days} days "
         f"({gps_km} km of GPS against {odo_km} km). That is close to a {label} conversion, "
         f"so the source may report {label}. Nothing was converted; check the unit of the source."
     )
@@ -35,7 +37,7 @@ def source_unit_text(per_car, cars, source, percent, days, gps_km, odo_km, label
 def source_unit_flag_line(source_unit):
     if source_unit["per_car"]:
         return (
-            f"This car alone reads about {source_unit['percent']} percent of the odometer; "
+            f"This car alone reads about {shown(source_unit['percent'], 'percent')} percent of the odometer; "
             "a single car can also have a real gap. "
         )
     return source_unit["text"] + " "
@@ -48,7 +50,7 @@ def _cause(f):
 
 
 def _percent(value):
-    return f"{value:g}"
+    return shown(value, "percent")
 
 
 def _lapsed(f):
@@ -97,11 +99,11 @@ def _steady(f):
 
 
 def km(value):
-    return f"{value:.1f}"
+    return shown(value, "km")
 
 
-def qty(value):
-    return f"{value:.2f}"
+def qty(value, unit):
+    return shown(value, unit)
 
 
 def _promoted(f):
@@ -188,9 +190,11 @@ def _gps_exceeds(f):
 
 def _energy_gap(f):
     text = (
-        f"Used {qty(f['used_qty'])} {f['unit']} against {qty(f['expected_qty'])} {f['unit']} "
-        f"expected in {f['windows']} windows in a row, {qty(f['gap_qty'])} {f['unit']} more."
+        f"Used {qty(f['used_qty'], f['unit'])} {f['unit']} against {qty(f['expected_qty'], f['unit'])} {f['unit']} "
+        f"expected in {f['windows']} windows in a row, {qty(f['gap_qty'], f['unit'])} {f['unit']} more."
     )
+    if f.get("lowest_gap_pct") is not None:
+        text += f" The smallest gap in these windows was {against(f['lowest_gap_pct'], f['tol_pct'], 'percent')}."
     if f.get("measure_point") in ("wall", "battery"):
         text += f" Measured at the {f['measure_point']}."
     if f.get("assumed_windows"):
@@ -203,9 +207,9 @@ def _energy_gap(f):
 
 def _energy_without_distance(f):
     if f["fills"] == 1:
-        return f"{qty(f['quantity'])} {f['unit']} added with no distance since the previous fill."
+        return f"{qty(f['quantity'], f['unit'])} {f['unit']} added with no distance since the previous fill."
     return (
-        f"{qty(f['quantity'])} {f['unit']} added over {f['fills']} fills with no distance "
+        f"{qty(f['quantity'], f['unit'])} {f['unit']} added over {f['fills']} fills with no distance "
         "since the previous fill."
     )
 
@@ -219,20 +223,20 @@ def _energy_unverifiable(f):
     if f["estimate_suspect"] and f["gap_qty"] is not None:
         return (
             lead
-            + f"Since the last full fill {qty(f['used_qty'])} {f['unit']} was added against "
-            f"{qty(f['expected_qty'])} {f['unit']} expected, {qty(f['gap_qty'])} {f['unit']} more."
+            + f"Since the last full fill {qty(f['used_qty'], f['unit'])} {f['unit']} was added against "
+            f"{qty(f['expected_qty'], f['unit'])} {f['unit']} expected, {qty(f['gap_qty'], f['unit'])} {f['unit']} more."
         )
     return (
         lead
-        + f"{qty(f['used_qty'])} {f['unit']} was added. This estimate cannot show a shortfall: "
+        + f"{qty(f['used_qty'], f['unit'])} {f['unit']} was added. This estimate cannot show a shortfall: "
         "the tank may still hold the rest. Record a full fill to close the window."
     )
 
 
 def _energy_event_held(f):
     return (
-        f"{qty(f['quantity'])} {f['unit']} is more than the car can hold, "
-        f"{qty(f['capacity_qty'])} {f['unit']}; confirm or correct it."
+        f"{qty(f['quantity'], f['unit'])} {f['unit']} is more than the car can hold, "
+        f"{qty(f['capacity_qty'], f['unit'])} {f['unit']}; confirm or correct it."
     )
 
 
@@ -261,7 +265,7 @@ def _held_odometer(f):
         return ""
     return (
         f" On {f['held_high_days']} of the {f['held_days']} held days the odometer showed at least "
-        f"{f['held_odo_multiple']:g} times this car's usual {f['usual_day_km']:g} km a day while "
+        f"{shown(f['held_odo_multiple'], 'multiple')} times this car's usual {km(f['usual_day_km'])} km a day while "
         "GPS was lost. The cause is unknown."
     )
 
@@ -275,11 +279,11 @@ def _held_building(f):
 def held_check_text(check):
     if check["usual_day_km"] is None:
         return (
-            f"The odometer showed {check['odo_km']:g} km. No usual day is known for this car yet."
+            f"The odometer showed {km(check['odo_km'])} km. No usual day is known for this car yet."
         )
     return (
-        f"The odometer showed {check['odo_km']:g} km, {check['multiple']:g} times this car's recent "
-        f"usual {check['usual_day_km']:g} km a day, while GPS was lost. The cause is unknown."
+        f"The odometer showed {km(check['odo_km'])} km, {shown(check['multiple'], 'multiple')} times this car's recent "
+        f"usual {km(check['usual_day_km'])} km a day, while GPS was lost. The cause is unknown."
     )
 
 
@@ -289,15 +293,15 @@ def _money(f):
     if f.get("estimated_value") is None:
         return ""
     text = (
-        f" Estimate at your recorded price: {f['estimated_value']} {f['currency']} "
-        f"({f['value_qty']} {f['value_unit']} at {f['price_per_unit']} {f['currency']} "
+        f" Estimate at your recorded price: {shown(f['estimated_value'], 'currency')} {f['currency']} "
+        f"({shown(f['value_qty'], f['value_unit'])} {f['value_unit']} at {shown(f['price_per_unit'], 'currency')} {f['currency']} "
         f"per {f['value_unit']}, price from {f['price_from']})."
     )
     if f["value_basis"] == "km_at_car_figure":
         source = "own history" if f["value_efficiency_source"] == "own" else "model figure"
         text += (
-            f" Estimated from the car's efficiency: {f['value_km']} km at "
-            f"{f['value_efficiency']} {f['efficiency_unit']} ({source})."
+            f" Estimated from the car's efficiency: {km(f['value_km'])} km at "
+            f"{shown(f['value_efficiency'], 'multiple')} {f['efficiency_unit']} ({source})."
         )
     if f.get("price_basis") == "wall":
         text += " The price is taken as the wall price (charger or meter), not the battery."
@@ -358,26 +362,21 @@ def steady_line(status, confirmed_percent, applying=True, review_state=None):
     return line
 
 
-def _plain(value):
-    rounded = round(value, 2)
-    return str(int(rounded)) if rounded == int(rounded) else str(rounded)
-
-
 def mixed_label(parts):
     wall = parts["wall_qty"] + parts["unspecified_qty"]
     return (
-        f"wall and battery energy in one window: {_plain(wall)} kWh at the wall, "
-        f"{_plain(parts['battery_qty'])} kWh at the battery; the wall part is read at "
-        f"{_plain(parts['loss_share'] * 100)} percent loss and that loss is counted as uncertain "
-        f"({_plain(parts['loss_qty'])} kWh)."
+        f"wall and battery energy in one window: {shown(wall, 'kWh')} kWh at the wall, "
+        f"{shown(parts['battery_qty'], 'kWh')} kWh at the battery; the wall part is read at "
+        f"{shown(parts['loss_share'] * 100, 'percent')} percent loss and that loss is counted as uncertain "
+        f"({shown(parts['loss_qty'], 'kWh')} kWh)."
     )
 
 
 def baseline_text(check):
     text = (
         "This car has covered about "
-        f"{check['worse_share'] * 100:.1f} percent less distance on the same energy than the model figure "
-        f"({check['own_efficiency']:.1f} against {check['model_efficiency']:.1f} {check['efficiency_unit']})."
+        f"{shown(check['worse_share'] * 100, 'percent')} percent less distance on the same energy than the model figure "
+        f"({shown(check['own_efficiency'], 'multiple')} against {shown(check['model_efficiency'], 'multiple')} {check['efficiency_unit']})."
     )
     if check.get("measure_point") in ("wall", "battery"):
         text += f" Measured at the {check['measure_point']}."
@@ -392,8 +391,7 @@ SETTLING_LABEL = "data may still arrive"
 UNCHECKED = "unchecked"
 
 
-def _km(value):
-    return f"{round(value, 1):.1f}".rstrip("0").rstrip(".")
+_km = km
 
 
 def reading_held_text(row):
@@ -434,9 +432,9 @@ def fill_inside_trip_text(row):
 
 def standby_note_text(row):
     return (
-        f"{row['event_count']} small fills or charges ({qty(row['quantity'])} {row['unit']} in all) with "
-        f"no distance between {row['first_day']} and {row['last_day']}. Below {qty(row['minimum'])} "
-        f"{row['unit']}, so this is a note, not a flag. Parked use such as air conditioning, "
+        f"{row['event_count']} small fills or charges ({qty(row['quantity'], row['unit'])} {row['unit']} in all) with "
+        f"no distance between {row['first_day']} and {row['last_day']}. That is "
+        f"{against(row['quantity'], row['minimum'], row['unit'])}, so this is a note, not a flag. Parked use such as air conditioning, "
         "preconditioning or standby gives energy like this."
     )
 
@@ -471,33 +469,33 @@ def fill_held_text(row):
     other = row.get("duplicate_of")
     if row["reason"] == "possible_duplicate" and other:
         return (
-            f"A fill of {qty(row['quantity'])} {row['unit']} on {row['occurred_at']} from {row['source']} "
-            f"may be the same fill as {qty(other['quantity'])} {other['unit']} on {other['occurred_at']} "
+            f"A fill of {qty(row['quantity'], row['unit'])} {row['unit']} on {row['occurred_at']} from {row['source']} "
+            f"may be the same fill as {qty(other['quantity'], other['unit'])} {other['unit']} on {other['occurred_at']} "
             f"from {other['source']}, so it is held out of the energy check. Keep both or leave this one out."
         )
     far = row.get("far")
     if far is not None and row.get("corrected_quantity") is None:
         return (
-            f"A fill of {qty(row['quantity'])} {far['unit']} on {row['occurred_at']} is held out of the "
-            f"energy check because it is {far['multiple']:.1f} times the largest earlier fill of this car "
-            f"({qty(far['reference_qty'])} {far['unit']}, of {far['earlier_fills']} earlier fills) and no "
+            f"A fill of {qty(row['quantity'], far['unit'])} {far['unit']} on {row['occurred_at']} is held out of the "
+            f"energy check because it is {shown(far['multiple'], 'multiple')} times the largest earlier fill of this car "
+            f"({qty(far['reference_qty'], far['unit'])} {far['unit']}, of {far['earlier_fills']} earlier fills) and no "
             "capacity is recorded. Keep it as entered if it is right, or enter the right quantity. If you "
             f"know the tank size, record it as the car's capacity; it is at least "
-            f"{qty(far['capacity_at_least_qty'])} {far['unit']}. Nothing is recorded for you."
+            f"{qty(far['capacity_at_least_qty'], far['unit'])} {far['unit']}. Nothing is recorded for you."
         )
     reason = FILL_HELD_REASONS.get(row["reason"], "it cannot be right")
     capacity = ""
     if row["capacity_qty"] is not None:
-        capacity = f" ({qty(row['capacity_qty'])} {row['unit']})"
+        capacity = f" ({qty(row['capacity_qty'], row['unit'])} {row['unit']})"
     corrected = row.get("corrected_quantity")
     if corrected is not None:
         return (
-            f"A fill of {qty(row['uploaded_quantity'])} {row['unit']} on {row['occurred_at']} was "
-            f"uploaded; you corrected it to {qty(corrected)} {row['unit']}, which is still more than "
+            f"A fill of {qty(row['uploaded_quantity'], row['unit'])} {row['unit']} on {row['occurred_at']} was "
+            f"uploaded; you corrected it to {qty(corrected, row['unit'])} {row['unit']}, which is still more than "
             f"the car can hold{capacity}. Keep the uploaded figure, or enter the right quantity."
         )
     return (
-        f"A fill of {qty(row['quantity'])} {row['unit']} on {row['occurred_at']} is held out of the "
+        f"A fill of {qty(row['quantity'], row['unit'])} {row['unit']} on {row['occurred_at']} is held out of the "
         f"energy check because {reason}{capacity}. Keep it as entered or enter the right quantity."
     )
 

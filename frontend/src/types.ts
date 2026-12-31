@@ -1,7 +1,7 @@
 export type Keeps =
-  | { days: number; odometer_km: number | null }
+  | { days: number; odometer_km: number | null; odometer_km_shown: string }
   | { days: number; judged_as_one: boolean }
-  | { quantity: number; unit: string }
+  | { quantity: number; quantity_shown: string; unit: string }
   | { rows: number }
   | null;
 
@@ -23,6 +23,7 @@ export type NamedCar = { vehicle_id: number; registration: string };
 export type CarList = { count: number; cars: NamedCar[] };
 
 export type LongRunning = {
+  running_km_shown: string;
   vehicle_id: number;
   registration: string;
   flag_id: number;
@@ -77,7 +78,7 @@ export type FullAssumedCar = {
   registration: string;
   windows: number;
   fills: number;
-  events: { event_id: number; occurred_at: string; quantity: number; unit: string }[];
+  events: { event_id: number; occurred_at: string; quantity: number; quantity_shown: string; unit: string }[];
   text: string;
 };
 
@@ -164,6 +165,7 @@ export type UploadResponse = {
 };
 
 export type Headline = {
+  estimated_value_total_shown: string;
   week_start: string | null;
   week_end: string | null;
   rebuilt_at: string | null;
@@ -196,6 +198,10 @@ export type Headline = {
 };
 
 export type EvidenceDay = {
+  odo_km_shown: string;
+  gps_km_shown: string;
+  unexplained_km_shown: string;
+  excess_km_shown: string;
   day: string;
   odo_km: number | null;
   gps_km: number | null;
@@ -207,6 +213,12 @@ export type EvidenceDay = {
 };
 
 export type EvidenceWindow = {
+  used_qty_shown: string;
+  expected_qty_shown: string;
+  gap_qty_shown: string;
+  gap_pct_shown: string;
+  distance_km_shown: string;
+  uncertainty_km_shown: string;
   id: number;
   energy_type: string;
   unit: string;
@@ -225,6 +237,7 @@ export type EvidenceWindow = {
 };
 
 export type EvidenceEvent = {
+  quantity_shown: string;
   id: number;
   occurred_at: string;
   quantity: number;
@@ -269,6 +282,9 @@ export type CheckedBuilding = {
 };
 
 export type FlagRow = {
+  unexplained_km_shown: string;
+  unexplained_energy_shown: string;
+  running_km_shown: string;
   id: number;
   kind: string;
   tier: string;
@@ -309,6 +325,7 @@ export type WithdrawnRow = {
 };
 
 export type SteadyRatio = {
+  ignored_km_week_shown: string;
   status: string;
   review_state: string;
   applying: boolean;
@@ -343,6 +360,8 @@ export type Correction = {
 export type Formerly = { alias_id: number; registration: string; until: string };
 
 export type Car = {
+  unexplained_km_shown: string;
+  estimated_value_shown: string;
   vehicle_id: number;
   registration: string;
   energy_type: string;
@@ -359,7 +378,7 @@ export type Car = {
   watch: FlagRow[];
   withdrawn: WithdrawnRow[];
   unexplained_km: number | null;
-  unexplained_energy: { value: number; unit: string } | null;
+  unexplained_energy: { value: number; value_shown: string; unit: string } | null;
   state_counts: Record<string, number>;
   revised_days: number;
   settling_days: number;
@@ -400,6 +419,9 @@ export type Notice = {
 };
 
 export type EventOdometer = Aged & {
+  entered_km_shown: string;
+  before_km_shown: string;
+  after_km_shown: string;
   vehicle_id: number;
   event_id: number;
   occurred_at: string;
@@ -417,6 +439,11 @@ export type CapacityCheck = {
 };
 
 export type HeldReading = Aged & {
+  reading_km_shown: string;
+  previous_km_shown: string;
+  next_km_shown: string;
+  previous_gps_km_shown: string;
+  next_gps_km_shown: string;
   vehicle_id: number;
   registration: string;
   reading_id: number;
@@ -445,6 +472,8 @@ export type TripMeterNote = {
 };
 
 export type StandbyNote = {
+  quantity_shown: string;
+  minimum_shown: string;
   vehicle_id: number;
   registration: string;
   first_day: string;
@@ -459,11 +488,12 @@ export type StandbyNote = {
 export type DayFigure = {
   day: string;
   interval: boolean;
-  with_trip: { gps_km: number | null; unexplained_km: number | null };
-  without_trip: { gps_km: number | null; unexplained_km: number | null };
+  with_trip: { gps_km: number | null; unexplained_km: number | null; gps_km_shown: string; unexplained_km_shown: string };
+  without_trip: { gps_km: number | null; unexplained_km: number | null; gps_km_shown: string; unexplained_km_shown: string };
 };
 
 export type ImplausibleTrip = Aged & {
+  distance_km_shown: string;
   vehicle_id: number;
   registration: string;
   trip_id: number;
@@ -481,6 +511,9 @@ export type ImplausibleTrip = Aged & {
 };
 
 export type FillHeld = Aged & {
+  quantity_shown: string;
+  uploaded_quantity_shown: string;
+  capacity_qty_shown: string;
   vehicle_id: number;
   registration: string;
   event_id: number;
@@ -494,7 +527,7 @@ export type FillHeld = Aged & {
   capacity_qty: number | null;
   far: { multiple: number; reference_qty: number; earlier_fills: number; unit: string; capacity_at_least_qty: number } | null;
   source: string;
-  duplicate_of: { event_id: number; occurred_at: string; quantity: number; unit: string; source: string } | null;
+  duplicate_of: { event_id: number; occurred_at: string; quantity: number; quantity_shown: string; unit: string; source: string } | null;
   text: string;
 };
 
@@ -502,11 +535,12 @@ export type ReportedCancelled = Aged & {
   energy_event_id: number;
   vehicle_id: number;
   registration: string;
-  fill: { occurred_at: string; quantity: number; unit: string; energy_type: string; source: string };
+  fill: { occurred_at: string; quantity: number; quantity_shown: string; unit: string; energy_type: string; source: string };
   reports: {
     not_counted_id: number;
     status: string;
     quantity: number;
+    quantity_shown: string;
     unit: string;
     source: string;
     upload_id: number | null;
@@ -516,6 +550,8 @@ export type ReportedCancelled = Aged & {
 };
 
 export type OdometerStep = Aged & {
+  from_km_shown: string;
+  to_km_shown: string;
   odometer_reading_id: number;
   vehicle_id: number;
   registration: string;
@@ -828,7 +864,7 @@ export type ReportResult =
   | { kind: "unauthorised" }
   | { kind: "error"; message: string };
 
-export type NotJudged = { why: string; windows: number; qty: number };
+export type NotJudged = { why: string; windows: number; qty: number; qty_shown: string };
 
 export type SummaryEnergy = {
   energy_type: string;
@@ -838,13 +874,17 @@ export type SummaryEnergy = {
   expected_qty: number | null;
   gap_qty: number | null;
   gap_unconfirmed_qty: number | null;
+  used_qty_shown: string;
+  expected_qty_shown: string;
+  gap_qty_shown: string;
+  gap_unconfirmed_qty_shown: string;
   windows_judged: number;
   windows_not_judged: number;
   not_judged_qty: number;
   not_judged: NotJudged[];
 };
 
-export type SplitPart = { days: number; km: number | null };
+export type SplitPart = { days: number; km: number | null; km_shown: string };
 
 export type SummaryDistance = {
   compared_days: number;
@@ -852,12 +892,21 @@ export type SummaryDistance = {
   odometer_km: number | null;
   unexplained_km: number | null;
   gps_exceeds_odometer_km: number | null;
+  gps_km_shown: string;
+  odometer_km_shown: string;
+  unexplained_km_shown: string;
+  gps_exceeds_odometer_km_shown: string;
   split: {
     on_gap_days: SplitPart & { settling_days: number; fleet_held_days: number };
-    within_tolerance: SplitPart & { of_which_rounding_km: number | null };
+    within_tolerance: SplitPart & { of_which_rounding_km: number | null; of_which_rounding_km_shown: string };
     learning: SplitPart;
   };
-  not_compared: { days: number; gps_km: number; reasons: { why: string; days: number; gps_km: number }[] };
+  not_compared: {
+    days: number;
+    gps_km: number;
+    gps_km_shown: string;
+    reasons: { why: string; days: number; gps_km: number; gps_km_shown: string }[];
+  };
 };
 
 export type Recorded = {
@@ -868,6 +917,9 @@ export type Recorded = {
   quantity: number;
   held_events: number;
   held_quantity: number;
+  quantity_shown: string;
+  held_quantity_shown: string;
+  value_shown: string;
   value: number | null;
   currency: string | null;
   unpriced_events: number;
@@ -903,7 +955,16 @@ export type SummaryCar = {
     odometer_source: string | null;
     coverage: string;
   };
-  intervals: { start_day: string; end_day: string; odo_km: number | null; gps_km: number; unexplained_km: number | null; state: string }[];
+  intervals: {
+    start_day: string;
+    end_day: string;
+    odo_km: number | null;
+    odo_km_shown: string;
+    gps_km: number;
+    gps_km_shown: string;
+    unexplained_km: number | null;
+    state: string;
+  }[];
   intervals_outside: number;
   energy: (SummaryEnergy & { efficiency_source: string | null; is_estimate: boolean })[];
   recorded: Recorded[];
@@ -912,10 +973,11 @@ export type SummaryCar = {
     opened_at: string | null;
     closed_at: string | null;
     used_qty: number;
+    used_qty_shown: string;
     unit: string;
     label: string | null;
   }[];
-  open_windows: { energy_type: string; unit: string; opened_at: string | null; used_qty_so_far: number }[];
+  open_windows: { energy_type: string; unit: string; opened_at: string | null; used_qty_so_far: number; used_qty_so_far_shown: string }[];
   events_held: number;
   odometer_silent: boolean;
   not_fully_checked: boolean;
@@ -936,6 +998,7 @@ export type FleetSummary = {
   report_lag: ReportLag;
   upload_refused: RefusedFiles;
   value_not_estimated: ValueNotEstimated;
+  figures_note: string;
   cars: SummaryCar[];
   totals: SummaryDistance & {
     cars: number;

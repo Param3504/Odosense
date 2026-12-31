@@ -80,8 +80,8 @@ def test_bj1_a_second_devices_overlapping_trips_are_recorded_and_noted(client, a
     item = block(client, auth)["cars"][0]
     assert item["device_a"] == "DEV-A" and item["device_b"] == "DEV-B" and item["primary_device"] is None
     assert item["text"] == (
-        f"{PLATE}, source gps: devices DEV-A and DEV-B report overlapping trips: 5 trips, 400 km counted once, "
-        "800 km if both were counted. The figure used is device DEV-A's (the first loaded)."
+        f"{PLATE}, source gps: devices DEV-A and DEV-B report overlapping trips: 5 trips, 400.0 km counted once, "
+        "800.0 km if both were counted. The figure used is device DEV-A's (the first loaded)."
     )
 
 
@@ -209,7 +209,7 @@ def test_bj_the_summary_carries_one_line_per_car(client, auth):
     two_devices(client, auth)
     data = summary(client, auth, start="2026-11-01", end="2026-11-05")
     lines = [line for line in data["cars"][0]["caveat_lines"] if "report overlapping trips" in line]
-    assert len(lines) == 1 and "800 km if both were counted" in lines[0]
+    assert len(lines) == 1 and "800.0 km if both were counted" in lines[0]
 
 
 def test_bj_the_settings_have_ranges_and_raising_them_needs_a_note(client, auth):

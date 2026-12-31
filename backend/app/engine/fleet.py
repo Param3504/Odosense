@@ -2,6 +2,7 @@ import statistics
 from datetime import timedelta
 
 from app.engine.explain import notice_text, source_unit_text
+from app.engine.figures import shown
 
 GPS_LOSS = "gps_loss"
 SOURCE_UNIT = "source_unit"
@@ -140,7 +141,7 @@ def build_fleet(rows, settings, latest_day):
 
 
 def _plain(value):
-    return f"{round(value, 1):g}"
+    return shown(value, "km")
 
 
 def _unit_compared(row, settings):
@@ -257,16 +258,16 @@ PEER_COMPARED_STATES = ("ok", "gap", "calibrating")
 
 
 def peer_text(entry, registration):
-    percent = round(entry["ratio"] * 100, 1)
-    median = round(entry["peer_median_ratio"] * 100, 1)
+    percent = entry["ratio"] * 100
+    median = entry["peer_median_ratio"] * 100
     floor = ""
     if entry["floor_ratio"] is not None and entry["floor_ratio"] > entry["peer_median_ratio"]:
-        floor = f" (read as {round(entry['floor_ratio'] * 100, 1):g} percent, the usual tolerance)"
+        floor = f" (read as {shown(entry['floor_ratio'] * 100, 'percent')} percent, the usual tolerance)"
     return (
         f"{registration}: over {entry['days']} days from {entry['window_start']} to {entry['window_end']}, "
-        f"{round(entry['unexplained_km'], 1):g} km of {round(entry['paid_km'], 1):g} paid km ({percent:g} percent) "
-        f"were not explained by trips. The other {entry['peer_count']} paid-only cars are at {median:g} percent "
-        f"in the middle{floor}, so this car is {round(entry['multiple'], 1):g} times as high. Cars on different "
+        f"{shown(entry['unexplained_km'], 'km')} km of {shown(entry['paid_km'], 'km')} paid km ({shown(percent, 'percent')} percent) "
+        f"were not explained by trips. The other {entry['peer_count']} paid-only cars are at {shown(median, 'percent')} percent "
+        f"in the middle{floor}, so this car is {shown(entry['multiple'], 'multiple')} times as high. Cars on different "
         "work (airport, outstation, city) differ for honest reasons; nothing here says why."
     )
 

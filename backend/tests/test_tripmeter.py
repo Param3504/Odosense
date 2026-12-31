@@ -50,8 +50,8 @@ def test_ar1_three_lows_on_separate_days_are_one_trip_meter_note_and_no_backward
     assert [r["reading_km"] for r in note["readings"]] == [35.0, 140.0, 60.0]
     assert note["level_km"] == 100200.0
     assert note["text"] == (
-        "KA01AA0001: 3 readings look like a trip meter (figures 35 to 140 km against an odometer near "
-        "100200 km) on 2026-11-04, 2026-11-07, 2026-11-10. They are held out of the odometer series; "
+        "KA01AA0001: 3 readings look like a trip meter (figures 35.0 to 140.0 km against an odometer near "
+        "100200.0 km) on 2026-11-04, 2026-11-07, 2026-11-10. They are held out of the odometer series; "
         "nothing was changed."
     )
     stored = results_of(client, car_id)

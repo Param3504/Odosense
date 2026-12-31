@@ -56,13 +56,13 @@ def test_ah3_a_trip_says_how_long_it_has_waited_and_what_it_keeps(client, auth):
     build(client, [("OOOOO", fast())])
     row = report(client, auth, as_of="2026-12-05")["checks"]["implausible_trips"][0]
     assert row["waiting_days"] == 4
-    assert row["keeps"] == {"days": 1, "odometer_km": 100.0}
+    assert row["keeps"] == {"days": 1, "odometer_km": 100.0, "odometer_km_shown": "100.0"}
 
 
 def test_ah3_an_interval_trip_keeps_the_whole_reading(client, auth):
     build(client, [("NNNNNNO", fast(day=3))])
     row = report(client, auth)["checks"]["implausible_trips"][0]
-    assert row["keeps"] == {"days": 7, "odometer_km": 700.0}
+    assert row["keeps"] == {"days": 7, "odometer_km": 700.0, "odometer_km_shown": "700.0"}
 
 
 def test_ah3_a_held_reading_and_fill_say_what_they_keep(client, auth):
@@ -80,7 +80,7 @@ def test_ah3_a_held_reading_and_fill_say_what_they_keep(client, auth):
     reading = checks["odometer_readings_held"][0]
     assert reading["waiting_days"] == 2 and reading["keeps"] == {"days": 2, "judged_as_one": True}
     fill = checks["fills_held"][0]
-    assert fill["waiting_days"] == 2 and fill["keeps"] == {"quantity": 90, "unit": "litre"}
+    assert fill["waiting_days"] == 2 and fill["keeps"] == {"quantity": 90, "quantity_shown": "90.00", "unit": "litre"}
 
 
 def test_ah3_a_registration_hold_counts_against_its_candidate_car(client, auth):

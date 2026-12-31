@@ -22,6 +22,7 @@ from test_flagging import add_pattern
 from test_ratio import api_car, noisy
 from test_report import NOW, build, report
 from test_tier import drip, seed
+from shownless import plain
 from test_upload import auth, make_owner
 
 
@@ -306,7 +307,7 @@ def test_af1_gps_without_a_reading_is_apart_and_not_beside_the_odometer(client, 
     assert distance["gps_km"] == 300.0 and distance["odometer_km"] == 300.0
     assert distance["not_compared"]["gps_km"] == 450.0
     assert distance["not_compared"]["days"] == 5
-    assert distance["not_compared"]["reasons"] == [{"why": "no_reading", "days": 5, "gps_km": 450.0}]
+    assert plain(distance["not_compared"]["reasons"]) == [{"why": "no_reading", "days": 5, "gps_km": 450.0}]
     assert body["totals"]["not_compared"]["gps_km"] == 450.0 and body["totals"]["gps_km"] == 300.0
 
 
@@ -380,7 +381,7 @@ def test_af6_the_parts_add_to_the_unexplained_km_for_days_and_intervals(client, 
     for car in body["cars"]:
         distance = car["distance"]
         assert split_total(distance) == pytest.approx(distance["unexplained_km"], abs=0.01)
-    assert body["cars"][0]["distance"]["split"]["on_gap_days"] == {
+    assert plain(body["cars"][0]["distance"]["split"]["on_gap_days"]) == {
         "days": 3, "km": 36.0, "settling_days": 0, "fleet_held_days": 0,
     }
     assert split_total(body["totals"]) == pytest.approx(body["totals"]["unexplained_km"], abs=0.01)
@@ -441,7 +442,7 @@ def test_af3_an_interval_ending_after_the_period_keeps_its_days_apart(client, au
 
     build(client, [("OONOO", middle)])
     distance = summary(client, auth, start="2026-11-01", end="2026-11-03")["cars"][0]["distance"]
-    assert distance["not_compared"]["reasons"] == [{"why": "reading_after_period", "days": 1, "gps_km": 100.0}]
+    assert plain(distance["not_compared"]["reasons"]) == [{"why": "reading_after_period", "days": 1, "gps_km": 100.0}]
     assert distance["gps_km"] == 200.0 and distance["compared_days"] == 2
     whole = summary(client, auth, start="2026-11-01", end="2026-11-04")["cars"][0]["distance"]
     assert whole["not_compared"]["gps_km"] == 0 and whole["compared_days"] == 4
