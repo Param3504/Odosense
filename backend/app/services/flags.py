@@ -36,9 +36,12 @@ from app.models import (
     Vehicle,
     VehicleEvent,
 )
+from app.services import flag_history
 from app.services.checked import checked_figure, figure_unit
 
 WITHHELD_UNIT = "withheld_unit"
+
+NOT_REOPENED = ("merged", "reviewed")
 
 FROZEN_TEXT = (
     " This flag was checked and has since grown, so it is frozen as it was:"
@@ -370,6 +373,18 @@ def _match(
     frozen = [f for f in everything if f.id in successors]
     old = [f for f in everything if f.id not in successors]
     close = settings.episode_close_days
+    gone = list(
+        session.scalars(
+            select(Flag)
+            .where(
+                Flag.vehicle_id == vehicle.id,
+                Flag.status == "withdrawn",
+                Flag.withdrawn_reason.not_in(NOT_REOPENED),
+            )
+            .order_by(Flag.withdrawn_at.desc(), Flag.id.desc())
+        )
+    )
+    reopened = set()
 
     def floor_for(episode):
         floors = [
@@ -412,6 +427,18 @@ def _match(
             ):
                 chosen = flag
                 break
+        if chosen is None:
+            for flag in gone:
+                if flag.id in taken or flag.kind != episode["kind"]:
+                    continue
+                if (flag.facts or {}).get("subject") != episode["subject"]:
+                    continue
+                if _overlaps(
+                    episode["first_as_of"], episode["last_as_of"], flag.first_as_of, flag.last_as_of, close
+                ):
+                    chosen = flag
+                    reopened.add(flag.id)
+                    break
         if chosen is not None:
             taken[chosen.id] = episode
         pairing.append((episode, chosen))
@@ -422,6 +449,17 @@ def _match(
             _long_running(episode["facts"], settings)
         values = _episode_values(episode)
         values.update(tier)
+        if flag is not None and flag.id in reopened:
+            flag_history.record(
+                session, owner_id, flag.id, "raised_again", now, flag.withdrawn_reason, flag.withdrawn_note
+            )
+            diff["changed"].append({**_snapshot(flag), "reopened": True})
+            flag.status = "ended"
+            flag.withdrawn_at = None
+            flag.withdrawn_reason = None
+            flag.withdrawn_note = None
+            flag.superseded_by_id = None
+            flag.updated_at = now
         if flag is None:
             record = Flag(
                 owner_id=owner_id,
@@ -434,6 +472,7 @@ def _match(
             )
             session.add(record)
             session.flush()
+            flag_history.record(session, owner_id, record.id, "raised", now)
             diff["added"].append(_snapshot(record))
             continue
         if flag.checked_at is not None and flag.checked_through is not None and episode["figures"]:
@@ -465,8 +504,10 @@ def _match(
                     )
                     session.add(record)
                     session.flush()
+                    flag_history.record(session, owner_id, record.id, "raised", now)
                     diff["added"].append(_snapshot(record))
-                    diff["changed"].append(_snapshot(flag))
+                    if flag.id not in reopened:
+                        diff["changed"].append(_snapshot(flag))
                     continue
         if flag.checked_at is not None and flag.status == "open" and values["status"] == "open":
             checked = checked_figure(flag)
@@ -482,7 +523,8 @@ def _match(
             for key, value in values.items():
                 setattr(flag, key, value)
             flag.updated_at = now
-            diff["changed"].append(before)
+            if flag.id not in reopened:
+                diff["changed"].append(before)
 
     reviewed = {r.energy_event_id for r in results if r.reviewed is not None}
     for flag in old:
@@ -512,6 +554,7 @@ def _match(
         flag.withdrawn_reason = why
         flag.withdrawn_note = change_note
         flag.updated_at = now
+        flag_history.record(session, owner_id, flag.id, "withdrawn", now, why, change_note)
         diff["withdrawn"].append({**_snapshot(flag), "reason": why})
 
 

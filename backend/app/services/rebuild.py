@@ -738,6 +738,7 @@ def rebuild_with_summary(
         "flags_added": len(diff["added"]),
         "flags_withdrawn": len(diff["withdrawn"]),
         "flags_changed": len(diff["changed"]),
+        "flags_reopened": sum(1 for i in diff["changed"] if i.get("reopened")),
         "added": [_shape_flag(i) for i in diff["added"]],
         "withdrawn": [_shape_flag(i, True) for i in diff["withdrawn"]],
         "notices_added": fleet["notices_added"],

@@ -17,6 +17,7 @@ from app.models import (
 DATA_TABLES = (
     "vehicles",
     "devices",
+    "flag_history",
     "drivers",
     "odometer_readings",
     "gps_trips",

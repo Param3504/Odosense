@@ -322,7 +322,7 @@ def test_confirmation_applies_the_ratio_and_withdraws_the_old_flag(client, auth)
     rows = days_of(client, auth, car_id)
     assert all(r["steady_ratio"] is None and r["state"] == "gap" for r in rows)
     flags = client.get("/flags", params={"vehicle_id": car_id}, headers=auth).json()
-    assert sorted(f["status"] for f in flags) == ["open", "open", "withdrawn", "withdrawn"]
+    assert sorted(f["status"] for f in flags) == ["open", "open"] and all(f["raised_times"] == 2 for f in flags)
 
 
 def test_confirm_without_a_proposal_is_409_and_delete_without_one_is_404(client, auth):

@@ -59,7 +59,7 @@ from app.models import (
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
 from app.services.rebuild import _owner_latest_day
-from app.services import car_facts, conflicts, devices, silence, corrections, decisions, refusals, registrations, rejection_dismissals, rejections, retirement, settings_log, unknown_plates, units
+from app.services import car_facts, conflicts, flag_history, devices, silence, corrections, decisions, refusals, registrations, rejection_dismissals, rejections, retirement, settings_log, unknown_plates, units
 from app.services.peers import peers_for_owner
 from app.services.checked import (
     building_rows,
@@ -176,6 +176,7 @@ def _evidence(session: Session, flag: Flag) -> dict:
 
 def _flag_row(session: Session, flag: Flag, priced: bool = False, settings=None) -> dict:
     row = {
+        **flag_history.summaries(session, [flag])[flag.id],
         "id": flag.id,
         "kind": flag.kind,
         "tier": flag.tier,

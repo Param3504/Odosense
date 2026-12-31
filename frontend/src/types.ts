@@ -282,6 +282,10 @@ export type CheckedBuilding = {
 };
 
 export type FlagRow = {
+  raised_times: number;
+  returned_text: string | null;
+  history_earlier: number;
+  history: { event: string; at: string; reason: string | null; reason_text: string | null; note: string | null }[];
   unexplained_km_shown: string;
   unexplained_energy_shown: string;
   running_km_shown: string;

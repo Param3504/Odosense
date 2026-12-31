@@ -69,7 +69,7 @@ def test_k2_the_ratio_applies_through_the_grace_and_stops_at_its_end(client, aut
     assert numbers(detail["explanation"]) <= fact_numbers(detail["facts"])
 
 
-def test_k2_flags_that_the_ratio_hid_return_as_new_rows_after_the_lapse(client, auth):
+def test_k2_flags_that_the_ratio_hid_return_as_the_same_flag_after_the_lapse(client, auth):
     car_id = api_car(client, [93.0] * 27)
     cumulative = [f for f in live_flags(client, auth, car_id) if f["kind"] == "distance_cumulative"]
     assert len(cumulative) == 1
@@ -79,9 +79,9 @@ def test_k2_flags_that_the_ratio_hid_return_as_new_rows_after_the_lapse(client, 
     set_confirmed_at(client, car_id, CONFIRMED)
     rebuild_at(client, car_id, CONFIRMED + timedelta(days=74))
     after = [f for f in live_flags(client, auth, car_id) if f["kind"] == "distance_cumulative"]
-    assert len(after) == 1 and after[0]["id"] != first_id
+    assert len(after) == 1 and after[0]["id"] == first_id and after[0]["raised_times"] == 2
     old = client.get(f"/flags/{first_id}", headers=auth).json()
-    assert old["status"] == "withdrawn"
+    assert old["status"] != "withdrawn" and old["withdrawn_at"] is None
 
 
 def test_k2_review_of_an_overdue_ratio_applies_the_same_figure_again(client, auth):

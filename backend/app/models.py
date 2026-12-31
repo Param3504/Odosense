@@ -795,6 +795,18 @@ class Flag(Base):
     value_basis: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
 
+class FlagHistory(Base):
+    __tablename__ = "flag_history"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    flag_id: Mapped[int] = mapped_column(ForeignKey("flags.id"), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime)
+    event: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class EnergyPrice(Base):
     __tablename__ = "energy_prices"
     __table_args__ = (UniqueConstraint("owner_id", "energy_type", "effective_from"),)

@@ -377,6 +377,21 @@ function FlagView({ flag, token, reload }: { flag: FlagRow; token: string; reloa
         {flag.held_label && <span className="badge"> {flag.held_label}: held back by a fleet notice</span>}
       </div>
       <p>{flag.explanation}</p>
+      {flag.returned_text && (
+        <div className="note">
+          <p>{flag.returned_text}</p>
+          <ul>
+            {flag.history_earlier > 0 && <li>and {flag.history_earlier} earlier</li>}
+            {flag.history.map((h) => (
+              <li key={`${h.at}-${h.event}`}>
+                {h.at.slice(0, 10)}: {h.event.replace("_", " ")}
+                {h.reason_text ? `, ${h.reason_text}` : ""}
+                {h.note ? `: ${h.note}` : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <CheckedControl flag={flag} token={token} reload={reload} />
       <details>
         <summary>Evidence</summary>
