@@ -59,7 +59,7 @@ from app.models import (
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
 from app.services.rebuild import _owner_latest_day
-from app.services import car_facts, conflicts, flag_history, devices, silence, corrections, decisions, refusals, registrations, rejection_dismissals, rejections, retirement, settings_log, unknown_plates, units
+from app.services import car_facts, conflicts, flag_history, time_meaning, devices, silence, corrections, decisions, refusals, registrations, rejection_dismissals, rejections, retirement, settings_log, unknown_plates, units
 from app.services.peers import peers_for_owner
 from app.services.checked import (
     building_rows,
@@ -322,6 +322,7 @@ def _ev_levels_missing(session: Session, owner: Owner, vehicles: list) -> list:
 
 def _fill_inside_trip(session: Session, owner: Owner, vehicles: list) -> list:
     registrations = {v.id: v.registration for v in vehicles}
+    meanings = time_meaning.meanings(session, owner.id)
     rows = session.execute(
         select(EnergyEventResult, EnergyEvent)
         .join(EnergyEvent, EnergyEvent.id == EnergyEventResult.energy_event_id)
@@ -339,6 +340,9 @@ def _fill_inside_trip(session: Session, owner: Owner, vehicles: list) -> list:
             "trip_ended_at": result.time_trip_ended_at.isoformat(),
             "trip_source": result.time_trip_source,
             "state": result.time_state,
+            "unit": event.unit,
+            "session_started_at": event.session_started_at.isoformat() if event.session_started_at else None,
+            "time_meaning": meanings.get(event.source),
         }
         row["text"] = fill_inside_trip_text(row)
         found.append(row)
@@ -1346,6 +1350,7 @@ def fleet_report(
             "odometer_readings_held": _readings_held(session, owner, vehicles),
             "odometer_trip_meter": [],
             "fill_inside_trip": _fill_inside_trip(session, owner, vehicles),
+            "energy_time_meanings": time_meaning.block(session, owner.id),
             "fuel_type_unchecked": _fuel_type_unchecked(session, owner, vehicles),
             "standby_notes": [],
             "implausible_trips": _implausible_trips(session, owner, vehicles),

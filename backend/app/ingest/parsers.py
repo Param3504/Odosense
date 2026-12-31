@@ -361,6 +361,13 @@ def _energy_row(row, context):
             return Rejection(error, reason_code="bad_value")
         if odometer_km < 0:
             return Rejection("odometer_km must be at least 0", reason_code="bad_value")
+    session_started_at = None
+    if _text(row, "started_at") is not None:
+        session_started_at, error = _time(row, "started_at")
+        if error:
+            return Rejection(error, reason_code="bad_value")
+        if session_started_at > occurred_at:
+            return Rejection("started_at is after occurred_at", reason_code="bad_value")
     charge_level_pct = None
     if _text(row, "charge_level") is not None:
         if energy_type != "ev":
@@ -384,6 +391,7 @@ def _energy_row(row, context):
         "amount": amount,
         "odometer_km": odometer_km,
         "charge_level_pct": charge_level_pct,
+        "session_started_at": session_started_at,
         "status": status,
         "source": _text(row, "source") or "manual",
         "device_serial": _text(row, "device_serial"),

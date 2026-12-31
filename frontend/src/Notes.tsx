@@ -18,6 +18,7 @@ import type {
   RejectionDismissalItem,
   RejectionGroup,
   UnknownPlateItem,
+  TimeMeaningItem,
 } from "./types";
 
 function show(value: number | string | null | undefined): string {
@@ -870,6 +871,40 @@ export function ConflictBatchRow({ batchId, count, token, reload }: { batchId: n
           onClick={() => run("/row-conflicts/bulk/reverse", withNote({ batch_id: batchId, expected: count }, note))}
         >
           Reverse the batch: use the stored figures again ({count})
+        </button>
+      </div>
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+export function TimeMeaningRow({ item, token, reload }: { item: TimeMeaningItem; token: string; reload: () => void }) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [note, setNote] = useState("");
+  const [meaning, setMeaning] = useState(item.meaning);
+  return (
+    <div>
+      <p>
+        {item.source}: {item.meaning.replace("_", " ")}
+        {item.set_on ? `, set on ${item.set_on}` : ""}
+        {item.note ? `: ${item.note}` : ""}
+      </p>
+      <label>
+        Time in the file{" "}
+        <select value={meaning} onChange={(e) => setMeaning(e.target.value as TimeMeaningItem["meaning"])}>
+          <option value="start">start of the charge</option>
+          <option value="end">end of the charge</option>
+          <option value="not_stated">not stated</option>
+        </select>
+      </label>
+      <NoteField note={note} setNote={setNote} label={`Note (needed to set the time meaning of ${item.source})`} />
+      <div className="actions">
+        <button
+          type="button"
+          disabled={busy || note.trim() === "" || meaning === item.meaning}
+          onClick={() => run(`/energy-sources/${encodeURIComponent(item.source)}/time-meaning`, { meaning, note: note.trim() })}
+        >
+          Set the time meaning
         </button>
       </div>
       {problem && <p className="error">{problem}</p>}

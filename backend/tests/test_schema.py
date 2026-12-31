@@ -18,6 +18,7 @@ DATA_TABLES = (
     "vehicles",
     "devices",
     "flag_history",
+    "energy_time_meanings",
     "drivers",
     "odometer_readings",
     "gps_trips",

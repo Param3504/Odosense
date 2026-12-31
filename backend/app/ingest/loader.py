@@ -493,6 +493,7 @@ def _load_not_counted(session, owner_id, parsed, tally, line):
         upload_id=None,
         row_number=line,
         counted_event_id=stored.id if stored is not None else None,
+        session_started_at=parsed["session_started_at"],
     )
     session.add(record)
     session.flush()

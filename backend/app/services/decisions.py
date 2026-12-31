@@ -21,6 +21,7 @@ NEVER_REVERSES = (
     "setting_changed",
     "car_type_corrected",
     "primary_device",
+    "energy_time_meaning",
 )
 
 CORRECTION_KINDS = ("fill_review", "fill_odometer_review", "fill_time_review", "reading_review", "fill_full_review")
@@ -42,6 +43,7 @@ DECISION_ENDPOINTS = {
     ("DELETE", "/vehicles/{vehicle_id}/baseline"): ("baseline_removed",),
     ("PATCH", "/vehicles/{vehicle_id}"): ("resolution_recorded", "car_fact_changed"),
     ("POST", "/sources"): ("source_recorded",),
+    ("POST", "/energy-sources/{source}/time-meaning"): ("energy_time_meaning",),
     ("PUT", "/settings"): ("setting_changed",),
     ("POST", "/vehicles/{vehicle_id}/registration"): ("registration_recorded",),
     ("POST", "/vehicles/{vehicle_id}/type-correction"): ("car_type_corrected",),
@@ -218,6 +220,7 @@ def decision_text(entry) -> str:
     elif kind in (
         "car_fact_changed",
         "source_recorded",
+        "energy_time_meaning",
         "setting_changed",
         "registration_recorded",
         "registration_removed",

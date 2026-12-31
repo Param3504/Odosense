@@ -437,6 +437,25 @@ def trip_meter_text(row):
 
 
 def fill_inside_trip_text(row):
+    if row.get("session_started_at") is not None:
+        return (
+            f"The charge ran from {row['session_started_at']} to {row['occurred_at']}, and charging overlaps a "
+            f"trip ({row['trip_started_at']} to {row['trip_ended_at']}). "
+            "Check the times. This is a note about the data, not a flag."
+        )
+    if row.get("unit") == "kWh":
+        meaning = row.get("time_meaning")
+        if meaning in ("start", "end"):
+            lead = f"The {meaning} time of this charge, {row['occurred_at']}, falls inside a trip"
+        else:
+            lead = (
+                f"A charge was recorded at {row['occurred_at']} while the car's trips show it moving; "
+                "charge time meaning not stated"
+            )
+        return (
+            f"{lead} ({row['trip_started_at']} to {row['trip_ended_at']}). Check the time. "
+            "The charge may have been timed by a different clock from the trips."
+        )
     return (
         f"A fill was recorded at {row['occurred_at']} while the car's trips show it moving "
         f"({row['trip_started_at']} to {row['trip_ended_at']}). Check the time. "

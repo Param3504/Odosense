@@ -16,7 +16,7 @@ def require_note(value):
 
 RequiredNote = Annotated[str, AfterValidator(require_note)]
 
-NON_NOTE_KEYS = ()
+NON_NOTE_KEYS = ("energy_time_meanings",)
 
 NOTE_REGISTER = (
     {

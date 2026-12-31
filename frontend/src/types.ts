@@ -575,7 +575,17 @@ export type OdometerStep = Aged & {
   text: string;
 };
 
+export type TimeMeaningItem = {
+  source: string;
+  meaning: "start" | "end" | "not_stated";
+  set_on: string | null;
+  note: string | null;
+};
+
 export type FillInsideTrip = Aged & {
+  unit: string;
+  session_started_at: string | null;
+  time_meaning: string | null;
   vehicle_id: number;
   registration: string;
   event_id: number;
@@ -832,6 +842,7 @@ export type Checks = {
     resolution_effect: ResolutionEffect | null;
   }[];
   fill_inside_trip: FillInsideTrip[];
+  energy_time_meanings: { items: TimeMeaningItem[] };
   registration_matches_held: RegistrationMatchHeld[];
   fuel_type_unchecked: FuelTypeUnchecked[];
   standby_notes: StandbyNote[];

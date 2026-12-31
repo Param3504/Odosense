@@ -22,6 +22,7 @@ import {
   RegistrationMatchRow,
   RejectionDismissalRow,
   ReportedCancelledRow,
+  TimeMeaningRow,
   UnknownPlateRow,
 } from "./Notes";
 import type {
@@ -1077,6 +1078,11 @@ export default function Report({
             {i.changed_on ? `, changed on ${i.changed_on}` : ""}
             {i.note ? `: ${i.note}` : ""}
           </p>
+        ))}
+        <h3>What the time in a charge file means</h3>
+        {report.checks.energy_time_meanings.items.length === 0 && <p className="note">No charge sources.</p>}
+        {report.checks.energy_time_meanings.items.map((i) => (
+          <TimeMeaningRow key={i.source} item={i} token={token} reload={reload} />
         ))}
         <Upload token={token} reload={reload} />
         <h3>Recent uploads: dates and numbers read</h3>

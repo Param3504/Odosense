@@ -176,6 +176,19 @@ class EnergyEvent(Base):
     type_stated: Mapped[bool] = mapped_column(Boolean, default=False)
     full_stated: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     source: Mapped[str] = mapped_column(String(16), default="manual")
+    session_started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class EnergyTimeMeaning(Base):
+    __tablename__ = "energy_time_meanings"
+    __table_args__ = (UniqueConstraint("owner_id", "source"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    source: Mapped[str] = mapped_column(String(16))
+    meaning: Mapped[str] = mapped_column(String(12))
+    set_at: Mapped[datetime] = mapped_column(DateTime)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class EnergyNotCounted(Base):
@@ -199,6 +212,7 @@ class EnergyNotCounted(Base):
     upload_id: Mapped[int | None] = mapped_column(ForeignKey("uploads.id"), nullable=True)
     row_number: Mapped[int | None] = mapped_column(nullable=True)
     counted_event_id: Mapped[int | None] = mapped_column(ForeignKey("energy_events.id"), nullable=True)
+    session_started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class EnergyLevel(Base):
