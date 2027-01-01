@@ -160,6 +160,13 @@ NOTE_REGISTER = (
         "action": None,
     },
     {
+        "kind": "energy_low",
+        "edge_case": "EC-031",
+        "checks_key": "energy_low",
+        "section": "Checks, Less energy than expected",
+        "action": None,
+    },
+    {
         "kind": "stale_feed",
         "edge_case": "EC-049",
         "checks_key": None,

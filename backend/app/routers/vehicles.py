@@ -10,7 +10,7 @@ from app.engine.figures import add_twins
 from app.auth import current_owner
 from app.config import load_settings
 from app.db import get_session
-from app.engine.explain import ASSUMED_FULL_REASON
+from app.engine.explain import ASSUMED_FULL_REASON, LOW_STATE_LABEL, low_window_text
 from app.models import (
     UNIT_FOR_EFFICIENCY,
     BaselineCheck,
@@ -245,6 +245,14 @@ def shape_window(w: EnergyWindow, fills=None) -> dict:
         "revision_count": w.revision_count,
         "previous_state": w.previous_state,
         "previous_gap_qty": w.previous_gap_qty,
+        "state_label": LOW_STATE_LABEL if w.state == "low" else None,
+        "text": (
+            low_window_text(
+                w.unit, w.used_qty, w.expected_qty, w.distance_km, w.open_day.isoformat(), w.close_day.isoformat(), w.gap_pct
+            )
+            if w.state == "low"
+            else None
+        ),
     }
 
 

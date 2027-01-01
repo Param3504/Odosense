@@ -520,7 +520,7 @@ def _gap_units(windows):
             state = "gap" if window.net_state == "gap" else "ok"
             units.append({"state": state, "day": day, "windows": members, "gap": gap})
             continue
-        if window.no_distance or window.state in ("uncertain", "not_assessable"):
+        if window.no_distance or window.state in ("uncertain", "low", "not_assessable"):
             continue
         if window.state == "gap":
             units.append({"state": "gap", "day": window.close_day, "windows": [window], "gap": window.gap_qty})

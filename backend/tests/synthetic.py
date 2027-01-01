@@ -1254,6 +1254,15 @@ def render(result):
         "to go is one division of counts, shown only, never stored and never read by a rule. Whether weekly-read cars "
         "exist is owner question 3.",
         "",
+        "## Less energy than expected (EC-031)",
+        "",
+        "Not scored. A closed window that used more than energy_low_pct (0.25) less energy than expected, by at least the "
+        "unit minimum and by more than its own uncertainty, is shown as low: not a gap, not counted toward a flag, not "
+        "used for the car's own efficiency. energy_low_pct is an unverified placeholder with no data behind it; "
+        "42 litre against 50 litre is ok and 30 litre against 50 litre is low only because of this one number. "
+        "Whether two low windows in a row point to missing fills or to a car better than its baseline is not known "
+        "from any data here.",
+        "",
         "## What these numbers do not say",
         "",
         "They do not say that any default is right, that any placeholder is close to a real value, or that a rule "

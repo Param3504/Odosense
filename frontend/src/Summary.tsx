@@ -297,6 +297,7 @@ function CarRow({
           <p key={w.id}>
             window {when(w.opened_at)} to {when(w.closed_at)}: {w.used_qty_shown} {w.unit}
             {w.label && <span className="note"> {w.label}</span>}
+            {w.state_label && <span className="note"> {w.state_label}. {w.text}</span>}
           </p>
         ))}
         {car.open_windows.map((w) => (

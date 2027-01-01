@@ -33,6 +33,7 @@ class Settings:
     energy_open_days: float = 14
     energy_dup_minutes: float = 30
     energy_net_pct: float = 0.25
+    energy_low_pct: float = 0.25
     cum_min_units: float = 6
     episode_close_days: float = 3
     notice_standing_days: float = 7
@@ -132,6 +133,7 @@ SETTING_RANGES = {
     "energy_open_days": (7, 90, True),
     "energy_dup_minutes": (0, 240, True),
     "energy_net_pct": (0.05, 0.50, False),
+    "energy_low_pct": (0.10, 0.60, False),
     "episode_close_days": (1, 14, True),
     "notice_standing_days": (2, 60, True),
     "checked_growth_pct": (0.1, 2.0, False),
@@ -235,6 +237,7 @@ LOOSENING = {
             "energy_zero_km",
             "energy_open_days",
             "energy_net_pct",
+            "energy_low_pct",
             "ev_wall_loss",
             "gps_lost_share",
             "settling_days",

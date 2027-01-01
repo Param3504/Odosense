@@ -106,6 +106,23 @@ def qty(value, unit):
     return shown(value, unit)
 
 
+LOW_STATE_LABEL = "less energy than expected"
+LOW_CAUSES = (
+    "fills missing from the records (a cash fill, a card file not loaded), energy bought outside the fleet, "
+    "an odometer that reads low, or a car more efficient than its baseline"
+)
+
+
+def low_window_text(unit, used, expected, distance, opened, closed, gap_pct):
+    percent = shown(abs(gap_pct) * 100, "percent")
+    return (
+        f"Used {qty(used, unit)} {unit} against {qty(expected, unit)} {unit} expected over {km(distance)} km "
+        f"between {opened} and {closed}, {percent} percent less. This is not a gap and is not counted "
+        f"toward a flag. Possible causes, none of them assumed: {LOW_CAUSES}. "
+        "It is not used for this car's own efficiency."
+    )
+
+
 def _used_span(f):
     if f.get("used_days_covered") is None:
         return ""

@@ -167,7 +167,7 @@ def test_closing_a_window_is_not_a_revision(session):
     assert days[d(3)].counts_for_persistence is True
     window = session.scalars(select(EnergyWindow)).one()
     assert window.state == "pending" and days[d(3)].energy_window_id == window.id
-    add_event(session, owner, vehicle, at(5, 13), 5, odo=1200)
+    add_event(session, owner, vehicle, at(5, 13), 9, odo=1200)
     rebuild(session, owner.id, {vehicle.id}, None, datetime(2026, 11, 11, 9), "data_changed")
     days = stored_days(session, vehicle)
     assert days[d(4)].state == "ok" and days[d(4)].energy_state == "ok"
@@ -393,7 +393,7 @@ def test_adjacent_opposite_windows_are_netted():
     assert len(notices) == 1 and notices[0]["kind"] == "fullfill_flag_suspect"
     assert notices[0]["window_indexes"] == [0, 1] and notices[0]["net_gap_qty"] == -0.5
     windows, _, notices = run(triple(4, 12))
-    assert [w["state"] for w in closed(windows)] == ["ok", "gap"] and notices == []
+    assert [w["state"] for w in closed(windows)] == ["low", "gap"] and notices == []
     windows, _, notices = run(triple(4, 15.5, 15.5))
     assert [w["state"] for w in closed(windows)] == ["netted", "netted", "gap"]
     assert len(notices) == 1

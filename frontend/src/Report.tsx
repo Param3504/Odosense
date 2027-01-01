@@ -674,6 +674,12 @@ export default function Report({
           </p>
         )}
 
+        {(head.cars_energy_low.count > 0 || !quiet) && (
+          <p className="note">
+            Less energy than expected, {head.cars_energy_low.period_text}: {head.cars_energy_low.count} <Names list={head.cars_energy_low} />
+          </p>
+        )}
+
         {(head.trips_undecided.count > 0 || !quiet) && (
           <p className="note">
             Trips waiting for your decision, {head.trips_undecided.period_text}: {head.trips_undecided.count} <Names list={head.trips_undecided} />
@@ -1205,6 +1211,14 @@ export default function Report({
               </tbody>
             </table>
           )}
+          <h3>Less energy than expected</h3>
+          {report.checks.energy_low.length === 0 && <p className="note">No car has two windows in a row with less energy than expected.</p>}
+          {report.checks.energy_low.map((n) => (
+            <p key={`${n.vehicle_id}-${n.unit}`}>
+              {n.text}
+              <Unchecked id={n.vehicle_id} />
+            </p>
+          ))}
           <h3>Shared meters</h3>
           <p>{report.checks.shared_meters}</p>
         </section>

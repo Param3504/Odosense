@@ -535,8 +535,20 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
         window.update(state="gap", reason="no_distance", gap_pct=None, no_distance=True)
         return
     window["no_distance"] = any(results[e.id]["no_distance"] for e in members)
-    if state == "uncertain":
-        window.update(state="uncertain", reason=why)
+    shortfall = -gap
+    if (
+        state == "ok"
+        and not held
+        and window["measure_point"] != "mixed"
+        and distance > 0
+        and pct is not None
+        and pct < -settings.energy_low_pct
+        and shortfall >= minimum
+        and shortfall > expected_uncertainty
+    ):
+        state, why = "low", "less_energy_than_expected"
+    if state in ("uncertain", "low"):
+        window.update(state=state, reason=why)
     else:
         window["state"] = state
     if (
@@ -588,6 +600,32 @@ def _try_net(previous, window, history, notices, settings):
         }
     )
     return True
+
+
+def _low_notices(windows):
+    groups = {}
+    for window in windows:
+        if window["state"] == "pending" or window["close_day"] is None:
+            continue
+        if window["state"] in ("uncertain", "not_assessable", "unverifiable") or window["held_event_ids"]:
+            continue
+        groups.setdefault((window["energy_type"], window["unit"], window["measure_point"]), []).append(window)
+    found = []
+    for key, members in groups.items():
+        members.sort(key=lambda w: (w["close_day"], w["index"]))
+        last_two = members[-2:]
+        if len(last_two) == 2 and all(w["state"] == "low" for w in last_two):
+            found.append(
+                {
+                    "kind": "energy_low",
+                    "window_indexes": [w["index"] for w in last_two],
+                    "as_of_day": last_two[-1]["close_day"],
+                    "unit": key[1],
+                    "net_gap_qty": _round(sum(w["gap_qty"] for w in last_two)),
+                    "code": "two_low_windows",
+                }
+            )
+    return found
 
 
 def _held_in_span(held, opener, members, closed):
@@ -728,6 +766,7 @@ def build_energy(
                     previous_window = None
                 else:
                     previous_window = window if closed else None
+    notices.extend(_low_notices(windows))
     for window in windows:
         for key in [k for k in window if k.startswith("_")]:
             del window[key]

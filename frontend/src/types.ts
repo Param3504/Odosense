@@ -199,6 +199,7 @@ export type Headline = {
   readings_held: CarList;
   odometer_trip_meter: CarList;
   standby_notes: CarList;
+  cars_energy_low: CarList;
   trips_undecided: CarList;
   not_fully_checked: NotFullyCheckedList;
   waiting_for_you: { total: number; items: { kind: string; count: number }[]; period_text: string };
@@ -498,6 +499,17 @@ export type TripMeterNote = {
   dates: string[];
   readings: { odometer_reading_id: number; reading_km: number; recorded_at: string }[];
   waiting_days: number | null;
+  text: string;
+};
+
+export type EnergyLow = {
+  vehicle_id: number;
+  registration: string;
+  window_ids: number[];
+  as_of_day: string;
+  unit: string;
+  shortfall_qty: number;
+  shortfall_qty_shown: string;
   text: string;
 };
 
@@ -871,6 +883,7 @@ export type Checks = {
   registration_matches_held: RegistrationMatchHeld[];
   fuel_type_unchecked: FuelTypeUnchecked[];
   standby_notes: StandbyNote[];
+  energy_low: EnergyLow[];
   implausible_trips: ImplausibleTrip[];
   odometer_readings_held: HeldReading[];
   odometer_steps: OdometerStep[];
@@ -1023,6 +1036,9 @@ export type SummaryCar = {
     used_qty_shown: string;
     unit: string;
     label: string | null;
+    state: string;
+    state_label: string | null;
+    text: string | null;
   }[];
   open_windows: { energy_type: string; unit: string; opened_at: string | null; used_qty_so_far: number; used_qty_so_far_shown: string }[];
   events_held: number;

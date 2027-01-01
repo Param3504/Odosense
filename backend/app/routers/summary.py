@@ -13,7 +13,7 @@ from app.config import load_settings
 from app.db import get_session
 from app.engine.distance import WITHIN_ROUNDING, is_compared
 from app.engine.duplicates import LEFT_OUT
-from app.engine.explain import mixed_label
+from app.engine.explain import LOW_STATE_LABEL, low_window_text, mixed_label
 from app.engine.money import price_in_force
 from app.freshness import counted, latest_counted
 from app.models import (
@@ -53,7 +53,7 @@ router = APIRouter()
 PERIODS = {"week": 7, "month": 30}
 LAST_MONTH = periods.LAST_MONTH
 MAX_RANGE_DAYS = 366
-JUDGED_STATES = ("ok", "gap", "uncertain")
+JUDGED_STATES = ("ok", "gap", "uncertain", "low")
 APART_FLOOR_KM = 0.005
 
 
@@ -352,6 +352,20 @@ def _energy_entries(closed, opened):
     return entries
 
 
+def _low_text(w):
+    if w.state != "low":
+        return None
+    return low_window_text(
+        w.unit,
+        w.used_qty,
+        w.expected_qty,
+        w.distance_km,
+        w.open_day.isoformat(),
+        w.close_day.isoformat(),
+        w.gap_pct,
+    )
+
+
 def _window_row(w):
     return {
         "id": w.id,
@@ -369,6 +383,8 @@ def _window_row(w):
         "parts": w.parts,
         "loss_uncertainty_qty": w.loss_uncertainty_qty,
         "label": mixed_label(w.parts) if w.parts else None,
+        "state_label": LOW_STATE_LABEL if w.state == "low" else None,
+        "text": _low_text(w),
     }
 
 

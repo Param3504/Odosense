@@ -16,6 +16,7 @@ from app.engine.explain import (
     ASSUMED_FULL_REASON,
     EV_LEVELS_MISSING,
     HELD_LABEL,
+    LOW_CAUSES,
     SETTLING_LABEL,
     UNCHECKED,
     baseline_text,
@@ -39,6 +40,7 @@ from app.models import (
     EnergyEventResult,
     EnergyEventReview,
     EnergyNotCounted,
+    EnergyNotice,
     EnergyPrice,
     EnergyWindow,
     Flag,
@@ -240,6 +242,7 @@ PERIOD_TEXTS = {
     "cars_held": WEEK_TEXT,
     "held_odometer_high": WEEK_TEXT,
     "standby_notes": WEEK_TEXT,
+    "cars_energy_low": ALL_DATES_TEXT,
     "trips_undecided": WEEK_TEXT,
     "value_not_estimated": WEEK_TEXT,
     "waiting_for_you": ALL_DATES_TEXT,
@@ -927,6 +930,39 @@ def _energy_status(session: Session, owner: Owner, vehicles: list) -> dict:
     }
 
 
+def _energy_low(session: Session, owner: Owner, vehicles: list) -> list:
+    registrations = {v.id: v.registration for v in vehicles}
+    rows = list(
+        session.scalars(
+            select(EnergyNotice)
+            .where(EnergyNotice.owner_id == owner.id, EnergyNotice.kind == "energy_low")
+            .order_by(EnergyNotice.vehicle_id, EnergyNotice.as_of_day, EnergyNotice.id)
+        )
+    )
+    items = []
+    for n in rows:
+        if n.vehicle_id not in registrations:
+            continue
+        shortfall = -n.net_gap_qty
+        items.append(
+            {
+                "vehicle_id": n.vehicle_id,
+                "registration": registrations[n.vehicle_id],
+                "window_ids": n.window_ids,
+                "as_of_day": n.as_of_day.isoformat(),
+                "unit": n.unit,
+                "shortfall_qty": shortfall,
+                "text": (
+                    f"{registrations[n.vehicle_id]}: the last two windows in a row used less energy than expected, "
+                    f"{shown(shortfall, n.unit)} {n.unit} in all, up to {n.as_of_day.isoformat()}. "
+                    "This is not a gap and is not counted toward a flag. "
+                    f"Possible causes, none of them assumed: {LOW_CAUSES}."
+                ),
+            }
+        )
+    return items
+
+
 def _plain(value) -> str:
     return str(int(value)) if value == int(value) else str(value)
 
@@ -1414,6 +1450,7 @@ def fleet_report(
             "energy_time_meanings": time_meaning.block(session, owner.id),
             "fuel_type_unchecked": _fuel_type_unchecked(session, owner, vehicles),
             "standby_notes": [],
+            "energy_low": _energy_low(session, owner, vehicles),
             "implausible_trips": _implausible_trips(session, owner, vehicles),
             "fills_held": _fills_held(session, owner, vehicles),
             "odometer_steps": _odometer_steps(session, owner, vehicles),
@@ -1453,6 +1490,7 @@ def fleet_report(
             "readings_held": _named([]),
             "odometer_trip_meter": _named([]),
             "standby_notes": _named([]),
+            "cars_energy_low": _named([]),
             "trips_undecided": _named([]),
             "waiting_for_you": {"total": 0, "items": []},
             "not_fully_checked": {"count": 0, "cars": []},
@@ -1674,6 +1712,8 @@ def fleet_report(
     base["headline"]["cars_flagged"] = _named([c for c in cars if c["flagged"]])
     base["headline"]["cars_watched"] = _named([c for c in cars if c["watch"] and not c["flagged"]])
     base["headline"]["cars_held"] = _named([c for c in cars if c["held"]])
+    low_ids = {i["vehicle_id"] for i in base["checks"]["energy_low"]}
+    base["headline"]["cars_energy_low"] = _named([c for c in cars if c["vehicle_id"] in low_ids])
     base["headline"]["learning_cars"] = _named([c for c in cars if c["learning"]])
     base["headline"]["earlier_flags"] = {
         "count": earlier[0],
