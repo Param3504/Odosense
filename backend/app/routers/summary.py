@@ -40,7 +40,8 @@ from app.routers.fleet import (
     _registration_matches_held,
     _report_lag,
 )
-from app.services import conflicts, decisions, devices, export, silence, refusals, rejections, settings_log, units
+from app.services import conflicts, decisions, devices, export, periods, silence, refusals, rejections, settings_log, units
+from app.services.action_refusals import refuse
 from app.services.checked import checked_times, energy_status_message, open_checked_flags, since_check_row
 from app.services.holds import add_conflict_waiting, add_waiting, not_fully_checked, not_fully_checked_text
 from app.services.peers import peers_for_owner
@@ -50,7 +51,7 @@ from app.timeutil import ist_day, now_ist
 router = APIRouter()
 
 PERIODS = {"week": 7, "month": 30}
-LAST_MONTH = "last_month"
+LAST_MONTH = periods.LAST_MONTH
 MAX_RANGE_DAYS = 366
 JUDGED_STATES = ("ok", "gap", "uncertain")
 APART_FLOOR_KM = 0.005
@@ -60,14 +61,13 @@ def _round(value):
     return None if value is None else round(value, 2)
 
 
-def _resolve(session: Session, owner: Owner, period, start, end):
+def _resolve(period, start, end, reference, latest, default_end):
     if period is not None and period not in PERIODS and period != LAST_MONTH:
         raise HTTPException(status_code=422, detail="period must be week, month or last_month")
     if period == LAST_MONTH:
         if start is not None or end is not None:
             raise HTTPException(status_code=422, detail="last_month cannot be given with start or end")
-        last = now_ist().date().replace(day=1) - timedelta(days=1)
-        return LAST_MONTH, last.replace(day=1), last
+        return periods.resolve(LAST_MONTH, reference, latest)
     if period is not None and start is not None:
         raise HTTPException(status_code=422, detail="period cannot be given with start")
     if (start is None) != (end is None) and start is not None:
@@ -77,13 +77,22 @@ def _resolve(session: Session, owner: Owner, period, start, end):
             raise HTTPException(status_code=422, detail="start must not be after end")
         if (end - start).days + 1 > MAX_RANGE_DAYS:
             raise HTTPException(status_code=422, detail=f"a range is at most {MAX_RANGE_DAYS} days")
-        return "range", start, end
+        return periods.resolve("range", reference, latest, start, end)
     name = period or "week"
     if end is None:
-        end = _default_end(session, owner)
-    if end is None:
-        return name, None, None
-    return name, end - timedelta(days=PERIODS[name] - 1), end
+        return periods.resolve(name, reference, default_end)
+    return periods.resolve(name, reference, latest, end=end)
+
+
+def reference_date(as_of):
+    today = now_ist().date()
+    if as_of is not None and as_of > today:
+        refuse(
+            422,
+            f"as_of cannot be in the future: {as_of.isoformat()} is after {today.isoformat()}; "
+            "nothing was changed.",
+        )
+    return as_of if as_of is not None else today
 
 
 def _days_block(rows, days_in_period, counted_intervals):
@@ -618,12 +627,20 @@ def _value_not_estimated(session: Session, owner: Owner) -> dict:
     return units.value_not_estimated(cars)
 
 
-def build_summary(session: Session, owner: Owner, period, start, end):
-    name, first, last = _resolve(session, owner, period, start, end)
+def build_summary(session: Session, owner: Owner, period, start, end, as_of=None):
+    reference = reference_date(as_of)
     settings = load_settings(session, owner.id)
-    freshness = _freshness(
-        session, owner, now_ist().date(), int(settings.stale_days), int(settings.rhythm_min_uploads)
+    freshness = _freshness(session, owner, reference, int(settings.stale_days), int(settings.rhythm_min_uploads))
+    latest = freshness["latest_data_day"]
+    resolved = _resolve(
+        period,
+        start,
+        end,
+        reference,
+        date.fromisoformat(latest) if latest else None,
+        _default_end(session, owner),
     )
+    name, first, last = resolved["name"], resolved["start"], resolved["end"]
     lag = _report_lag(session, owner)
     base = {
         "as_of": freshness["as_of"],
@@ -632,13 +649,24 @@ def build_summary(session: Session, owner: Owner, period, start, end):
         "end": last.isoformat() if last else None,
         "days_in_period": ((last - first).days + 1) if first else 0,
         "period": name,
+        "period_rule": resolved["rule"],
+        "period_reference": reference.isoformat(),
+        "days_after_data": resolved["days_after_data"],
+        "period_caveat": periods.caveat(resolved),
         "freshness": freshness,
         "report_lag": lag,
         "upload_refused": refusals.refused_files(session, owner.id, settings.upload_reject_share),
         "value_not_estimated": _value_not_estimated(session, owner),
         "figures_note": FIGURES_NOTE,
         "cars": [],
-        "totals": {"cars": 0, **_total_distance([]), "energy": [], "recorded": []},
+        "totals": {
+            "cars": 0,
+            "retired_in_period": 0,
+            "text": "0 cars; 0 retired in the period",
+            **_total_distance([]),
+            "energy": [],
+            "recorded": [],
+        },
     }
     if first is None:
         return add_twins(base)
@@ -747,6 +775,8 @@ def build_summary(session: Session, owner: Owner, period, start, end):
             continue
         counted = [i for i in intervals.get(vehicle.id, []) if first <= i.end_day <= last]
         outside = [i for i in intervals.get(vehicle.id, []) if i.end_day > last]
+        retired_in = vehicle.retired_on is not None and first <= vehicle.retired_on <= last
+        live_days = (vehicle.retired_on - first).days + 1 if retired_in else days_in_period
         members = defaultdict(list)
         if counted:
             for r in session.scalars(
@@ -770,7 +800,13 @@ def build_summary(session: Session, owner: Owner, period, start, end):
                 "days_of_data": days_of_data.get(vehicle.id, 0),
                 "used_days": used,
                 "too_few_to_judge": too_few(used, settings.min_used_days),
-                "days": _days_block(mine, days_in_period, counted),
+                "live_days": live_days,
+                "retired_text": (
+                    f"retired on {vehicle.retired_on.isoformat()}; figures to {vehicle.retired_on.isoformat()}"
+                    if retired_in
+                    else None
+                ),
+                "days": _days_block(mine, live_days, counted),
                 "distance": distance,
                 "intervals": [
                     {
@@ -844,9 +880,16 @@ def build_summary(session: Session, owner: Owner, period, start, end):
             settings_lines,
             [*unit_lines.get(car["vehicle_id"], ()), *dict.fromkeys(w["label"] for w in car["windows"] if w["label"])],
         )
+    if base["period_caveat"]:
+        for car in cars:
+            car["caveat_lines"] = [*car["caveat_lines"], base["period_caveat"]]
     base["cars"] = cars
+    retired_cars = [c["registration"] for c in cars if c["retired_text"]]
     base["totals"] = {
         "cars": len(cars),
+        "retired_in_period": len(retired_cars),
+        "text": f"{len(cars)} cars; {len(retired_cars)} retired in the period"
+        + (f": {', '.join(retired_cars)}" if retired_cars else ""),
         **_total_distance([c["distance"] for c in cars]),
         "energy": _merge_energy(all_entries),
         "recorded": _merge_recorded([e for c in cars for e in c["recorded"]]),
@@ -859,10 +902,11 @@ def fleet_summary(
     period: str | None = None,
     start: date | None = None,
     end: date | None = None,
+    as_of: date | None = None,
     owner: Owner = Depends(current_owner),
     session: Session = Depends(get_session),
 ):
-    return build_summary(session, owner, period, start, end)
+    return build_summary(session, owner, period, start, end, as_of)
 
 
 @router.get("/fleet/summary.csv")
@@ -870,10 +914,11 @@ def fleet_summary_csv(
     period: str | None = None,
     start: date | None = None,
     end: date | None = None,
+    as_of: date | None = None,
     owner: Owner = Depends(current_owner),
     session: Session = Depends(get_session),
 ):
-    summary = build_summary(session, owner, period, start, end)
+    summary = build_summary(session, owner, period, start, end, as_of)
     name = f"odosense-summary-{summary['start'] or 'none'}-{summary['end'] or 'none'}.csv"
     return Response(
         content=export.to_csv(summary),

@@ -8,7 +8,7 @@ from app.auth import current_owner
 from app.db import get_session
 from app.models import Owner, Vehicle
 from app.routers.fleet import report_end
-from app.routers.summary import LAST_MONTH, PERIODS, _resolve
+from app.routers.summary import _resolve, reference_date
 from app.services import decisions
 
 router = APIRouter()
@@ -22,6 +22,7 @@ def fleet_decisions(
     period: str | None = None,
     start: date | None = None,
     end: date | None = None,
+    as_of: date | None = None,
     vehicle_id: int | None = None,
     owner: Owner = Depends(current_owner),
     session: Session = Depends(get_session),
@@ -31,9 +32,10 @@ def fleet_decisions(
     )
     if vehicle_id is not None and vehicle_id not in {v.id for v in vehicles}:
         raise HTTPException(status_code=404, detail="vehicle not found")
-    if end is None and start is None and period in (None, *PERIODS) and period != LAST_MONTH:
-        end = report_end(session, owner)
-    name, first, last = _resolve(session, owner, period, start, end)
+    reference = reference_date(as_of)
+    latest = report_end(session, owner)
+    resolved = _resolve(period, start, end, reference, latest, latest)
+    name, first, last = resolved["name"], resolved["start"], resolved["end"]
     body = {
         "start": first.isoformat() if first else None,
         "end": last.isoformat() if last else None,

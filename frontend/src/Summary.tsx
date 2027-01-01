@@ -281,7 +281,7 @@ function CarRow({
       <td>
         {car.registration}
         {car.not_fully_checked && <span className="badge"> not fully checked</span>}
-        {car.retired_on && <span className="badge"> retired on {car.retired_on}</span>}
+        {car.retired_text && <span className="badge"> {car.retired_text}</span>}
       </td>
       <td>
         <DistanceCell distance={distance} days="days" notCompared={false} />
@@ -417,6 +417,12 @@ export default function Summary({ token, version }: { token: string; version: Fl
           <p className="note">
             {PERIOD_NAMES[period]}: {show(data.start)} to {show(data.end)}, {data.days_in_period} days.
           </p>
+          {data.period_rule && (
+            <p className="note">
+              Period rule: {data.period_rule}. Read as of {data.period_reference}.
+            </p>
+          )}
+          {data.period_caveat && <p className="note">{data.period_caveat}</p>}
           {data.cars.length === 0 && <p className="note">No cars have rows in this period.</p>}
           {data.cars.length > 0 && (
             <table>
@@ -442,7 +448,7 @@ export default function Summary({ token, version }: { token: string; version: Fl
                   />
                 ))}
                 <tr>
-                  <td>All cars ({data.totals.cars})</td>
+                  <td>{data.totals.text}</td>
                   <td>
                     <DistanceCell distance={data.totals} days="car-days" notCompared />
                   </td>

@@ -964,6 +964,8 @@ export type SummaryCar = {
   registration: string;
   energy_type: string;
   retired_on: string | null;
+  live_days: number;
+  retired_text: string | null;
   learning: boolean;
   days_of_data: number;
   days: {
@@ -1028,6 +1030,10 @@ export type FleetSummary = {
   end: string | null;
   days_in_period: number;
   period: string;
+  period_rule: string | null;
+  period_reference: string;
+  days_after_data: number;
+  period_caveat: string | null;
   freshness: Freshness;
   report_lag: ReportLag;
   upload_refused: RefusedFiles;
@@ -1036,6 +1042,8 @@ export type FleetSummary = {
   cars: SummaryCar[];
   totals: SummaryDistance & {
     cars: number;
+    retired_in_period: number;
+    text: string;
     energy: SummaryEnergy[];
     recorded: Recorded[];
   };

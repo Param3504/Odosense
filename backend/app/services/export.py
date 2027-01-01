@@ -17,6 +17,7 @@ COLUMNS = (
     "measure_point",
     "period_start",
     "period_end",
+    "period_rule",
     "as_of",
     "data_through",
     "freshness",
@@ -24,6 +25,8 @@ COLUMNS = (
     "upload_refused",
     "value_not_estimated",
     "retired_on",
+    "retired_in_period",
+    "retired_text",
     "days_with_rows",
     "days_judged",
     "days_not_judged",
@@ -67,6 +70,7 @@ def _context(summary):
     return {
         "period_start": summary["start"] or "",
         "period_end": summary["end"] or "",
+        "period_rule": summary["period_rule"] or "",
         "as_of": summary["as_of"],
         "data_through": summary["data_through"] or "",
         "freshness": fresh["message"] or "current",
@@ -142,6 +146,7 @@ def summary_to_rows(summary: dict) -> list:
             "registration": car["registration"],
             **context,
             "retired_on": car["retired_on"] or "",
+            "retired_text": car["retired_text"] or "",
             "days_with_rows": days["with_rows"],
             "days_judged": days["judged"],
             "days_not_judged": days["not_judged"],
@@ -160,7 +165,9 @@ def summary_to_rows(summary: dict) -> list:
             "registration": ALL_CARS,
             **context,
             **_distance(totals),
-            "caveats": summary["figures_note"],
+            "retired_in_period": totals["retired_in_period"],
+            "retired_text": totals["text"],
+            "caveats": JOIN.join(filter(None, (summary["figures_note"], summary["period_caveat"]))),
         }
     )
     rows.extend(_energy_rows("total_energy", ALL_CARS, context, totals["energy"], totals["recorded"]))

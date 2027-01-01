@@ -76,6 +76,8 @@ def hand_summary():
         "end": "2026-11-07",
         "as_of": "2026-11-08",
         "data_through": "2026-11-07",
+        "period_rule": "the range you chose",
+        "period_caveat": None,
         "freshness": {"message": None},
         "report_lag": {"message": None},
         "upload_refused": {"items": [], "text": ""},
@@ -83,6 +85,8 @@ def hand_summary():
         "cars": [],
         "totals": {
             "cars": 0,
+            "retired_in_period": 0,
+            "text": "0 cars; 0 retired in the period",
             "compared_days": 0,
             "gps_km": None,
             "odometer_km": None,
@@ -183,7 +187,7 @@ def test_am4_the_period_as_of_data_through_freshness_and_lag_are_on_every_row(cl
         assert row["freshness"] == body["freshness"]["message"] and "Nothing has been checked since" in row["freshness"]
         assert row["report_lag"] == (body["report_lag"]["message"] or "none")
     first = list(csv.reader(io.StringIO(fetch(client, auth).content.decode("utf-8")[1:])))[0]
-    assert first[first.index("as_of") - 1] == "period_end" and first.index("freshness") < first.index("days_with_rows")
+    assert first[first.index("as_of") - 2:first.index("as_of")] == ["period_end", "period_rule"] and first.index("freshness") < first.index("days_with_rows")
 
 
 def test_am5_energy_is_one_row_per_key_and_never_added_across_units(client, auth):
