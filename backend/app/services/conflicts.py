@@ -23,6 +23,7 @@ from app.models import (
     Upload,
 )
 from app.services import corrections, decisions
+from app.services.action_refusals import failed, item, item_words, not_found, refuse
 from app.services.holds import sync_hold_marks
 from app.services.rebuild import rebuild
 from app.timeutil import now_ist
@@ -332,8 +333,25 @@ def _get(session, owner, conflict_id):
         select(RowConflict).where(RowConflict.id == conflict_id, RowConflict.owner_id == owner.id)
     ).first()
     if conflict is None:
-        raise HTTPException(status_code=404, detail="row conflict not found")
+        not_found()
     return conflict
+
+
+def _decided_words(conflict):
+    state = {"kept": "kept as stored", "used": "used", "reversed": "reversed"}.get(conflict.state, conflict.state)
+    if conflict.decided_at is None:
+        return state
+    return f"{state} on {conflict.decided_at.date().isoformat()}"
+
+
+def _already(session, conflict):
+    said = _decided_words(conflict)
+    refuse(
+        409,
+        f"{item_words(session, 'conflict', conflict)} was already {said}; nothing was changed; reload.",
+        [item(session, "conflict", conflict, said)],
+        reload=True,
+    )
 
 
 def _upsert(session, model, owner_id, conflict, key, column):
@@ -481,7 +499,7 @@ def _decide(session, owner, conflict, choice, note, figures, status, head, sourc
         raise
     except Exception:
         session.rollback()
-        raise HTTPException(status_code=500, detail="the decision could not be applied; nothing was changed")
+        failed("The decision could not be applied; nothing was changed.")
     return conflict
 
 
@@ -527,7 +545,7 @@ def _keep_one(session, owner, conflict, note, now, together=None):
 def keep(session, owner, conflict_id, note):
     conflict = _get(session, owner, conflict_id)
     if conflict.state != "open":
-        raise HTTPException(status_code=409, detail="this conflict is not open")
+        _already(session, conflict)
     note = _clean(note, False)
     now = now_ist()
     try:
@@ -537,7 +555,7 @@ def keep(session, owner, conflict_id, note):
         session.commit()
     except Exception:
         session.rollback()
-        raise HTTPException(status_code=500, detail="the decision could not be applied; nothing was changed")
+        failed("The decision could not be applied; nothing was changed.")
     return conflict
 
 
@@ -581,15 +599,25 @@ def _reverse_head(conflict, subject) -> str:
 def use(session, owner, conflict_id, note):
     conflict = _get(session, owner, conflict_id)
     if conflict.state != "open":
-        raise HTTPException(status_code=409, detail="this conflict is not open")
+        _already(session, conflict)
     if not conflict.actionable:
-        raise HTTPException(
-            status_code=409, detail="this figure cannot be changed from the page; the stored row stays"
+        why = "this figure cannot be changed from the page"
+        refuse(
+            409,
+            f"{item_words(session, 'conflict', conflict)} cannot be changed from the page; the stored row stays. "
+            "Nothing was changed.",
+            [item(session, "conflict", conflict, why)],
         )
     note = _clean(note, True)
     subject = _subject(session, conflict)
     if _left_out(session, conflict, subject):
-        raise HTTPException(status_code=409, detail="reverse the earlier decision first")
+        why = "it was left out earlier; reverse that decision first"
+        refuse(
+            409,
+            f"{item_words(session, 'conflict', conflict)} was left out earlier; reverse that decision first. "
+            "Nothing was changed.",
+            [item(session, "conflict", conflict, why)],
+        )
     return _decide(
         session,
         owner,
@@ -607,7 +635,14 @@ def use(session, owner, conflict_id, note):
 def reverse(session, owner, conflict_id, note):
     conflict = _get(session, owner, conflict_id)
     if conflict.state != "used":
-        raise HTTPException(status_code=409, detail="only a conflict that was used can be reversed")
+        said = _decided_words(conflict) if conflict.state != "open" else "not decided yet"
+        refuse(
+            409,
+            f"{item_words(session, 'conflict', conflict)} was not used ({said}), so there is nothing to reverse; "
+            "nothing was changed; reload.",
+            [item(session, "conflict", conflict, said)],
+            reload=True,
+        )
     note = _clean(note, True)
     subject = _subject(session, conflict)
     figures = {k: v for k, v in conflict.stored.items()}
@@ -642,15 +677,20 @@ def _members(session, owner, body) -> list:
 
 def _checked_group(session, owner, body) -> list:
     if body.kind == "fill" and body.unit is None:
-        raise HTTPException(status_code=422, detail="a unit is required for fills")
+        refuse(422, "A unit is required for fills; nothing was changed.")
     rows = _members(session, owner, body)
     if len(rows) > BATCH_LIMIT:
-        raise HTTPException(
-            status_code=422,
-            detail=f"a batch holds at most {BATCH_LIMIT} conflicts; decide the rest in a second group",
+        refuse(
+            422,
+            f"A group holds at most {BATCH_LIMIT} conflicts and this one holds {len(rows)}; "
+            "decide the rest in a second group. Nothing was changed.",
         )
     if len(rows) != body.expected:
-        raise HTTPException(status_code=409, detail=f"the group now holds {len(rows)} conflicts, not {body.expected}")
+        refuse(
+            409,
+            f"{len(rows)} conflicts now, you saw {body.expected}; reload the page. Nothing was changed.",
+            reload=True,
+        )
     return rows
 
 
@@ -664,7 +704,7 @@ def _label_batch(entries, conflicts):
 
 def _failed(session):
     session.rollback()
-    raise HTTPException(status_code=500, detail="the decision could not be applied; nothing was changed")
+    failed("The decision could not be applied; nothing was changed.")
 
 
 def bulk_keep(session, owner, body):
@@ -684,22 +724,51 @@ def bulk_keep(session, owner, body):
     return {"batch_id": batch_id, "decided": len(rows), "ids": [c.id for c in rows]}
 
 
+def _blockers(session, rows, subjects, leave):
+    found = []
+    for c in rows:
+        if c.id in leave:
+            continue
+        if not c.actionable:
+            found.append((c, "this figure cannot be changed from the page"))
+        elif _left_out(session, c, subjects[c.id]):
+            found.append((c, "it was left out earlier; reverse that decision first"))
+    return found
+
+
 def bulk_use(session, owner, body):
     rows = _checked_group(session, owner, body)
     note = _clean(body.note, True)
     subjects = {c.id: _subject(session, c) for c in rows}
-    refused = [c.id for c in rows if not c.actionable or _left_out(session, c, subjects[c.id])]
-    if refused:
-        raise HTTPException(
-            status_code=409,
-            detail={"message": "some conflicts cannot be used; nothing was changed", "ids": refused},
+    leave = set(body.leave_out)
+    if leave - {c.id for c in rows}:
+        refuse(
+            422,
+            "Some of the conflicts you left out are not in this group; reload the page. Nothing was changed.",
+            reload=True,
         )
+    blocked = _blockers(session, rows, subjects, leave)
+    if blocked:
+        lines = "; ".join(f"{item_words(session, 'conflict', c)}: {why}" for c, why in blocked)
+        refuse(
+            409,
+            f"{len(blocked)} of the {len(rows)} cannot be used: {lines}. Nothing was changed. "
+            f"You can decide the other {len(rows) - len(blocked)} now.",
+            [item(session, "conflict", c, why) for c, why in blocked],
+            others=len(rows) - len(blocked),
+        )
+    deciding = [c for c in rows if c.id not in leave]
+    if not deciding:
+        refuse(422, "Every conflict of the group was left out, so nothing was decided. Nothing was changed.")
+    together = f"decided together with {len(deciding) - 1} others"
+    if leave:
+        together += f"; {len(leave)} left undecided"
     now = now_ist()
     try:
-        preps = {c.id: _prepare(session, c) for c in rows}
-        for c in rows:
+        preps = {c.id: _prepare(session, c) for c in deciding}
+        for c in deciding:
             _write_reviews(session, owner.id, c, preps[c.id]["subject"], c.uploaded, "corrected", note, now)
-        rebuild(session, owner.id, {c.vehicle_id for c in rows}, None, now, "data_changed", commit=False)
+        rebuild(session, owner.id, {c.vehicle_id for c in deciding}, None, now, "data_changed", commit=False)
         entries = [
             _finish(
                 session,
@@ -708,22 +777,27 @@ def bulk_use(session, owner, body):
                 preps[c.id],
                 "used",
                 note,
-                _use_head(c, subjects[c.id]) + f" (decided together with {len(rows) - 1} others)",
+                _use_head(c, subjects[c.id]) + f" ({together})",
                 c.stored,
                 c.uploaded,
                 now,
             )
-            for c in rows
+            for c in deciding
         ]
         session.flush()
-        batch_id = _label_batch(entries, rows)
+        batch_id = _label_batch(entries, deciding)
         session.commit()
     except HTTPException:
         session.rollback()
         raise
     except Exception:
         _failed(session)
-    return {"batch_id": batch_id, "decided": len(rows), "ids": [c.id for c in rows]}
+    return {
+        "batch_id": batch_id,
+        "decided": len(deciding),
+        "ids": [c.id for c in deciding],
+        "left_undecided": sorted(leave),
+    }
 
 
 def bulk_reverse(session, owner, body):
@@ -735,16 +809,22 @@ def bulk_reverse(session, owner, body):
         )
     )
     if not batch:
-        raise HTTPException(status_code=404, detail="batch not found")
+        not_found()
     rows = [c for c in batch if c.state == "used"]
     skipped = [{"id": c.id, "state": c.state} for c in batch if c.state != "used"]
     if len(rows) > BATCH_LIMIT:
-        raise HTTPException(
-            status_code=422,
-            detail=f"a batch holds at most {BATCH_LIMIT} conflicts; decide the rest in a second group",
+        refuse(
+            422,
+            f"A batch holds at most {BATCH_LIMIT} conflicts and this one holds {len(rows)}; "
+            "decide the rest in a second group. Nothing was changed.",
         )
     if len(rows) != body.expected:
-        raise HTTPException(status_code=409, detail=f"the batch now holds {len(rows)} used conflicts, not {body.expected}")
+        refuse(
+            409,
+            f"{len(rows)} used conflicts in that batch now, you saw {body.expected}; reload the page. "
+            "Nothing was changed.",
+            reload=True,
+        )
     note = _clean(body.note, True)
     now = now_ist()
     try:

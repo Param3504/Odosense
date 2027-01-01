@@ -84,6 +84,7 @@ button:disabled {
 }
 
 .error {
+  white-space: pre-line;
   color: var(--bad);
   border: 1px solid var(--bad);
   border-radius: 8px;

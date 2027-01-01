@@ -38,6 +38,7 @@ class BulkKeepBody(GroupBody):
 
 class BulkUseBody(GroupBody):
     note: RequiredNote
+    leave_out: list[int] = Field(default_factory=list)
 
 
 class BulkReverseBody(BaseModel):

@@ -9,6 +9,60 @@ import type {
   UploadResponse,
 } from "./types";
 
+export type RefusalItem = {
+  kind: string;
+  id: number;
+  car: string;
+  date: string | null;
+  figure_shown: string | null;
+  why: string;
+};
+
+export type Refusal = { sentence: string; items: RefusalItem[]; reload: boolean; others?: number };
+
+const REFUSED = "That was refused and nothing was changed. Reload the page and try again.";
+
+function itemLine(item: RefusalItem): string {
+  const who = [item.car, item.date, item.figure_shown].filter((part) => part).join(" ");
+  return who ? `${who}: ${item.why}` : item.why;
+}
+
+export async function words(response: Response): Promise<{ message: string; refusal: Refusal | null }> {
+  let body: { detail?: unknown; errors?: unknown };
+  try {
+    body = await response.json();
+  } catch {
+    return { message: REFUSED, refusal: null };
+  }
+  const detail = body.detail;
+  if (typeof detail === "string") {
+    return { message: detail, refusal: null };
+  }
+  if (detail && typeof detail === "object" && typeof (detail as Refusal).sentence === "string") {
+    const refusal = detail as Refusal;
+    return { message: [refusal.sentence, ...refusal.items.map(itemLine)].join("\n"), refusal };
+  }
+  if (Array.isArray(body.errors)) {
+    const lines = (body.errors as { key?: string; message?: string }[])
+      .filter((e) => typeof e.message === "string")
+      .map((e) => (e.key ? `${e.key}: ${e.message}` : (e.message as string)));
+    if (lines.length > 0) {
+      return { message: lines.join("\n"), refusal: null };
+    }
+  }
+  if (detail && typeof detail === "object" && typeof (detail as { message?: unknown }).message === "string") {
+    const found = detail as Record<string, unknown>;
+    const parts = [found.message as string];
+    for (const key of ["column", "line", "value", "accepted"]) {
+      if (found[key] !== undefined && found[key] !== null) {
+        parts.push(`${key}: ${found[key]}`);
+      }
+    }
+    return { message: parts.join("\n"), refusal: null };
+  }
+  return { message: REFUSED, refusal: null };
+}
+
 export async function fetchReport(token: string): Promise<ReportResult> {
   let response: Response;
   try {
@@ -22,12 +76,12 @@ export async function fetchReport(token: string): Promise<ReportResult> {
     return { kind: "unauthorised" };
   }
   if (!response.ok) {
-    return { kind: "error", message: `HTTP ${response.status}` };
+    return { kind: "error", message: (await words(response)).message };
   }
   return { kind: "ok", report: (await response.json()) as FleetReport };
 }
 
-export type ReviewOutcome = { ok: true } | { ok: false; message: string };
+export type ReviewOutcome = { ok: true } | { ok: false; message: string; refusal: Refusal | null };
 
 export async function reviewReading(
   token: string,
@@ -42,19 +96,12 @@ export async function reviewReading(
       body: JSON.stringify(body),
     });
   } catch (e) {
-    return { ok: false, message: (e as Error).message };
+    return { ok: false, message: (e as Error).message, refusal: null };
   }
   if (response.ok) {
     return { ok: true };
   }
-  let detail = "";
-  try {
-    const data = await response.json();
-    detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
-  } catch {
-    detail = "";
-  }
-  return { ok: false, message: `${response.status} ${detail}`.trim() };
+  return { ok: false, ...(await words(response)) };
 }
 
 export async function postAction(
@@ -71,19 +118,12 @@ export async function postAction(
       body: JSON.stringify(body),
     });
   } catch (e) {
-    return { ok: false, message: (e as Error).message };
+    return { ok: false, message: (e as Error).message, refusal: null };
   }
   if (response.ok) {
     return { ok: true };
   }
-  let detail = "";
-  try {
-    const data = await response.json();
-    detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
-  } catch {
-    detail = "";
-  }
-  return { ok: false, message: `${response.status} ${detail}`.trim() };
+  return { ok: false, ...(await words(response)) };
 }
 
 export async function fetchSummary(token: string, query: string): Promise<SummaryResult> {
@@ -96,14 +136,7 @@ export async function fetchSummary(token: string, query: string): Promise<Summar
     return { kind: "error", message: (e as Error).message };
   }
   if (!response.ok) {
-    let detail = "";
-    try {
-      const data = await response.json();
-      detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
-    } catch {
-      detail = "";
-    }
-    return { kind: "error", message: `${response.status} ${detail}`.trim() };
+    return { kind: "error", message: (await words(response)).message };
   }
   return { kind: "ok", summary: (await response.json()) as FleetSummary };
 }
@@ -118,7 +151,7 @@ export async function fetchDecisions(token: string, query: string): Promise<Deci
     return { kind: "error", message: (e as Error).message };
   }
   if (!response.ok) {
-    return { kind: "error", message: `HTTP ${response.status}` };
+    return { kind: "error", message: (await words(response)).message };
   }
   const data = (await response.json()) as {
     note: string;
@@ -145,7 +178,7 @@ export async function downloadSummary(token: string, query: string): Promise<Dow
     return { ok: false, message: (e as Error).message };
   }
   if (!response.ok) {
-    return { ok: false, message: `HTTP ${response.status}` };
+    return { ok: false, message: (await words(response)).message };
   }
   const disposition = response.headers.get("Content-Disposition") ?? "";
   const match = /filename="([^"]+)"/.exec(disposition);
@@ -170,23 +203,6 @@ export async function uploadFile(token: string, kind: UploadKind, file: File): P
   if (response.ok) {
     return { ok: true, body: (await response.json()) as UploadResponse };
   }
-  let message = `${response.status}`;
-  try {
-    const data = await response.json();
-    const detail = data.detail;
-    if (typeof detail === "string") {
-      message = `${response.status} ${detail}`;
-    } else if (detail && typeof detail === "object") {
-      const parts = [`${response.status} ${detail.message ?? JSON.stringify(detail)}`];
-      for (const key of ["column", "line", "value", "accepted"]) {
-        if (detail[key] !== undefined && detail[key] !== null) {
-          parts.push(`${key}: ${detail[key]}`);
-        }
-      }
-      message = parts.join("; ");
-    }
-  } catch {
-    message = `${response.status}`;
-  }
+  const { message } = await words(response);
   return { ok: false, message };
 }

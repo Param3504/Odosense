@@ -115,7 +115,7 @@ def test_bu3_a_wrong_expected_count_is_refused_and_nothing_changes(client, auth)
     upload = conflicts_of(client)[0].upload_id
     for route in ("keep", "use"):
         response = client.post(f"/row-conflicts/bulk/{route}", json={**group_body(upload, 19), "note": "x"}, headers=auth)
-        assert response.status_code == 409 and response.json()["detail"] == "the group now holds 20 conflicts, not 19"
+        assert response.status_code == 409 and response.json()["detail"]["sentence"].startswith("20 conflicts now, you saw 19; reload the page.")
     assert states(client) == ["open"] * 20 and log(client) == []
 
 
@@ -126,7 +126,7 @@ def test_bu4_one_conflict_that_cannot_be_used_refuses_the_whole_batch_with_its_i
         s.get(RowConflict, target.id).actionable = False
         s.commit()
     response = client.post("/row-conflicts/bulk/use", json={**group_body(upload), "note": "x"}, headers=auth)
-    assert response.status_code == 409 and response.json()["detail"]["ids"] == [target.id]
+    assert response.status_code == 409 and [i["id"] for i in response.json()["detail"]["items"]] == [target.id]
     assert states(client) == ["open"] * 20 and log(client) == []
     with client.session_factory() as s:
         s.get(RowConflict, target.id).actionable = True
@@ -148,7 +148,7 @@ def test_bu4_one_conflict_that_cannot_be_used_refuses_the_whole_batch_with_its_i
         )
         s.commit()
     again = client.post("/row-conflicts/bulk/use", json={**group_body(upload), "note": "x"}, headers=auth)
-    assert again.status_code == 409 and again.json()["detail"]["ids"] == [conflicts_of(client)[5].id]
+    assert again.status_code == 409 and [i["id"] for i in again.json()["detail"]["items"]] == [conflicts_of(client)[5].id]
     assert states(client) == ["open"] * 20
 
 
@@ -197,7 +197,7 @@ def test_bu6_more_than_the_batch_limit_is_refused(client, auth):
             )
         s.commit()
     response = client.post("/row-conflicts/bulk/keep", json=group_body(upload, 201), headers=auth)
-    assert response.status_code == 422 and "decide the rest in a second group" in response.json()["detail"]
+    assert response.status_code == 422 and "decide the rest in a second group" in response.json()["detail"]["sentence"]
     assert states(client).count("open") == 201 and log(client) == []
 
 
@@ -231,7 +231,7 @@ def test_bu7_fills_of_two_units_make_two_groups_and_are_never_summed(client, aut
         json={"kind": "fill", "fields": ["amount"], "upload_id": litre["upload_id"], "expected": 3},
         headers=auth,
     )
-    assert needs.status_code == 422 and "a unit is required for fills" in needs.text
+    assert needs.status_code == 422 and "A unit is required for fills" in needs.text
 
 
 def test_bu8_a_group_of_two_is_not_offered(client, auth):

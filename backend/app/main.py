@@ -1,9 +1,12 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.db import init_db
+from app.services.action_refusals import validation_detail
 from app.routers import conflicts, decisions, energy, fleet, flags, matches, prices, readings, rebuild, settings, sources, summary, trips, unknown_plates, uploads, vehicles, rejection_dismissals, time_meaning
 
 
@@ -21,6 +24,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.exception_handler(RequestValidationError)
+def validation_refused(_, exc: RequestValidationError):
+    return JSONResponse(status_code=422, content={"detail": validation_detail(exc.errors())})
+
 
 app.include_router(uploads.router)
 app.include_router(sources.router)

@@ -1,11 +1,12 @@
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services.action_refusals import item, item_words, not_found, refuse
 from app.auth import current_owner
 from app.db import get_session
 from app.models import Owner, RegistrationMatch, Vehicle, VehicleAlias
@@ -97,7 +98,7 @@ def decide_many(
     else:
         chosen = list(dict.fromkeys(body.ids))
         if any(match_id not in owned for match_id in chosen):
-            raise HTTPException(status_code=404, detail="match not found")
+            not_found()
     decided = []
     skipped = []
     for match_id in sorted(chosen):
@@ -127,9 +128,15 @@ def decide(
         )
     ).first()
     if match is None:
-        raise HTTPException(status_code=404, detail="match not found")
+        not_found()
     if match.status != "pending":
-        raise HTTPException(status_code=409, detail=f"match already decided as {match.status}")
+        said = match.status.replace("_", " ")
+        refuse(
+            409,
+            f"{item_words(session, 'match', match)} was already decided as {said}; nothing was changed; reload.",
+            [item(session, "match", match, f"already decided as {said}")],
+            reload=True,
+        )
     if body.decision == "same_car":
         taken = session.scalars(
             select(Vehicle).where(
@@ -142,13 +149,21 @@ def decide(
             )
         ).first()
         if taken is not None and taken.id != match.candidate_vehicle_id:
-            raise HTTPException(status_code=409, detail="that registration is already another car")
+            refuse(
+                409,
+                f"{item_words(session, 'match', match)} is already another car of this fleet; nothing was changed.",
+                [item(session, "match", match, "already another car")],
+            )
         if alias is not None and alias.removed_at is not None:
             alias.removed_at = None
             alias.vehicle_id = match.candidate_vehicle_id
             alias.kind = "match"
         elif alias is not None and alias.vehicle_id != match.candidate_vehicle_id:
-            raise HTTPException(status_code=409, detail="that registration is already an alias of another car")
+            refuse(
+                409,
+                f"{item_words(session, 'match', match)} is already an alias of another car; nothing was changed.",
+                [item(session, "match", match, "already an alias of another car")],
+            )
         elif alias is None and taken is None:
             session.add(
                 VehicleAlias(

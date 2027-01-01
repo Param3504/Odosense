@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services.action_refusals import failed, item, item_words, not_found, refuse
 from app.config import load_settings
 from app.ingest.parsers import ParseContext, Rejection, parse_row
 from app.models import UnknownPlate, UploadRejection, Vehicle
@@ -129,7 +130,7 @@ def block(session: Session, owner) -> dict:
 def _get(session: Session, owner, plate_id: int) -> UnknownPlate:
     plate = session.get(UnknownPlate, plate_id)
     if plate is None or plate.owner_id != owner.id:
-        raise HTTPException(status_code=404, detail="plate not found")
+        not_found()
     return plate
 
 
@@ -157,13 +158,18 @@ def _finish(session, owner, plate, entry, now):
 
 def _fail(session):
     session.rollback()
-    raise HTTPException(status_code=500, detail="the decision could not be applied; nothing was changed")
+    failed("The decision could not be applied; nothing was changed.")
 
 
 def add_car(session: Session, owner, plate_id: int, body: dict):
     plate = _get(session, owner, plate_id)
     if plate.state == "added":
-        raise HTTPException(status_code=409, detail="this plate is already a car")
+        refuse(
+            409,
+            f"{item_words(session, 'plate', plate)} was already added as a car; nothing was changed; reload.",
+            [item(session, "plate", plate, "already added as a car")],
+            reload=True,
+        )
     row = {"registration": plate.plate, **{k: ("" if v is None else str(v)) for k, v in body.items()}}
     parsed = parse_row("vehicles", row, ParseContext())
     if isinstance(parsed, Rejection):
@@ -219,7 +225,13 @@ def add_car(session: Session, owner, plate_id: int, body: dict):
 def ignore(session: Session, owner, plate_id: int, note: str):
     plate = _get(session, owner, plate_id)
     if not waiting(plate):
-        raise HTTPException(status_code=409, detail="this plate is not waiting for a decision")
+        refuse(
+            409,
+            f"{item_words(session, 'plate', plate)} is not waiting for a decision ({plate.state}); "
+            "nothing was changed; reload.",
+            [item(session, "plate", plate, f"it is {plate.state}")],
+            reload=True,
+        )
     rows = _open_rows(session, plate)
     now = now_ist()
     try:
@@ -254,7 +266,13 @@ def ignore(session: Session, owner, plate_id: int, note: str):
 def reverse(session: Session, owner, plate_id: int, note: str):
     plate = _get(session, owner, plate_id)
     if plate.state != "ignored":
-        raise HTTPException(status_code=409, detail="this plate is not marked as not ours")
+        refuse(
+            409,
+            f"{item_words(session, 'plate', plate)} is not marked as not ours ({plate.state}); "
+            "nothing was changed; reload.",
+            [item(session, "plate", plate, f"it is {plate.state}")],
+            reload=True,
+        )
     rows = _open_rows(session, plate)
     now = now_ist()
     try:

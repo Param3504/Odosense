@@ -250,4 +250,4 @@ def test_bb_a_note_over_the_limit_is_refused_even_when_none_is_needed(client, au
     car_id, ids = reading_scene(client, [1000, 1020, 1200], [100, 100])
     assert review(client, auth, ids[1], status="confirmed").status_code == 200
     long = review(client, auth, ids[1], status="corrected", corrected_km=1023, note="x" * 501)
-    assert long.status_code == 422 and "at most 500" in long.json()["detail"]
+    assert long.status_code == 422 and "at most 500" in str(long.json()["detail"])

@@ -169,14 +169,14 @@ def test_bt6_a_group_with_an_unknown_plate_points_to_not_ours(client, auth):
         json={"kind": "energy", "code": "unknown_registration", "plate_key": "ZZ99ZZ9999", "expected_rows": 12, "note": "no"},
         headers=auth,
     )
-    assert response.status_code == 409 and response.json()["detail"] == "use Not ours on the plate"
+    assert response.status_code == 409 and "use Not ours on the plate" in response.json()["detail"]["sentence"]
     assert dismissals(client) == []
 
 
 def test_bt7_a_wrong_count_is_refused_and_writes_nothing(client, auth):
     totals_scene(client, auth)
     response = client.post("/upload-rejections/dismiss", json=dismiss_body(rows=11), headers=auth)
-    assert response.status_code == 409 and response.json()["detail"] == "the group changed: now 12 rows"
+    assert response.status_code == 409 and response.json()["detail"]["sentence"].startswith("12 rows now, you saw")
     assert dismissals(client) == [] and log(client) == []
     assert len(head(client, auth)["items"]) == 1
     missing = client.post("/upload-rejections/dismiss", json=dismiss_body(plate_key="Nothing"), headers=auth)

@@ -1,6 +1,6 @@
-from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.services.action_refusals import failed, not_found, refuse
 from app.models import RejectionDismissal, Vehicle
 from app.registration import registration_key
 from app.services import decisions
@@ -88,14 +88,14 @@ def block(session: Session, owner, registrations: dict) -> dict:
 
 def _fail(session):
     session.rollback()
-    raise HTTPException(status_code=500, detail="the decision could not be applied; nothing was changed")
+    failed("The decision could not be applied; nothing was changed.")
 
 
 def dismiss(session: Session, owner, body) -> RejectionDismissal:
     if body.vehicle_id is not None:
         car = session.get(Vehicle, body.vehicle_id)
         if car is None or car.owner_id != owner.id:
-            raise HTTPException(status_code=404, detail="no open rejected rows for this group")
+            not_found()
         who = f"v{car.id}"
         plate_key = None
     else:
@@ -106,11 +106,19 @@ def dismiss(session: Session, owner, body) -> RejectionDismissal:
     cover = coverage(session, owner.id)
     rows = cover.open_rows.get(key, [])
     if not rows:
-        raise HTTPException(status_code=404, detail="no open rejected rows for this group")
+        refuse(404, "There are no open rejected rows for this group any more; nothing was changed; reload.", reload=True)
     if any(r.unknown_plate_id is not None for r in rows):
-        raise HTTPException(status_code=409, detail="use Not ours on the plate")
+        refuse(
+            409,
+            "These rows belong to a plate that is not in the fleet; use Not ours on the plate instead. "
+            "Nothing was changed.",
+        )
     if body.expected_rows != len(rows):
-        raise HTTPException(status_code=409, detail=f"the group changed: now {len(rows)} rows")
+        refuse(
+            409,
+            f"{len(rows)} rows now, you saw {body.expected_rows}; reload the page. Nothing was changed.",
+            reload=True,
+        )
     per_upload = {}
     for row in rows:
         if row.occurred_on is None:
@@ -170,9 +178,14 @@ def dismiss(session: Session, owner, body) -> RejectionDismissal:
 def reverse(session: Session, owner, dismissal_id: int, note: str) -> RejectionDismissal:
     dismissal = session.get(RejectionDismissal, dismissal_id)
     if dismissal is None or dismissal.owner_id != owner.id:
-        raise HTTPException(status_code=404, detail="dismissal not found")
+        not_found()
     if dismissal.reversed_at is not None:
-        raise HTTPException(status_code=409, detail="this dismissal is already taken back")
+        refuse(
+            409,
+            f"That dismissal was already taken back on {dismissal.reversed_at.date().isoformat()}; "
+            "nothing was changed; reload.",
+            reload=True,
+        )
     now = now_ist()
     try:
         dismissal.reversed_at = now

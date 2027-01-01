@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { postAction } from "./api";
+import type { Refusal } from "./api";
 import { Unchecked, Waiting } from "./Waiting";
 import type {
   DeviceOverlapItem,
@@ -87,18 +88,21 @@ export function ImplausibleTripRow({ row, token, reload }: { row: ImplausibleTri
 function useAction(token: string, reload: () => void) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
   async function run(path: string, body: unknown) {
     setBusy(true);
     setProblem(null);
+    setRefusal(null);
     const outcome = await postAction(token, path, body);
     setBusy(false);
     if (outcome.ok) {
       reload();
     } else {
       setProblem(outcome.message);
+      setRefusal(outcome.refusal);
     }
   }
-  return { busy, problem, run };
+  return { busy, problem, refusal, run };
 }
 
 function NoteField({
@@ -821,8 +825,13 @@ export function RejectionDismissalRow({
 }
 
 export function ConflictGroupRow({ group, token, reload }: { group: RowConflictGroup; token: string; reload: () => void }) {
-  const { busy, problem, run } = useAction(token, reload);
+  const { busy, problem, refusal, run } = useAction(token, reload);
   const [note, setNote] = useState("");
+  const [leftOut, setLeftOut] = useState<number[]>([]);
+  const blockers = refusal && refusal.others !== undefined ? refusal.items : [];
+  useEffect(() => {
+    setLeftOut(blockers.map((b) => b.id));
+  }, [refusal]);
   const noted = note.trim() !== "";
   const body = {
     kind: group.kind,
@@ -850,6 +859,34 @@ export function ConflictGroupRow({ group, token, reload }: { group: RowConflictG
           Use the uploaded figures ({group.count})
         </button>
       </div>
+      {blockers.length > 0 && (
+        <div className="blockers">
+          {blockers.map((b) => (
+            <label key={b.id}>
+              <input
+                type="checkbox"
+                checked={leftOut.includes(b.id)}
+                onChange={(e) =>
+                  setLeftOut(e.target.checked ? [...leftOut, b.id] : leftOut.filter((id) => id !== b.id))
+                }
+              />{" "}
+              left out: {b.car} {b.date} {b.figure_shown}
+            </label>
+          ))}
+          <button
+            type="button"
+            disabled={busy || !noted}
+            onClick={() =>
+              run("/row-conflicts/bulk/use", {
+                ...withNote(body, note),
+                leave_out: leftOut,
+              })
+            }
+          >
+            Use the other {refusal?.others}
+          </button>
+        </div>
+      )}
       {problem && <p className="error">{problem}</p>}
     </div>
   );

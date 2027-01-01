@@ -130,7 +130,7 @@ def test_bo5_a_fill_left_out_with_a_conflict_must_be_reversed_first(client, auth
         )
         s.commit()
     refused = client.post(f"/row-conflicts/{row.id}/use", json={"note": "slip"}, headers=auth)
-    assert refused.status_code == 409 and refused.json()["detail"] == "reverse the earlier decision first"
+    assert refused.status_code == 409 and "reverse that decision first" in refused.json()["detail"]["sentence"]
     assert reviews(client) == []
 
 

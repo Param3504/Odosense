@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.services.action_refusals import item, item_words, not_found, refuse
 from app.auth import current_owner
 from app.db import get_session
 from app.engine.explain import held_check_text, withdrawn_reason_text
@@ -117,7 +118,7 @@ def owned_flag(session: Session, owner: Owner, flag_id: int) -> Flag:
         select(Flag).where(Flag.id == flag_id, Flag.owner_id == owner.id)
     ).first()
     if flag is None:
-        raise HTTPException(status_code=404, detail="flag not found")
+        not_found()
     return flag
 
 
@@ -153,7 +154,13 @@ def check_flag(
     if not body.note.strip():
         raise HTTPException(status_code=422, detail="note must not be empty")
     if flag.status == "withdrawn":
-        raise HTTPException(status_code=409, detail="a withdrawn flag cannot be checked")
+        refuse(
+            409,
+            f"{item_words(session, 'flag', flag)} was already withdrawn, so it cannot be checked; "
+            "nothing was changed; reload.",
+            [item(session, "flag", flag, "already withdrawn")],
+            reload=True,
+        )
     now = now_ist()
     flag.checked_at = now
     flag.checked_note = body.note

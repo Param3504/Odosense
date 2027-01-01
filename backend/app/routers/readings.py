@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services.action_refusals import failed, item, item_words, not_found, refuse
 from app.auth import current_owner
 from app.db import get_session
 from app.models import (
@@ -45,9 +46,9 @@ def review_reading(
         )
     ).first()
     if reading is None:
-        raise HTTPException(status_code=404, detail="odometer reading not found")
+        not_found()
     if body.status == "corrected" and (body.corrected_km is None or body.corrected_km < 0):
-        raise HTTPException(status_code=422, detail="corrected_km must be zero or more")
+        refuse(422, "The corrected reading must be zero or more; nothing was changed.")
     review = session.scalars(
         select(OdometerReadingReview).where(OdometerReadingReview.odometer_reading_id == reading.id)
     ).first()
@@ -55,7 +56,12 @@ def review_reading(
         select(OdometerReadingResult).where(OdometerReadingResult.odometer_reading_id == reading.id)
     ).first()
     if review is None and (result is None or result.state != "held"):
-        raise HTTPException(status_code=409, detail="this odometer reading is not held for review")
+        refuse(
+            409,
+            f"{item_words(session, 'reading', reading)} is not held for review; nothing was changed; reload.",
+            [item(session, "reading", reading, "it is not held for review")],
+            reload=True,
+        )
     held_before = review is None and result is not None and result.state == "held"
     uploaded = reading.reading_km
     if body.status == "corrected":
@@ -120,7 +126,7 @@ def review_reading(
         session.commit()
     except Exception:
         session.rollback()
-        raise HTTPException(status_code=500, detail="the review could not be applied; nothing was changed")
+        failed("The review could not be applied; nothing was changed.")
     result = session.scalars(
         select(OdometerReadingResult).where(OdometerReadingResult.odometer_reading_id == reading.id)
     ).first()
@@ -144,7 +150,7 @@ def _step_for(session, owner, reading_id):
         )
     ).first()
     if reading is None:
-        raise HTTPException(status_code=404, detail="odometer reading not found")
+        not_found()
     step = session.scalars(
         select(OdometerStepResult).where(OdometerStepResult.odometer_reading_id == reading.id)
     ).first()
@@ -212,7 +218,7 @@ def record_step_reset(
         session.commit()
     except Exception:
         session.rollback()
-        raise HTTPException(status_code=500, detail="the reset could not be recorded; nothing was changed")
+        failed("The reset could not be recorded; nothing was changed.")
     return {
         "odometer_reading_id": reading.id,
         "state": "recorded",
@@ -263,5 +269,5 @@ def remove_step_reset(
         session.commit()
     except Exception:
         session.rollback()
-        raise HTTPException(status_code=500, detail="the reset could not be removed; nothing was changed")
+        failed("The reset could not be removed; nothing was changed.")
     return {"odometer_reading_id": reading.id, "state": "open", "removed_at": now.isoformat()}
