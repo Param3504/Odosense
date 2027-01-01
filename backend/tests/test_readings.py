@@ -1,5 +1,6 @@
 import json
 import re
+from shownless import no_period
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
@@ -124,7 +125,7 @@ def test_w4_a_real_shortfall_is_not_held_and_is_flagged_as_before(client, auth):
     assert {r.problem for r in days_of(client, car_id).values()} >= {"gps_exceeds_odometer"}
     body = report(client, auth)
     assert body["checks"]["odometer_readings_held"] == []
-    assert body["headline"]["readings_held"] == {"count": 0, "cars": []}
+    assert no_period(body["headline"]["readings_held"]) == {"count": 0, "cars": []}
 
 
 def test_w9_partial_coverage_holds_nothing(client, auth):
@@ -244,7 +245,7 @@ def test_y2_the_count_names_the_car_and_a_confirmed_review_clears_it(client, aut
     assert review(client, auth, ids[1], status="confirmed").status_code == 200
     body = report(client, auth)
     assert body["checks"]["odometer_readings_held"] == []
-    assert body["headline"]["readings_held"] == {"count": 0, "cars": []}
+    assert no_period(body["headline"]["readings_held"]) == {"count": 0, "cars": []}
     assert days_of(client, car_id)[2].problem == "gps_exceeds_odometer"
 
 

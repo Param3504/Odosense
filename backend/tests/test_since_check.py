@@ -1,4 +1,5 @@
 import json
+from shownless import no_period
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import func, select
@@ -86,7 +87,7 @@ def test_an2_the_fifth_step_ends_the_old_flag_and_raises_one_new_flag(client, au
     old = next(f for f in flags if f["id"] == flag_id)
     new = next(f for f in flags if f["id"] != flag_id)
     assert old["status"] == "ended" and new["unexplained_km"] == 50.0 and new["since_check"] is None
-    assert report(client, auth)["headline"]["checked_building"] == {"count": 0, "cars": []}
+    assert no_period(report(client, auth)["headline"]["checked_building"]) == {"count": 0, "cars": []}
 
 
 def test_an3_an_energy_flag_shows_its_figure_in_litres_never_km(session):
@@ -233,7 +234,7 @@ def test_an9_two_owners_see_only_their_own_lines(client, auth):
     checked_flag(client, auth)
     grow(client, owner_id, car_id, "G", 10)
     other = make_owner(client, "B Cabs", "token-b")
-    assert report(client, other)["headline"]["checked_building"] == {"count": 0, "cars": []}
+    assert no_period(report(client, other)["headline"]["checked_building"]) == {"count": 0, "cars": []}
     assert report(client, auth)["headline"]["checked_building"]["count"] == 1
     assert client.get("/flags", headers=other).json() == []
 

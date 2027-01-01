@@ -150,7 +150,7 @@ def check_trips(trips, settings, reviews=()):
                 "gps_trip_id": trip.id,
                 "state": state,
                 "distance_km": trip.distance_km,
-                "speed_kmh": None if speed is None else round(speed, 1),
+                "speed_kmh": speed,
                 "started_at": trip.started_at,
                 "ended_at": trip.ended_at,
                 "source": trip.source,

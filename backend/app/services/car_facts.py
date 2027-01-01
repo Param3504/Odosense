@@ -1,6 +1,7 @@
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.engine.figures import exact, shown
 from app.models import (
     UNIT_FOR_EFFICIENCY,
     DailyReconciliation,
@@ -17,11 +18,6 @@ FACTS = (
 )
 HELD_REASONS = ("over_capacity", "cluster_over_capacity", "far_above_own_fills")
 FILLS_SHOWN = 20
-
-
-def plain(value) -> str:
-    rounded = round(float(value), 2)
-    return str(int(rounded)) if rounded == int(rounded) else str(rounded)
 
 
 def unit_for(vehicle, fact):
@@ -124,11 +120,11 @@ def _plural(count, word):
 
 def _head(fact, label, before, after, unit):
     if before is None:
-        return f"{label} set to {plain(after)} {unit}"
+        return f"{label} set to {exact(after)} {unit}"
     if after is None:
-        return f"{label} cleared (was {plain(before)} {unit})"
+        return f"{label} cleared (was {exact(before)} {unit})"
     word = "raised" if after > before else "lowered"
-    return f"{label} {word} from {plain(before)} {unit} to {plain(after)} {unit}"
+    return f"{label} {word} from {exact(before)} {unit} to {exact(after)} {unit}"
 
 
 def effect_for(vehicle, fact, label, before, after, before_figs, after_figs, withdrawn, others):
@@ -149,12 +145,12 @@ def effect_for(vehicle, fact, label, before, after, before_figs, after_figs, wit
     if released["fill_count"]:
         parts.append(
             f"releases {_plural(released['fill_count'], 'held fill')}, "
-            f"{plain(released['fill_quantity'])} {released['fill_unit']}"
+            f"{shown(released['fill_quantity'], released['fill_unit'])} {released['fill_unit']}"
         )
     if newly["fill_count"]:
         parts.append(
             f"now holds {_plural(newly['fill_count'], 'fill')}, "
-            f"{plain(newly['fill_quantity'])} {newly['fill_unit']}"
+            f"{shown(newly['fill_quantity'], newly['fill_unit'])} {newly['fill_unit']}"
         )
     if released["problem_days_to_wrap"]:
         n = released["problem_days_to_wrap"]

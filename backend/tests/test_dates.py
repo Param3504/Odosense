@@ -171,3 +171,81 @@ def test_ak6_recent_uploads_lists_the_newest_five(client, auth):
 
 def test_ak7_the_empty_report_has_the_key(client, auth):
     assert report(client, auth)["checks"]["recent_uploads"] == []
+
+
+CHARGE = "registration,occurred_at,started_at,event_type,quantity,unit,is_full,measure_point,source\n"
+CHARGE_ONE = "registration,occurred_at,event_type,quantity,unit,is_full,measure_point,source\n"
+
+
+def ev_car(client, auth):
+    add_vehicles(client, auth, rows=("KA01AA0001,Nexon,ev,6,km/kWh",))
+    add_source(client, auth)
+
+
+def charge_rows(started_values, header=CHARGE):
+    lines = []
+    for i, started in enumerate(started_values):
+        day = 3 + i
+        if header == CHARGE:
+            lines.append(f"KA01AA0001,2026-11-{day:02d}T06:10:00,{started},charge,30,kWh,true,wall,charger\n")
+        else:
+            lines.append(f"KA01AA0001,2026-11-{day:02d}T06:10:00,charge,30,kWh,true,wall,charger\n")
+    return header + "".join(lines)
+
+
+def test_bz_scan1_a_misshaped_started_at_refuses_the_whole_file_and_is_recorded(client, auth):
+    ev_car(client, auth)
+    before = counts(client)
+    text = charge_rows(["2026-11-02T22:10:00", "2026-11-03T22:10:00", "2026-11-04T22:10:00", "04/11/2026 22:10"])
+    response = post(client, auth, "energy", text)
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["code"] == "date_format" and detail["column"] == "started_at"
+    assert detail["line"] == 5 and detail["value"] == "04/11/2026 22:10" and detail["accepted"]
+    after = counts(client)
+    assert after[0] == before[0] and after[1] == before[1]
+    with client.session_factory() as s:
+        from app.models import EnergyEvent, UploadRefusal
+
+        assert s.scalar(select(func.count()).select_from(EnergyEvent)) == 0
+        assert s.scalar(select(func.count()).select_from(UploadRefusal)) == 1
+
+
+def test_bz_scan2_a_blank_started_at_on_some_rows_loads(client, auth):
+    ev_car(client, auth)
+    response = post(client, auth, "energy", charge_rows(["", "2026-11-03T22:10:00", ""]))
+    assert response.status_code == 200 and response.json()["loaded"] == 3
+
+
+def test_bz_scan3_a_file_with_no_started_at_column_loads_as_before(client, auth):
+    ev_car(client, auth)
+    response = post(client, auth, "energy", charge_rows(["x", "y"], header=CHARGE_ONE))
+    assert response.status_code == 200 and response.json()["loaded"] == 2
+
+
+def test_bz_scan4_started_at_after_occurred_at_rejects_that_row_only(client, auth):
+    ev_car(client, auth)
+    text = CHARGE + (
+        "KA01AA0001,2026-11-03T06:10:00,2026-11-03T22:10:00,charge,30,kWh,true,wall,charger\n"
+        "KA01AA0001,2026-11-04T06:10:00,2026-11-03T22:10:00,charge,30,kWh,true,wall,charger\n"
+    )
+    body = post(client, auth, "energy", text).json()
+    assert body["loaded"] == 1 and body["rejected"] == 1
+    assert any("started_at is after occurred_at" in str(i) for i in body["issues"])
+
+
+def test_bz_scan5_the_dates_read_are_those_of_occurred_at(client, auth):
+    ev_car(client, auth)
+    body = post(client, auth, "energy", charge_rows(["2026-10-01T22:10:00", "", "2026-11-04T01:00:00"])).json()
+    assert body["dates_read"]["column"] == "occurred_at"
+    assert body["dates_read"]["first"] == "2026-11-03" and body["dates_read"]["last"] == "2026-11-05"
+    assert body["dates_read"]["rows"] == 3
+
+
+def test_bz_scan6_the_trips_file_is_unchanged(client, auth):
+    before = setup(client, auth)
+    ok = post(client, auth, "trips", TRIPS + "KA01AA0001,2026-11-03T08:00:00,2026-11-03T09:00:00,20,platform\n")
+    assert ok.status_code == 200 and ok.json()["dates_read"]["column"] == "started_at"
+    bad = post(client, auth, "trips", TRIPS + "KA01AA0001,2026-11-03T08:00:00,03/11/2026 09:00,20,platform\n")
+    assert bad.status_code == 422 and bad.json()["detail"]["column"] == "ended_at"
+    assert counts(client)[1] == before[1] + 1

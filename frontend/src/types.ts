@@ -20,7 +20,7 @@ export type NotFullyCheckedList = {
 
 export type NamedCar = { vehicle_id: number; registration: string };
 
-export type CarList = { count: number; cars: NamedCar[] };
+export type CarList = { count: number; cars: NamedCar[]; period_text: string };
 
 export type LongRunning = {
   running_km_shown: string;
@@ -164,7 +164,19 @@ export type UploadResponse = {
   rejections?: Rejections;
 };
 
+export type HeadlinePeriod = {
+  start: string | null;
+  end: string | null;
+  basis: string;
+  data_through: string | null;
+  built_at: string | null;
+  reference: string;
+  lagging: boolean;
+  text: string;
+};
+
 export type Headline = {
+  period: HeadlinePeriod;
   estimated_value_total_shown: string;
   week_start: string | null;
   week_end: string | null;
@@ -181,7 +193,7 @@ export type Headline = {
   cars_watched: CarList;
   cars_held: CarList;
   learning_cars: CarList;
-  earlier_flags: { count: number; latest_last_as_of: string | null };
+  earlier_flags: { count: number; latest_last_as_of: string | null; period_text: string };
   long_running_watch: LongRunning[];
   held_odometer_high: CarList;
   readings_held: CarList;
@@ -189,9 +201,9 @@ export type Headline = {
   standby_notes: CarList;
   trips_undecided: CarList;
   not_fully_checked: NotFullyCheckedList;
-  waiting_for_you: { total: number; items: { kind: string; count: number }[] };
+  waiting_for_you: { total: number; items: { kind: string; count: number }[]; period_text: string };
   standing_notices: number;
-  decisions: { week_count: number; leaving_evidence_out: number; from: string | null; to: string | null; cars: { vehicle_id: number; registration: string; count: number }[] };
+  decisions: { period_text: string; week_count: number; leaving_evidence_out: number; from: string | null; to: string | null; cars: { vehicle_id: number; registration: string; count: number }[] };
   checked_building: { count: number; cars: CheckedBuilding[] };
   estimated_value_total: number | null;
   value_currency?: string | null;
@@ -509,6 +521,8 @@ export type ImplausibleTrip = Aged & {
   ended_at: string;
   distance_km: number;
   speed_kmh: number | null;
+  speed_kmh_shown: string;
+  limit_kmh: number;
   state: string;
   day_figures: DayFigure[];
   held_from: string | null;

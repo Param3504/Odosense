@@ -129,8 +129,8 @@ def _scan_dates(kind: str, rows: list):
     first = last = None
     counted = 0
     for line, row in rows:
-        order = sorted(specs, key=lambda spec: list(row).index(spec[0]))
-        for column, form in order:
+        order = sorted((spec for spec in specs if spec[0] in row), key=lambda spec: list(row).index(spec[0]))
+        for column, form, *_ in order:
             raw = (row.get(column) or "").strip()
             if not raw:
                 continue
@@ -152,8 +152,9 @@ def _scan_dates(kind: str, rows: list):
                         ),
                     },
                 )
-    main, main_form = specs[0]
-    end_column = specs[-1][0]
+    required = [spec for spec in specs if len(spec) == 2]
+    main, main_form = required[0]
+    end_column = required[-1][0]
     for line, row in rows:
         start = _read_day(row.get(main), main_form)
         if start is None:

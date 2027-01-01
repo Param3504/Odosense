@@ -203,7 +203,7 @@ def test_al3_flag_check_writes_one_entry_that_leaves_evidence_out(client, auth, 
     assert entry.leaves_evidence_out is True and entry.effect["unexplained_km"] == 72.0
     assert entry.effect["flag_kind"] == "distance_persistent" and entry.note == "asked the manager"
     text = listing(client, auth, start="2026-12-01", end="2026-12-31")["cars"][0]["decisions"][0]["text"]
-    assert text.startswith("Marked a flag checked: 72 km unexplained through 2026-11-06.")
+    assert text.startswith("Marked a flag checked: 72.0 km unexplained through 2026-11-06.")
     assert text.endswith("Note: asked the manager")
 
 
@@ -335,3 +335,69 @@ def test_al_the_headline_is_zero_with_no_decisions(client, auth):
     build(client, ["OOO"])
     empty = report(client, auth)["headline"]["decisions"]
     assert (empty["week_count"], empty["leaving_evidence_out"], empty["cars"]) == (0, 0, [])
+
+
+def _entry(kind, choice, effect, item_date=None, decided=datetime(2026, 12, 2, 9)):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        kind=kind, choice=choice, effect=effect, item_date=item_date, decided_at=decided, note="n"
+    )
+
+
+def test_bz_dec1_computed_figures_follow_the_display_rule_in_new_entries():
+    new = {"figure_rule": decisions.FIGURE_RULE}
+    text = decisions.decision_text(_entry("flag_checked", "checked", {**new, "unexplained_km": 12.345, "checked_through": "2026-11-06"}))
+    assert text.startswith("Marked a flag checked: 12.3 km unexplained through 2026-11-06.")
+    text = decisions.decision_text(
+        _entry("flag_checked", "checked", {**new, "unexplained_km": None, "unexplained_energy": 42, "energy_unit": "litre", "checked_through": "2026-11-06"})
+    )
+    assert "42.00 litre unexplained" in text
+
+
+def test_bz_dec2_ratio_and_ignored_km_use_one_place():
+    new = {"figure_rule": decisions.FIGURE_RULE}
+    text = decisions.decision_text(_entry("ratio_confirmed", "confirmed", {**new, "ratio_pct": 37.04, "ignored_km_per_week": 88.26}))
+    assert text.startswith("Confirmed a steady ratio of 37.0 percent, which takes off about 88.3 km a week.")
+
+
+def test_bz_dec3_typed_figures_print_as_typed():
+    new = {"figure_rule": decisions.FIGURE_RULE}
+    effect = {**new, "recorded_at": "2026-11-02T08:00", "reading_km": 150000.5, "corrected_km": 150001.25}
+    text = decisions.decision_text(_entry("reading_review", "corrected", effect))
+    assert "from 150000.5 km to 150001.25 km" in text
+
+
+def test_bz_dec4_a_car_fact_edit_prints_a_released_fill_as_a_quantity(client, auth):
+    from test_car_facts import held_car, patch
+
+    vid = held_car(client, auth)
+    assert patch(client, auth, vid, capacity_qty=60.25, note="the manual says so").status_code == 200
+    with client.session_factory() as s:
+        entry = s.scalars(select(DecisionLog).where(DecisionLog.kind == "car_fact_changed")).all()[-1]
+    assert "from 40 litre to 60.25 litre" in entry.effect["text"] and "55.00 litre" in entry.effect["text"]
+
+
+def test_bz_dec5_speed_over_the_limit_is_the_only_speed_printed(client, auth):
+    from test_trips import build, fast
+
+    build(client, [("OOOOO", fast())])
+    rows = report(client, auth)["checks"]["implausible_trips"]
+    assert len(rows) == 1 and "km per hour limit" in rows[0]["text"]
+
+
+def test_bz_dec6_entries_written_before_the_change_read_as_before():
+    old = {"unexplained_km": 12.345, "checked_through": "2026-11-06"}
+    text = decisions.decision_text(_entry("flag_checked", "checked", old))
+    assert text.startswith("Marked a flag checked: 12.35 km unexplained")
+
+
+def test_bz_dec7_the_two_helpers_are_the_only_formatters():
+    import inspect
+
+    from app.services import car_facts
+
+    for module in (decisions, car_facts):
+        source = inspect.getsource(module)
+        assert "def plain" not in source and "def _num" not in source
+    assert "exact" in inspect.getsource(car_facts) and "shown" in inspect.getsource(car_facts)

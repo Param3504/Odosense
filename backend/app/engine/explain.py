@@ -486,7 +486,7 @@ def _holds_text(row):
 def implausible_trip_text(row):
     return (
         f"A trip of {km(row['distance_km'])} km from {row['started_at']} to {row['ended_at']} is "
-        f"{km(row['speed_kmh'])} km per hour. The days it touches are not judged until you keep it "
+        f"{against(row['speed_kmh'], row['limit_kmh'], 'kmh')}. The days it touches are not judged until you keep it "
         "or leave it out."
     ) + _holds_text(row)
 

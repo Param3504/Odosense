@@ -233,7 +233,7 @@ def test_j1_headline_names_flagged_and_watched_cars_in_report_order(client, auth
     assert named(head["cars_watched"]) == [(c["vehicle_id"], c["registration"]) for c in watched]
     assert watched[0]["vehicle_id"] == ids[2]
     assert not {c["vehicle_id"] for c in flagged} & {c["vehicle_id"] for c in watched}
-    assert head["held_odometer_high"] == {"count": 0, "cars": []}
+    assert head["held_odometer_high"] == {"count": 0, "cars": [], "period_text": "this week"}
     assert head["week_start"] == body["week_start"] and head["week_end"] == body["week_end"]
     assert head["rebuilt_at"] == body["rebuilt_at"] and head["estimated_value_total"] is None
     assert head["standing_notices"] == 0
@@ -348,8 +348,8 @@ def test_j1_withdrawn_rows_carry_reason_and_evidence(client, auth):
 def test_j1_an_empty_report_has_a_zero_headline_and_owners_do_not_mix(client, auth):
     body = report(client, auth)
     head = body["headline"]
-    assert head["cars_flagged"] == {"count": 0, "cars": []} and head["cars_watched"] == {"count": 0, "cars": []}
-    assert head["held_odometer_high"] == {"count": 0, "cars": []} and head["standing_notices"] == 0
+    assert head["cars_flagged"] == {"count": 0, "cars": [], "period_text": "this week"} and head["cars_watched"] == {"count": 0, "cars": [], "period_text": "this week"}
+    assert head["held_odometer_high"] == {"count": 0, "cars": [], "period_text": "this week"} and head["standing_notices"] == 0
     build(client, ["GGG"])
     other = make_owner(client, "B Cabs", "token-b")
     build(client, ["GGG", "OOO"], owner_name="B Cabs")

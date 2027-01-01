@@ -4,3 +4,7 @@ def plain(node):
     if isinstance(node, list):
         return [plain(v) for v in node]
     return node
+
+
+def no_period(node):
+    return {k: v for k, v in node.items() if k != "period_text"}

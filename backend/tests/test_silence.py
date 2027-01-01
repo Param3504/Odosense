@@ -1,5 +1,6 @@
 from sqlalchemy import func, select
 
+from shownless import no_period
 from app.models import DecisionLog, HoldMark, OdometerSilence, Upload
 from app.notes import NOTE_REGISTER
 from test_notes import report
@@ -71,7 +72,7 @@ def test_bi2_a_car_with_a_recent_reading_is_not_named(client, auth):
     scene(client, auth, last_reading=25)
     body = silent(client, auth)
     assert body["checks"]["odometer_silent"] == {"cars": [], "text": ""}
-    assert body["headline"]["odometer_silent"] == {"cars": [], "text": ""}
+    assert no_period(body["headline"]["odometer_silent"]) == {"cars": [], "text": ""}
     assert body["cars"][0]["odometer_silent"] is False and body["cars"][0]["odometer_silent_text"] is None
 
 

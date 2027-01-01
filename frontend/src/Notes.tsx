@@ -54,7 +54,7 @@ export function ImplausibleTripRow({ row, token, reload }: { row: ImplausibleTri
       <td>{row.started_at}</td>
       <td>{row.ended_at}</td>
       <td>{row.distance_km_shown} km</td>
-      <td>{show(row.speed_kmh)} km per hour</td>
+      <td>{row.speed_kmh_shown} km per hour</td>
       <td>
         {row.day_figures.map((f) => (
           <p key={f.day}>

@@ -1,5 +1,6 @@
 from sqlalchemy import func, select
 
+from shownless import no_period
 from app.models import DecisionLog, EnergyEvent, Flag, RetirementNotice
 from app.notes import NOTE_REGISTER
 from test_notes import report
@@ -141,7 +142,7 @@ def test_bn6_a_row_dated_in_the_future_is_not_counted_here(client, auth):
 
 def test_bn7_a_car_retired_with_no_later_rows_has_no_item_and_unretires_without_a_note(client, auth):
     car = scene(client, auth)
-    assert block(client, auth)["cars"] == [] and head(client, auth) == {"cars": [], "text": ""}
+    assert block(client, auth)["cars"] == [] and no_period(head(client, auth)) == {"cars": [], "text": ""}
     assert client.post(f"/vehicles/{car}/retirement-ignore", json={"note": "x"}, headers=auth).status_code == 409
     done = undo(client, auth, car)
     assert done.status_code == 200

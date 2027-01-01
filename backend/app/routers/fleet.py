@@ -231,6 +231,65 @@ def _named(cars):
     }
 
 
+WEEK_TEXT = "this week"
+ALL_DATES_TEXT = "all dates, as of now"
+
+PERIOD_TEXTS = {
+    "cars_flagged": WEEK_TEXT,
+    "cars_watched": WEEK_TEXT,
+    "cars_held": WEEK_TEXT,
+    "held_odometer_high": WEEK_TEXT,
+    "standby_notes": WEEK_TEXT,
+    "trips_undecided": WEEK_TEXT,
+    "value_not_estimated": WEEK_TEXT,
+    "waiting_for_you": ALL_DATES_TEXT,
+    "readings_held": ALL_DATES_TEXT,
+    "learning_cars": ALL_DATES_TEXT,
+    "odometer_trip_meter": ALL_DATES_TEXT,
+    "not_fully_checked": ALL_DATES_TEXT,
+    "odometer_silent": ALL_DATES_TEXT,
+    "refused_files": ALL_DATES_TEXT,
+    "rejected_rows": ALL_DATES_TEXT,
+    "after_retirement": ALL_DATES_TEXT,
+    "source_unit": ALL_DATES_TEXT,
+    "checked_building": ALL_DATES_TEXT,
+}
+
+PERIOD_EXEMPT = ("freshness", "report_lag", "period")
+
+
+def _period_block(owner: Owner, lag: dict, reference: str, start, end, data_through) -> dict:
+    built = owner.last_rebuilt_at.isoformat() if owner.last_rebuilt_at else None
+    built_words = f"Figures built {built[:16].replace('T', ' ')}." if built else "No figures have been built yet."
+    if end is None:
+        text = f"No data yet. {built_words}"
+    else:
+        text = f"Week {start.isoformat()} to {end.isoformat()} (latest data day {data_through.isoformat()}). {built_words}"
+    if lag["lagging"] and lag["latest_upload_at"]:
+        text += f" The upload of {lag['latest_upload_at']} is not in them."
+    return {
+        "start": start.isoformat() if start else None,
+        "end": end.isoformat() if end else None,
+        "basis": "the week ending the latest data day",
+        "data_through": data_through.isoformat() if data_through else None,
+        "built_at": built,
+        "reference": reference,
+        "lagging": lag["lagging"],
+        "text": text,
+    }
+
+
+def _add_period(headline: dict, period: dict, start) -> None:
+    headline["period"] = period
+    for key, text in PERIOD_TEXTS.items():
+        if key in headline:
+            headline[key] = {**headline[key], "period_text": text}
+    block = headline["decisions"]
+    headline["decisions"] = {**block, "period_text": f"from {block['from']} to {block['to']}"}
+    before = start.isoformat() if start else "the report week"
+    headline["earlier_flags"] = {**headline["earlier_flags"], "period_text": f"before {before}"}
+
+
 def _energy_total(flags):
     items = [(f.unexplained_energy, f.energy_unit) for f in flags if f.unexplained_energy is not None]
     if not items:
@@ -564,6 +623,7 @@ def _standby_notes(session: Session, owner: Owner, vehicles: list, settings, sta
 
 def _implausible_trips(session: Session, owner: Owner, vehicles: list) -> list:
     registrations = {v.id: v.registration for v in vehicles}
+    limit = load_settings(session, owner.id).trip_max_speed_kmh
     rows = session.scalars(
         select(TripResult)
         .where(TripResult.owner_id == owner.id, TripResult.state == "undecided")
@@ -580,6 +640,7 @@ def _implausible_trips(session: Session, owner: Owner, vehicles: list) -> list:
             "ended_at": r.ended_at.isoformat(),
             "distance_km": r.distance_km,
             "speed_kmh": r.speed_kmh,
+            "limit_kmh": limit,
             "state": r.state,
             "day_figures": r.day_figures or [],
             "held_from": r.held_from.isoformat() if r.held_from else None,
@@ -1432,6 +1493,11 @@ def fleet_report(
         base["checks"]["odometer_trip_meter"] = _trip_meter(base["checks"]["odometer_readings_held"])
         base["headline"]["odometer_trip_meter"] = _named(base["checks"]["odometer_trip_meter"])
         base["headline"]["not_fully_checked"] = not_fully_checked(base["checks"], vehicles, age_days)
+        _add_period(
+            base["headline"],
+            _period_block(owner, base["headline"]["report_lag"], freshness["as_of"], None, None, None),
+            None,
+        )
         return add_twins(base)
     start = end - timedelta(days=6)
     base["week_start"] = start.isoformat()
@@ -1668,4 +1734,11 @@ def fleet_report(
     base["headline"]["standing_notices"] = sum(1 for n in base["notices"] if n["standing"])
     base["cars_flagged"] = sum(1 for c in cars if c["flagged"])
     base["cars_watched"] = sum(1 for c in cars if c["watch"] and not c["flagged"])
+    _add_period(
+        base["headline"],
+        _period_block(
+            owner, base["headline"]["report_lag"], freshness["as_of"], start, end, report_end(session, owner) or end
+        ),
+        start,
+    )
     return add_twins(base)

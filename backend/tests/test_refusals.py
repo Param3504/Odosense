@@ -1,4 +1,5 @@
 import json
+from shownless import no_period
 from datetime import timedelta
 
 from sqlalchemy import func, select
@@ -62,7 +63,7 @@ def test_be2_a_later_good_file_clears_the_headline_but_the_refusal_stays_in_rece
     post(client, auth, "odometer", BAD_NUMBER)
     assert post(client, auth, "odometer", GOOD_ODO).status_code == 200
     body = report(client, auth)
-    assert body["headline"]["refused_files"] == {"items": [], "text": ""}
+    assert no_period(body["headline"]["refused_files"]) == {"items": [], "text": ""}
     flags = [(u["refused"], u["kind"]) for u in body["checks"]["recent_uploads"]]
     assert (True, "odometer") in flags and (False, "odometer") in flags
     assert body["checks"]["recent_uploads"][0]["refused"] is False
@@ -150,7 +151,7 @@ def test_be8_owners_are_separate_reads_write_nothing_and_an_unknown_kind_stores_
     add_vehicles(client, auth)
     other = make_owner(client, "B Cabs", "token-b")
     post(client, auth, "odometer", BAD_NUMBER)
-    assert report(client, other)["headline"]["refused_files"] == {"items": [], "text": ""}
+    assert no_period(report(client, other)["headline"]["refused_files"]) == {"items": [], "text": ""}
     assert report(client, other)["checks"]["recent_uploads"] == []
     before = counts(client)
     report(client, auth)
@@ -175,7 +176,7 @@ def test_be9_the_report_summary_and_csv_carry_the_refusal(client, auth):
     body = report(client, auth)
     item = body["headline"]["refused_files"]["items"][0]
     assert body["headline"]["refused_files"]["text"] == item["text"]
-    assert summary(client, auth)["upload_refused"] == body["headline"]["refused_files"]
+    assert summary(client, auth)["upload_refused"] == no_period(body["headline"]["refused_files"])
     csv_text = client.get("/fleet/summary.csv", headers=auth).text
     assert "upload_refused" in csv_text.splitlines()[0] and "bad.csv" in csv_text
     assert "driver" not in json.dumps(body).lower()

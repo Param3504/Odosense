@@ -11,9 +11,10 @@ PLACES = {
     "percent": 1,
     "multiple": 1,
     "currency": 2,
+    "kmh": 0,
 }
 
-LABELS = {"percent": " percent", "km": " km", "multiple": " times", "litre": " litre", "kg": " kg", "kWh": " kWh"}
+LABELS = {"percent": " percent", "km": " km", "multiple": " times", "litre": " litre", "kg": " kg", "kWh": " kWh", "kmh": " km per hour"}
 
 
 def places_of(unit):
@@ -25,6 +26,13 @@ def _fixed(value, unit):
     text = format(Decimal(repr(float(value))).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_EVEN), "f")
     if text.startswith("-") and not text.strip("-0."):
         return text[1:]
+    return text
+
+
+def exact(value):
+    text = format(Decimal(repr(float(value))), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
     return text
 
 
@@ -71,6 +79,8 @@ def _is_number(value):
 
 
 def _unit_for(key, row, inherited):
+    if key == "speed_kmh":
+        return "kmh", 1
     if key == "km" or key.endswith("_km") or key.endswith("_km_week"):
         return "km", 1
     if key == "gap_pct":

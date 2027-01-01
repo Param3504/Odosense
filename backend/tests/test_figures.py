@@ -111,3 +111,44 @@ def test_bv8_storage_and_judging_read_unrounded_figures():
     episode = energy_episode(15.004)
     assert episode["facts"]["gap_qty"] == 30.01 and episode["unexplained_energy"] == 30.01
     assert episode["facts"]["used_qty"] == 40.0 and abs(episode["facts"]["lowest_gap_pct"] - 15.004) < 1e-9
+
+
+def test_bz_fig1_exact_prints_what_was_typed_without_scientific_notation():
+    from app.engine.figures import exact
+
+    assert exact(150001.25) == "150001.25" and exact(1100.0) == "1100" and exact(1100) == "1100"
+    assert exact(0.0000001) == "0.0000001" and exact(12.345) == "12.345" and exact(-0.5) == "-0.5"
+
+
+def test_bz_fig2_speed_is_shown_in_whole_km_per_hour_with_just_over():
+    assert against(200.4, 200, "kmh") == "200 km per hour, just over the 200 km per hour limit"
+    assert against(260.0, 200, "kmh") == "260 km per hour, over the 200 km per hour limit"
+    assert shown(63.4, "kmh") == "63"
+
+
+def test_bz_fig3_a_trip_speed_is_stored_unrounded_and_the_threshold_reads_it():
+    from types import SimpleNamespace
+    from datetime import datetime
+
+    from dataclasses import replace
+
+    from app.engine.trips import check_trips
+
+    trip = SimpleNamespace(
+        id=1, source="x", distance_km=200.04, started_at=datetime(2026, 11, 2, 8), ended_at=datetime(2026, 11, 2, 9)
+    )
+    used, results = check_trips([trip], replace(Settings(), trip_max_speed_kmh=200))
+    assert len(results) == 1 and results[0]["speed_kmh"] == 200.04
+    slow = SimpleNamespace(
+        id=2, source="x", distance_km=200.0, started_at=datetime(2026, 11, 2, 8), ended_at=datetime(2026, 11, 2, 9)
+    )
+    assert check_trips([slow], replace(Settings(), trip_max_speed_kmh=200))[1] == []
+
+
+def test_bz_fig4_an_undecided_trip_text_says_just_over_and_the_payload_carries_the_twin(client, auth):
+    from test_trips import build, fast, report as trips_report
+
+    build(client, [("OOOOO", fast())])
+    row = trips_report(client, auth)["checks"]["implausible_trips"][0]
+    assert row["speed_kmh_shown"] == shown(row["speed_kmh"], "kmh")
+    assert f"{row['speed_kmh_shown']} km per hour, " in row["text"] and "km per hour limit" in row["text"]

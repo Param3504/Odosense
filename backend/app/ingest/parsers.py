@@ -33,7 +33,7 @@ DATE_COLUMNS = {
     "vehicles": (),
     "odometer": (("recorded_at", "time"),),
     "trips": (("started_at", "time"), ("ended_at", "time")),
-    "energy": (("occurred_at", "time"),),
+    "energy": (("occurred_at", "time"), ("started_at", "time", "optional")),
     "device_seen": (("seen_on", "date"),),
     "vehicle_events": (("effective_at", "time"),),
 }

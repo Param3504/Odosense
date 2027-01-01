@@ -173,7 +173,7 @@ def test_bd1b_a_car_on_another_source_is_the_only_one_in_the_total(client, auth)
 def test_bd1c_the_note_is_in_the_headline_and_checks_not_in_the_fleet_notices(client, auth):
     fleet(client, [62.0] * 10)
     body = report(client, auth)
-    assert body["headline"]["source_unit"] == body["checks"]["source_unit"]
+    assert body["headline"]["source_unit"] == {**body["checks"]["source_unit"], "period_text": body["headline"]["source_unit"]["period_text"]}
     assert body["headline"]["source_unit"]["items"]
     assert body["notices"] == []
     assert client.get("/fleet/notices", headers=auth).json() == []

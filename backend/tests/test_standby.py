@@ -1,4 +1,5 @@
 import json
+from shownless import no_period
 from datetime import datetime
 
 from test_energy import add_event
@@ -133,7 +134,7 @@ def test_ab9_the_headline_counts_notes_in_the_report_week(client, auth):
     assert headline["count"] == len(body["checks"]["standby_notes"]) == 2
     assert {c["vehicle_id"] for c in headline["cars"]} == {ids[0], ids[1]}
     early = report(client, auth, end="2026-10-20")
-    assert early["headline"]["standby_notes"] == {"count": 0, "cars": []}
+    assert no_period(early["headline"]["standby_notes"]) == {"count": 0, "cars": []}
     assert early["checks"]["standby_notes"] == []
 
 

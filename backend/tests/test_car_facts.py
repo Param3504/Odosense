@@ -58,7 +58,7 @@ def test_aw1_raising_the_capacity_releases_the_held_fill_and_logs_the_figures(cl
     assert effect["released"]["fill_unit"] == "litre"
     assert effect["released"]["fills"][0]["quantity"] == 55
     assert effect["before_figures"]["held_fill_count"] == 1 and effect["after_figures"]["held_fill_count"] == 0
-    assert effect["text"].startswith("capacity raised from 40 litre to 60 litre: releases 1 held fill, 55 litre")
+    assert effect["text"].startswith("capacity raised from 40 litre to 60 litre: releases 1 held fill, 55.00 litre")
     assert effect["released"]["flags_withdrawn"] >= 1
     assert f"{effect['released']['flags_withdrawn']} flag withdrawn" in effect["text"] or "flags withdrawn" in effect["text"]
     listed = client.get(
@@ -88,7 +88,7 @@ def test_aw3_lowering_the_capacity_needs_no_note_and_says_now_holds(client, auth
     assert patch(client, auth, vid, capacity_qty=50).status_code == 200
     entry = entries(client, "car_fact_changed")[-1]
     assert entry.leaves_evidence_out is False and entry.effect["loosens"] is False
-    assert "now holds 1 fill, 55 litre" in entry.effect["text"]
+    assert "now holds 1 fill, 55.00 litre" in entry.effect["text"]
     assert entry.effect["newly_held"]["fill_count"] == 1 and entry.note is None
     assert len(client.get(f"/vehicles/{vid}/days", headers=auth).json()["held_events"]) == 1
 
@@ -99,7 +99,7 @@ def test_aw3_setting_a_first_capacity_and_a_note_given_anyway(client, auth):
     entry = entries(client, "car_fact_changed")[-1]
     assert entry.effect["before"] is None and entry.effect["after"] == 40
     assert entry.note == "read from the manual" and entry.leaves_evidence_out is False
-    assert entry.effect["text"].startswith("capacity set to 40 litre: now holds 1 fill, 55 litre")
+    assert entry.effect["text"].startswith("capacity set to 40 litre: now holds 1 fill, 55.00 litre")
 
 
 def test_aw3_clearing_the_capacity_loosens_and_needs_a_note(client, auth):
@@ -108,7 +108,7 @@ def test_aw3_clearing_the_capacity_loosens_and_needs_a_note(client, auth):
     assert patch(client, auth, vid, capacity_qty=None, note="tank swapped, unknown").status_code == 200
     entry = entries(client, "car_fact_changed")[-1]
     assert entry.effect["after"] is None and entry.effect["loosens"] is True
-    assert entry.effect["text"].startswith("capacity cleared (was 40 litre): releases 1 held fill, 55 litre")
+    assert entry.effect["text"].startswith("capacity cleared (was 40 litre): releases 1 held fill, 55.00 litre")
 
 
 def test_aw4_an_odometer_maximum_turns_a_backward_day_into_a_wrap(client, auth):

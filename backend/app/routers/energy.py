@@ -22,7 +22,7 @@ from app.models import (
 from app.config import load_settings
 from app.notes import require_note
 from app.services import corrections, decisions
-from app.services.car_facts import plain
+from app.engine.figures import exact
 from app.services.rebuild import rebuild
 from app.timeutil import now_ist, to_ist
 
@@ -136,8 +136,8 @@ def review_event(
         needed = held_before or abs(quantity - event.quantity) > share * event.quantity
         note = corrections.clean_note(body.note, needed)
         detail = {
-            "head": f"Corrected a fill of {plain(event.quantity)} {event.unit} on {event.occurred_at.date().isoformat()} "
-            f"to {plain(quantity)} {event.unit}",
+            "head": f"Corrected a fill of {exact(event.quantity)} {event.unit} on {event.occurred_at.date().isoformat()} "
+            f"to {exact(quantity)} {event.unit}",
             "uploaded": event.quantity,
             "corrected": quantity,
             "unit": event.unit,
@@ -226,7 +226,7 @@ def review_event_odometer(
         note = corrections.clean_note(body.note, needed)
         detail = {
             "head": f"Corrected the odometer figure on the fill of {event.occurred_at.date().isoformat()} "
-            f"from {plain(stated)} km to {plain(body.reading_km)} km",
+            f"from {exact(stated)} km to {exact(body.reading_km)} km",
             "uploaded": stated,
             "corrected": body.reading_km,
             "unit": "km",
@@ -420,7 +420,7 @@ def state_full_flag(
         after = corrections.snapshot(session, event.vehicle_id, days, event.id)
         said = "a full fill" if body.is_full else "not a full fill"
         figures = corrections.build_effect(
-            f"Stated that the fill of {plain(event.quantity)} {event.unit} on {days[0].isoformat()} is {said}",
+            f"Stated that the fill of {exact(event.quantity)} {event.unit} on {days[0].isoformat()} is {said}",
             event.is_full,
             body.is_full,
             "flag",

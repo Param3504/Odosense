@@ -19,7 +19,7 @@ from app.models import (
 from app.config import load_settings
 from app.notes import RequiredNote
 from app.services import corrections, decisions
-from app.services.car_facts import plain
+from app.engine.figures import exact
 from app.services.rebuild import rebuild
 from app.timeutil import now_ist
 
@@ -91,7 +91,7 @@ def review_reading(
             after = corrections.snapshot(session, reading.vehicle_id, days)
             detail = corrections.build_effect(
                 f"Corrected the odometer reading of {reading.recorded_at.isoformat()} from "
-                f"{plain(uploaded)} km to {plain(body.corrected_km)} km",
+                f"{exact(uploaded)} km to {exact(body.corrected_km)} km",
                 uploaded,
                 body.corrected_km,
                 "km",

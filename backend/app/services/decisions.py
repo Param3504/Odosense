@@ -4,8 +4,11 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.engine.figures import exact, shown
 from app.models import DecisionLog
 from app.services.holds import _odometer_km
+
+FIGURE_RULE = 2
 
 FAMILY = {
     "ratio_removed": "ratio_confirmed",
@@ -100,7 +103,7 @@ def record(session, owner_id, vehicle_id, kind, item, choice, note, effect, leav
         item_date=item_date,
         choice=choice,
         note=note.strip() if note and note.strip() else None,
-        effect=effect,
+        effect={**(effect or {}), "figure_rule": FIGURE_RULE},
         leaves_evidence_out=bool(leaves_out),
         reverses_id=reverses,
         decided_at=now,
@@ -110,8 +113,20 @@ def record(session, owner_id, vehicle_id, kind, item, choice, note, effect, leav
     return entry
 
 
-def _num(value):
+def legacy(value):
     return f"{round(value, 2):g}"
+
+
+def typed(effect, key):
+    if "figure_rule" not in effect:
+        return legacy(effect[key])
+    return exact(effect[key])
+
+
+def figure(effect, key, unit):
+    if "figure_rule" not in effect:
+        return legacy(effect[key])
+    return shown(effect[key], unit)
 
 
 def _times(effect):
@@ -128,7 +143,7 @@ def _times(effect):
 
 def _energy(effect):
     if effect.get("unexplained_energy") is not None:
-        return f"{_num(effect['unexplained_energy'])} {effect['energy_unit']}"
+        return f"{figure(effect, 'unexplained_energy', effect['energy_unit'])} {effect['energy_unit']}"
     return "an amount not stated"
 
 
@@ -140,31 +155,31 @@ def decision_text(entry) -> str:
         return f"{e['text']}: {entry.note}"
     if kind == "trip_review":
         if choice == "excluded":
-            body = f"Left out {_num(e['distance_km'])} km of trips on {when} ({_times(e)})."
+            body = f"Left out {typed(e, 'distance_km')} km of trips on {when} ({_times(e)})."
         else:
-            body = f"Kept a {_num(e['distance_km'])} km trip on {when} ({_times(e)})."
+            body = f"Kept a {typed(e, 'distance_km')} km trip on {when} ({_times(e)})."
     elif choice == "corrected" and e.get("text") and kind in CORRECTION_KINDS:
         body = e["text"]
     elif kind == "fill_review":
         if choice == "excluded":
-            body = f"Left out a fill of {_num(e['quantity'])} {e['unit']} on {when} from the energy check."
+            body = f"Left out a fill of {typed(e, 'quantity')} {e['unit']} on {when} from the energy check."
         elif choice == "corrected":
             body = (
-                f"Corrected a fill of {_num(e['quantity'])} {e['unit']} on {when} to "
-                f"{_num(e['corrected_quantity'])} {e['unit']}."
+                f"Corrected a fill of {typed(e, 'quantity')} {e['unit']} on {when} to "
+                f"{typed(e, 'corrected_quantity')} {e['unit']}."
             )
         else:
-            body = f"Kept a fill of {_num(e['quantity'])} {e['unit']} on {when} as entered."
+            body = f"Kept a fill of {typed(e, 'quantity')} {e['unit']} on {when} as entered."
     elif kind == "fill_odometer_review":
         if choice == "corrected":
             body = (
-                f"Corrected the odometer figure on the fill of {when} from {_num(e['stated_km'])} km "
-                f"to {_num(e['corrected_km'])} km."
+                f"Corrected the odometer figure on the fill of {when} from {typed(e, 'stated_km')} km "
+                f"to {typed(e, 'corrected_km')} km."
             )
         else:
-            body = f"Kept the odometer figure of {_num(e['stated_km'])} km on the fill of {when}."
+            body = f"Kept the odometer figure of {typed(e, 'stated_km')} km on the fill of {when}."
     elif kind == "fill_full_review":
-        body = f"Stated that the fill of {_num(e['quantity'])} {e['fill_unit']} on {when} is a full fill."
+        body = f"Stated that the fill of {typed(e, 'quantity')} {e['fill_unit']} on {when} is a full fill."
     elif kind == "fill_time_review":
         if choice == "corrected":
             body = f"Corrected the time of a fill from {e['occurred_at']} to {e['corrected_at']}."
@@ -173,20 +188,20 @@ def decision_text(entry) -> str:
     elif kind == "reading_review":
         if choice == "corrected":
             body = (
-                f"Corrected the odometer reading of {e['recorded_at']} from {_num(e['reading_km'])} km "
-                f"to {_num(e['corrected_km'])} km."
+                f"Corrected the odometer reading of {e['recorded_at']} from {typed(e, 'reading_km')} km "
+                f"to {typed(e, 'corrected_km')} km."
             )
         else:
-            body = f"Kept the odometer reading of {_num(e['reading_km'])} km recorded {e['recorded_at']}."
+            body = f"Kept the odometer reading of {typed(e, 'reading_km')} km recorded {e['recorded_at']}."
     elif kind == "odometer_reset_recorded":
         body = (
-            f"Recorded the odometer drop from {_num(e['from_km'])} km to {_num(e['to_km'])} km "
+            f"Recorded the odometer drop from {typed(e, 'from_km')} km to {typed(e, 'to_km')} km "
             f"on {when} as a reset."
         )
     elif kind == "odometer_reset_removed":
         body = (
-            f"Removed the recorded reset for the odometer drop from {_num(e['from_km'])} km "
-            f"to {_num(e['to_km'])} km on {when}."
+            f"Removed the recorded reset for the odometer drop from {typed(e, 'from_km')} km "
+            f"to {typed(e, 'to_km')} km on {when}."
         )
     elif kind == "registration_match":
         same = "the same car as" if choice == "same_car" else "a different car from"
@@ -194,29 +209,29 @@ def decision_text(entry) -> str:
             f"Said {e['registration']} is {same} {e['candidate']}; {e['rows_held']} rows had been held."
         )
     elif kind == "flag_checked":
-        amount = f"{_num(e['unexplained_km'])} km" if e.get("unexplained_km") is not None else _energy(e)
+        amount = f"{figure(e, 'unexplained_km', 'km')} km" if e.get("unexplained_km") is not None else _energy(e)
         body = f"Marked a flag checked: {amount} unexplained through {e['checked_through']}."
     elif kind == "ratio_confirmed":
-        body = f"Confirmed a steady ratio of {_num(e['ratio_pct'])} percent"
+        body = f"Confirmed a steady ratio of {figure(e, 'ratio_pct', 'percent')} percent"
         if e.get("ignored_km_per_week") is not None:
-            body += f", which takes off about {_num(e['ignored_km_per_week'])} km a week"
+            body += f", which takes off about {figure(e, 'ignored_km_per_week', 'km')} km a week"
         body += "."
     elif kind == "ratio_reviewed":
-        body = f"Reviewed the confirmed steady ratio of {_num(e['ratio_pct'])} percent and kept it"
+        body = f"Reviewed the confirmed steady ratio of {figure(e, 'ratio_pct', 'percent')} percent and kept it"
         if e.get("ignored_km_per_week") is not None:
-            body += f", which keeps taking off about {_num(e['ignored_km_per_week'])} km a week"
+            body += f", which keeps taking off about {figure(e, 'ignored_km_per_week', 'km')} km a week"
         body += "."
     elif kind == "ratio_removed":
-        body = f"Removed the confirmed steady ratio of {_num(e['ratio_pct'])} percent."
+        body = f"Removed the confirmed steady ratio of {figure(e, 'ratio_pct', 'percent')} percent."
     elif kind == "baseline_confirmed":
-        body = f"Confirmed the car's own efficiency of {_num(e['own_efficiency'])} {e['efficiency_unit']}."
+        body = f"Confirmed the car's own efficiency of {figure(e, 'own_efficiency', 'multiple')} {e['efficiency_unit']}."
     elif kind == "baseline_removed":
-        body = f"Removed the confirmed own efficiency of {_num(e['own_efficiency'])} {e['efficiency_unit']}."
+        body = f"Removed the confirmed own efficiency of {figure(e, 'own_efficiency', 'multiple')} {e['efficiency_unit']}."
     elif kind == "resolution_recorded":
         if choice == "recorded":
-            body = f"Recorded an odometer step of {_num(e['step_km'])} km. {e['text']}"
+            body = f"Recorded an odometer step of {figure(e, 'step_km', 'km')} km. {e['text']}"
         else:
-            body = f"Cleared the recorded odometer step of {_num(e['step_km'])} km."
+            body = f"Cleared the recorded odometer step of {figure(e, 'step_km', 'km')} km."
     elif kind in (
         "car_fact_changed",
         "source_recorded",

@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from shownless import no_period
 from sqlalchemy import func, select
 
 from app.models import EnergyEvent, HoldMark, OdometerReading, TripResult, TripReview
@@ -27,7 +28,7 @@ def again(client, owner_id, when):
 def test_ah1_a_hold_older_than_the_limit_names_the_car(client, auth):
     ids = build(client, [("OOOOO", fast())])
     young = report(client, auth, as_of="2026-12-15")["headline"]["not_fully_checked"]
-    assert young == {"count": 0, "cars": []}
+    assert no_period(young) == {"count": 0, "cars": []}
     old = report(client, auth, as_of="2026-12-16")["headline"]["not_fully_checked"]
     assert old["count"] == 1
     assert old["cars"] == [
@@ -115,7 +116,7 @@ def test_ah5_a_preview_writes_no_mark_the_setting_has_a_range_and_owners_are_apa
     assert len(marks(client)) == 1
     other = make_owner(client, "B Cabs", "token-b")
     theirs = report(client, other, as_of="2030-01-01")["headline"]["not_fully_checked"]
-    assert theirs == {"count": 0, "cars": []}
+    assert no_period(theirs) == {"count": 0, "cars": []}
 
 
 def test_ah_a_read_writes_no_mark_and_the_summary_names_the_car(client, auth):

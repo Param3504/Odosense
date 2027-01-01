@@ -44,7 +44,7 @@ function show(value: number | string | null | undefined): string {
   return value === null || value === undefined ? "none" : String(value);
 }
 
-function Names({ list }: { list: CarList }) {
+function Names({ list }: { list: Omit<CarList, "period_text"> }) {
   return (
     <span className="names">
       {list.cars.map((c) => (
@@ -207,13 +207,12 @@ function HeldReadingRow({ row, token, reload }: { row: HeldReading; token: strin
   );
 }
 
-function Count({ label, list, asOf }: { label: string; list: CarList; asOf: string | null }) {
+function Count({ label, list }: { label: string; list: CarList }) {
   return (
     <div className="count">
       <div className="figure">{list.count}</div>
       <div className="label">
-        {label}
-        {asOf ? `, as of ${asOf}` : ""}
+        {label}, {list.period_text}
       </div>
       <Names list={list} />
     </div>
@@ -552,7 +551,6 @@ export default function Report({
     refused.items.length > 0 ||
     rejected.items.length > 0 ||
     head.odometer_silent.cars.length > 0;
-  const asOf = lag.lagging && lag.rebuilt_at ? lag.rebuilt_at.slice(0, 10) : fresh.stale ? fresh.latest_data_day : null;
   if (report.week_start === null) {
     return (
       <div className="report">
@@ -567,7 +565,7 @@ export default function Report({
         <Upload token={token} reload={reload} />
         {head.decisions.week_count > 0 && (
           <p className="note">
-            Decisions in the last 7 days: {head.decisions.week_count}, {head.decisions.leaving_evidence_out} that left
+            Decisions {head.decisions.period_text}: {head.decisions.week_count}, {head.decisions.leaving_evidence_out} that left
             evidence out
           </p>
         )}
@@ -603,7 +601,7 @@ export default function Report({
           <h2>
             Week {report.week_start} to {report.week_end}
           </h2>
-          <p className="note">Rebuilt at {show(report.rebuilt_at)}</p>
+          <p className="note">{head.period.text}</p>
         </section>
 
         {(head.not_fully_checked.count > 0 || !quiet) && (
@@ -627,8 +625,8 @@ export default function Report({
 
         {head.decisions.week_count > 0 && (
           <p className="note">
-            Decisions in the last 7 days: {head.decisions.week_count}, {head.decisions.leaving_evidence_out} that left evidence
-            out
+            Decisions {head.decisions.period_text}: {head.decisions.week_count}, {head.decisions.leaving_evidence_out} that left
+            evidence out
           </p>
         )}
 
@@ -639,16 +637,16 @@ export default function Report({
         ))}
 
         <section className="headline">
-          <Count label="cars flagged" list={head.cars_flagged} asOf={asOf} />
-          <Count label="cars watched" list={head.cars_watched} asOf={asOf} />
-          <Count label="cars held" list={head.cars_held} asOf={asOf} />
-          <Count label="held, odometer high" list={head.held_odometer_high} asOf={asOf} />
-          <Count label="cars still learning" list={head.learning_cars} asOf={null} />
+          <Count label="cars flagged" list={head.cars_flagged} />
+          <Count label="cars watched" list={head.cars_watched} />
+          <Count label="cars held" list={head.cars_held} />
+          <Count label="held, odometer high" list={head.held_odometer_high} />
+          <Count label="cars still learning" list={head.learning_cars} />
         </section>
 
         {(head.waiting_for_you.total > 0 || !quiet) && (
           <p className="note waiting">
-            Waiting for your decision: {head.waiting_for_you.total}
+            Waiting for your decision ({head.waiting_for_you.period_text}): {head.waiting_for_you.total}
             {head.waiting_for_you.items.length > 0 &&
               ` (${head.waiting_for_you.items
                 .map((i) => `${i.count} ${WAITING_LABELS[i.kind] ?? i.kind}`)
@@ -658,7 +656,7 @@ export default function Report({
 
         {(head.readings_held.count > 0 || !quiet) && (
           <p className="note">
-            Readings held: {head.readings_held.count} <Names list={head.readings_held} />
+            Readings held ({head.readings_held.period_text}): {head.readings_held.count} <Names list={head.readings_held} />
           </p>
         )}
 
@@ -671,13 +669,13 @@ export default function Report({
 
         {(head.standby_notes.count > 0 || !quiet) && (
           <p className="note">
-            Small energy notes this week: {head.standby_notes.count} <Names list={head.standby_notes} />
+            Small energy notes, {head.standby_notes.period_text}: {head.standby_notes.count} <Names list={head.standby_notes} />
           </p>
         )}
 
         {(head.trips_undecided.count > 0 || !quiet) && (
           <p className="note">
-            Trips waiting for your decision: {head.trips_undecided.count} <Names list={head.trips_undecided} />
+            Trips waiting for your decision, {head.trips_undecided.period_text}: {head.trips_undecided.count} <Names list={head.trips_undecided} />
           </p>
         )}
 
@@ -695,7 +693,7 @@ export default function Report({
 
         {head.earlier_flags.count > 0 && (
           <p className="note">
-            Earlier flags before this week: {head.earlier_flags.count}, the latest last seen on{" "}
+            Earlier flags {head.earlier_flags.period_text}: {head.earlier_flags.count}, the latest last seen on{" "}
             {show(head.earlier_flags.latest_last_as_of)}. They are not counted above.
           </p>
         )}

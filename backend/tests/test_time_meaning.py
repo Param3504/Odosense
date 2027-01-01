@@ -113,8 +113,8 @@ def test_by5_a_start_after_the_end_is_a_rejected_row_and_nothing_is_stored(clien
 
 def test_by5_a_bad_started_at_is_a_rejected_row_too(client, auth):
     ev_scene(client, auth)
-    body = both_times(client, auth, started="tomorrow").json()
-    assert body["rejected"] == 1 and any("started_at is not in the accepted format" in str(i) for i in body["issues"])
+    response = both_times(client, auth, started="tomorrow")
+    assert response.status_code == 422
 
 
 def test_by6_setting_the_meaning_needs_a_note_and_writes_a_decision_entry(client, auth):

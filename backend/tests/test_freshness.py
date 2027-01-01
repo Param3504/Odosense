@@ -1,5 +1,6 @@
 from datetime import date, datetime, timedelta
 
+from shownless import no_period
 from sqlalchemy import func, select
 
 from app.db import Base
@@ -252,7 +253,7 @@ def test_u3_earlier_flags_point_to_older_flags_only(client, auth):
         for f in flags:
             f.status = "withdrawn"
         s.commit()
-    assert report(client, auth, as_of="2026-12-01")["headline"]["earlier_flags"] == {"count": 0, "latest_last_as_of": None}
+    assert no_period(report(client, auth, as_of="2026-12-01")["headline"]["earlier_flags"]) == {"count": 0, "latest_last_as_of": None}
     with client.session_factory() as s:
         for f in s.scalars(select(Flag).where(Flag.vehicle_id == ids[0])):
             f.status = "ended"
@@ -267,7 +268,7 @@ def test_u3_a_flag_inside_the_week_is_not_an_earlier_flag(client, auth):
     build(client, ["O" * 14 + "GGGG"])
     head = report(client, auth, as_of="2026-12-01")["headline"]
     assert head["cars_flagged"]["count"] == 1
-    assert head["earlier_flags"] == {"count": 0, "latest_last_as_of": None}
+    assert no_period(head["earlier_flags"]) == {"count": 0, "latest_last_as_of": None}
 
 
 def test_u3_stepping_back_with_end_counts_flags_before_that_week(client, auth):
@@ -283,13 +284,13 @@ def test_u3_no_flags_gives_zero_and_null(client, auth):
     from test_report import build
 
     build(client, ["O" * 18])
-    assert report(client, auth)["headline"]["earlier_flags"] == {"count": 0, "latest_last_as_of": None}
+    assert no_period(report(client, auth)["headline"]["earlier_flags"]) == {"count": 0, "latest_last_as_of": None}
 
 
 def test_u_empty_report_has_the_new_headline_keys(client, auth):
     head = report(client, auth)["headline"]
-    assert head["learning_cars"] == {"count": 0, "cars": []}
-    assert head["earlier_flags"] == {"count": 0, "latest_last_as_of": None}
+    assert no_period(head["learning_cars"]) == {"count": 0, "cars": []}
+    assert no_period(head["earlier_flags"]) == {"count": 0, "latest_last_as_of": None}
 
 
 def energy_text(*rows):

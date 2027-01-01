@@ -102,11 +102,11 @@ def test_ac3_a_checked_flag_carries_the_owners_note(client, auth):
 
 def test_ac4_waiting_for_you_counts_equal_the_lists(client, auth):
     empty = report(client, auth)["headline"]["waiting_for_you"]
-    assert empty == {"total": 0, "items": []}
+    assert empty == {"total": 0, "items": [], "period_text": "all dates, as of now"}
     pending_match(client, auth)
     body = report(client, auth)
     waiting = body["headline"]["waiting_for_you"]
-    assert waiting == {"total": 1, "items": [{"kind": "registration_matches", "count": 1}]}
+    assert waiting == {"total": 1, "items": [{"kind": "registration_matches", "count": 1}], "period_text": "all dates, as of now"}
 
 
 def test_ac4_every_kind_is_counted_once_from_its_own_list(client, auth):
@@ -188,7 +188,7 @@ def test_ac6_a_read_writes_nothing_has_no_driver_and_owners_are_separate(client,
     assert "driver" not in json.dumps(body).lower()
     mine = report(client, other)
     assert mine["checks"]["fills_held"] == []
-    assert mine["headline"]["waiting_for_you"] == {"total": 0, "items": []}
+    assert mine["headline"]["waiting_for_you"] == {"total": 0, "items": [], "period_text": "all dates, as of now"}
 
 
 def capacity_car(client, auth, corrected=None, status="corrected"):

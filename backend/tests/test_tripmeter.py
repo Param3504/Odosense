@@ -1,4 +1,5 @@
 import json
+from shownless import no_period
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
@@ -62,7 +63,7 @@ def test_ar1_three_lows_on_separate_days_are_one_trip_meter_note_and_no_backward
     assert "odometer_problem" not in kinds(client)
     held = body["checks"]["odometer_readings_held"]
     assert [h["hold_reason"] for h in held] == ["trip_meter"] * 3
-    assert body["headline"]["odometer_trip_meter"] == {
+    assert no_period(body["headline"]["odometer_trip_meter"]) == {
         "count": 1,
         "cars": [{"vehicle_id": car_id, "registration": "KA01AA0001"}],
     }
