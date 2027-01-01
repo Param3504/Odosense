@@ -4,7 +4,13 @@ from pathlib import Path
 import pytest
 
 from app.config import Settings
+from app.engine import flagging
 from synthetic import (
+    CAL,
+    CAL63,
+    FROZEN,
+    calendar_clock,
+    frozen_matches,
     DAYS,
     HONEST,
     PLANTED,
@@ -135,3 +141,39 @@ def test_results_file_matches_the_measured_numbers_and_states_the_limits():
     assert "Flags before" in text and "Withdrawn after being shown" in text
     for name in HONEST:
         assert name in text
+
+
+def test_cc1_the_frozen_calendar_clock_row_reproduces_the_earlier_numbers_or_says_it_does_not():
+    scores = full_score()
+    row = scores["paused"][CAL]
+    assert row["possible"] == len(PLANTED) * len(SEEDS)
+    text = RESULTS.read_text() if RESULTS.exists() else None
+    if text is not None:
+        assert CAL in text
+        if frozen_matches(row):
+            assert "T-cal reproduces the numbers recorded before 2026-12-31" in text
+        else:
+            assert "not an exact reproduction" in text
+    assert scores["paused"][CAL63]["possible"] == len(PLANTED) * len(SEEDS)
+    assert scores["settings"]["min_used_days"] == Settings().min_used_days
+
+
+def test_cc2_the_harness_patch_is_restored_after_each_run_and_after_an_error():
+    real = flagging.judged_clock
+    with calendar_clock():
+        assert flagging.judged_clock is not real
+        assert flagging.judged_clock([], Settings(), None) is flagging._ordinal
+    assert flagging.judged_clock is real
+    with pytest.raises(RuntimeError):
+        with calendar_clock():
+            raise RuntimeError("boom")
+    assert flagging.judged_clock is real
+    full_score()
+    assert flagging.judged_clock is real
+
+
+def test_cc3_the_frozen_row_does_not_change_the_rows_it_sits_beside():
+    scores = full_score()
+    t0 = scores["paused"]["T0"]
+    assert (t0["detected_flag"], t0["detected_any"], t0["honest_flags"], t0["honest_watch"]) == (120, 120, 4, 44)
+    assert FROZEN == {"detected_flag": 80, "honest_flags": 3, "honest_watch": 43}

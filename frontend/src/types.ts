@@ -296,6 +296,17 @@ export type CheckedBuilding = {
 export type FlagRow = {
   raised_times: number;
   returned_text: string | null;
+  earlier: {
+    flag_id: number;
+    first_as_of: string;
+    last_as_of: string;
+    withdrawn_at: string | null;
+    reason: string | null;
+    reason_text: string | null;
+    note: string | null;
+    checked_note: string | null;
+    text: string;
+  } | null;
   history_earlier: number;
   history: { event: string; at: string; reason: string | null; reason_text: string | null; note: string | null }[];
   unexplained_km_shown: string;

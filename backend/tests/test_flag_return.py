@@ -196,3 +196,91 @@ def test_bx8_the_diff_lists_a_returned_flag_as_changed_and_reopened_not_added(se
     summary = result["summary"]
     assert summary["added"] == [] and summary["withdrawn"] == []
     assert summary["flags_changed"] == 1 and summary["flags_reopened"] == 1
+
+
+def hand_flag(session, owner, car, status, reason=None, first=date(2026, 11, 1), last=date(2026, 11, 5), kind="energy_event_held", **extra):
+    flag = Flag(
+        owner_id=owner.id,
+        vehicle_id=car.id,
+        kind=kind,
+        status=status,
+        first_as_of=first,
+        last_as_of=last,
+        window_start=first,
+        window_end=last,
+        evidence_days=[],
+        code=kind,
+        facts={"subject": "event-1"},
+        explanation="x",
+        raised_at=datetime(2026, 11, 6, 9),
+        updated_at=datetime(2026, 11, 6, 9),
+        withdrawn_at=datetime(2026, 11, 7, 9) if status == "withdrawn" else None,
+        withdrawn_reason=reason,
+        **extra,
+    )
+    session.add(flag)
+    session.commit()
+    return flag
+
+
+def test_cc_earlier1_a_merged_withdrawn_flag_is_pointed_to_by_the_flag_that_absorbed_it(session):
+    owner, car = seed_car(session)
+    add_pattern(session, owner, car, "GGGOOOOOGGG")
+    run_rebuild(session, owner, car)
+    for trip in session.scalars(select(GpsTrip)):
+        if date(2026, 11, 4) <= trip.started_at.date() <= date(2026, 11, 8):
+            trip.distance_km = 88
+    run_rebuild(session, owner, car, datetime(2026, 12, 2, 9))
+    kept, other = stored_flags(session)
+    shown = flag_history.summaries(session, [kept])[kept.id]["earlier"]
+    assert shown["reason"] == "merged" and shown["flag_id"] == other.id
+    assert shown["first_as_of"] == other.first_as_of.isoformat() and shown["checked_note"] is None
+    assert shown["text"].startswith("an earlier flag on this car (")
+
+
+def test_cc_earlier2_a_reviewed_energy_flag_and_the_same_cause_returning_has_an_earlier(session):
+    owner, car = seed_car(session)
+    old = hand_flag(session, owner, car, "withdrawn", "reviewed", withdrawn_note="event confirmed", checked_note="looked")
+    new = hand_flag(session, owner, car, "open", first=date(2026, 11, 4), last=date(2026, 11, 9))
+    shown = flag_history.summaries(session, [new])[new.id]["earlier"]
+    assert shown["flag_id"] == old.id and shown["reason"] == "reviewed" and shown["note"] == "event confirmed"
+    assert shown["checked_note"] == "looked" and "note: event confirmed" in shown["text"]
+    assert shown["reason_text"] and shown["withdrawn_at"].startswith("2026-11-07")
+
+
+def test_cc_earlier3_no_earlier_flag_gives_null(session):
+    owner, car = seed_car(session)
+    alone = hand_flag(session, owner, car, "open")
+    assert flag_history.summaries(session, [alone])[alone.id]["earlier"] is None
+    far = hand_flag(session, owner, car, "open", first=date(2027, 3, 1), last=date(2027, 3, 5))
+    hand_flag(session, owner, car, "withdrawn", "merged")
+    assert flag_history.summaries(session, [far])[far.id]["earlier"] is None
+
+
+def test_cc_earlier4_a_reopened_flag_has_no_earlier(session):
+    owner, car = seed_car(session)
+    raise_and_return(session, owner, car)
+    flag = stored_flags(session)[0]
+    assert flag_history.summaries(session, [flag])[flag.id]["earlier"] is None
+
+
+def test_cc_earlier5_reads_write_nothing_and_the_report_row_carries_it(client, auth):
+    from app.models import Owner, Vehicle
+    from sqlalchemy import func
+
+    owner_row = None
+    with client.session_factory() as s:
+        from test_ratio import make_car
+
+        owner_row = s.scalars(select(Owner)).one()
+        car = make_car(s, owner_row, "KA01AA0001")
+        hand_flag(s, owner_row, car, "withdrawn", "merged")
+        hand_flag(s, owner_row, car, "open", first=date(2026, 11, 4), last=date(2026, 11, 9))
+    before = {}
+    with client.session_factory() as s:
+        before = (s.scalar(select(func.count()).select_from(Flag)), s.scalar(select(func.count()).select_from(FlagHistory)))
+    body = client.get("/flags", headers=auth).json()
+    open_rows = [f for f in body if f["status"] == "open"]
+    assert open_rows[0]["earlier"]["reason"] == "merged"
+    with client.session_factory() as s:
+        assert before == (s.scalar(select(func.count()).select_from(Flag)), s.scalar(select(func.count()).select_from(FlagHistory)))

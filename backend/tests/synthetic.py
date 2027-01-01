@@ -1,4 +1,5 @@
 import random
+from contextlib import contextmanager
 from dataclasses import fields, replace
 from datetime import date, datetime, time, timedelta
 from types import SimpleNamespace
@@ -7,6 +8,7 @@ from app.config import Settings
 from app.engine.distance import build_days
 from app.engine.energy import build_energy
 from app.engine.explain import CAUSE_UNKNOWN_TEXT, flag_text
+from app.engine import flagging
 from app.engine.fleet import build_fleet
 from app.engine.ratio import propose_ratio, review_state
 from app.engine.flagging import WATCH_KINDS
@@ -57,7 +59,32 @@ PLANTED = tuple(name for name, role, _ in CARS if role == "planted")
 LEAK_DAY = {name: leak for name, _, leak in CARS}
 REPLAY_FROM = 10
 HORIZON = 63
-PAUSE_SETS = (("T0", 0, DAYS), ("T1", 1, DAYS), ("T0 63 days", 0, HORIZON), ("T1 63 days", 1, HORIZON))
+CAL = "T-cal (calendar clock, the rule before EC-108)"
+CAL63 = "T-cal 63 days"
+CALENDAR_LABELS = (CAL, CAL63)
+PAUSE_SETS = (
+    ("T0", 0, DAYS),
+    ("T1", 1, DAYS),
+    (CAL, 0, DAYS),
+    ("T0 63 days", 0, HORIZON),
+    ("T1 63 days", 1, HORIZON),
+    (CAL63, 0, HORIZON),
+)
+FROZEN = {"detected_flag": 80, "honest_flags": 3, "honest_watch": 43}
+
+
+@contextmanager
+def calendar_clock():
+    real = flagging.judged_clock
+
+    def calendar(units, settings, latest_day, shadow=False):
+        return flagging._ordinal
+
+    flagging.judged_clock = calendar
+    try:
+        yield
+    finally:
+        flagging.judged_clock = real
 
 
 def _day_values(name, rng, i):
@@ -538,7 +565,11 @@ def score(seeds=SEEDS):
         main = runs[3]
         for label, value, days in PAUSE_SETS:
             horizon_fleet = fleet if days == DAYS else make_fleet(seed, days)
-            found = run_fleet(horizon_fleet, replace(base, episode_pause=value), days=days)
+            if label in CALENDAR_LABELS:
+                with calendar_clock():
+                    found = run_fleet(horizon_fleet, replace(base, episode_pause=value, min_used_days=1), days=days)
+            else:
+                found = run_fleet(horizon_fleet, replace(base, episode_pause=value), days=days)
             _tier_add(paused[label], _tier_measure(found, RULESETS["S1"]), seed)
         for label, ruleset in TIERED.items():
             _tier_add(tiered[label], _tier_measure(main, RULESETS[ruleset]), seed)
@@ -781,6 +812,52 @@ def _gained(t0, t1):
     return ", ".join(gained) if gained else "none"
 
 
+def frozen_matches(row):
+    return all(row[key] == value for key, value in FROZEN.items())
+
+
+def _frozen_lines(result):
+    ps = result["paused"]
+    cal, t0 = ps[CAL], ps["T0"]
+    possible = cal["possible"]
+    found = {"detected_flag": cal["detected_flag"], "honest_flags": cal["honest_flags"], "honest_watch": cal["honest_watch"]}
+    if frozen_matches(cal):
+        reproduce = (
+            f"T-cal reproduces the numbers recorded before 2026-12-31: {FROZEN['detected_flag']} of {possible} planted "
+            f"car-seeds as a flag, {FROZEN['honest_flags']} honest-car flags and {FROZEN['honest_watch']} honest watch rows."
+        )
+    else:
+        differences = ", ".join(
+            f"{name.replace('_', ' ')} {found[name]} against {FROZEN[name]}" for name in FROZEN if found[name] != FROZEN[name]
+        )
+        reproduce = (
+            "T-cal is not an exact reproduction of the numbers recorded before 2026-12-31 (80 of "
+            f"{possible} planted car-seeds as a flag, 3 honest-car flags, 43 honest watch rows). Differences: "
+            f"{differences}. It was not adjusted to match; the harness patch replaces only the clock function, "
+            "and other changes since that date (the settings added since, for example used_day_cap_days, and the rule "
+            "that withholds the cumulative rule below min_used_days, which is set to 1 here) may account for the difference."
+        )
+
+    def word(a, b, more, less):
+        return more if a > b else less if a < b else "the same number"
+
+    return [
+        "T-cal is the calendar clock as it was before EC-108, frozen in the test harness only (no application code and no "
+        "setting): for its runs `judged_clock` is replaced by the calendar ordinal, min_used_days is 1 so no car is "
+        "withheld as too few to judge, episode_pause is 0, and every other setting and all 20 seeds are the same.",
+        "",
+        reproduce,
+        "",
+        f"The used-day clock (T0) against T-cal, measured on this synthetic fleet only: T0 detects {t0['detected_flag']} of "
+        f"{possible} planted car-seeds as a flag against {cal['detected_flag']} for T-cal "
+        f"({word(t0['detected_flag'], cal['detected_flag'], 'more', 'fewer')}), raises {t0['honest_flags']} honest-car flags against "
+        f"{cal['honest_flags']} ({word(t0['honest_flags'], cal['honest_flags'], 'more', 'fewer')}) and {t0['honest_watch']} honest "
+        f"watch rows against {cal['honest_watch']} ({word(t0['honest_watch'], cal['honest_watch'], 'more', 'fewer')}). "
+        "The decision rule for the episode_pause default is unchanged and compares T1 with T0.",
+        "",
+    ]
+
+
 def default_pause(result):
     paused = result["paused"]
     return 1 if paused["T1"]["honest_flags"] < paused["T0"]["honest_flags"] else 0
@@ -806,7 +883,9 @@ def _pause_lines(result):
         "| --- | --- | --- | --- | --- | --- |",
         _pause_row("T0 (episode_pause 0)", t0),
         _pause_row("T1 (episode_pause 1)", t1),
+        _pause_row(CAL if frozen_matches(ps[CAL]) else CAL + ", not an exact reproduction", ps[CAL]),
         "",
+        *_frozen_lines(result),
         "Planted cars, flagged out of " + str(len(seeds)) + " seeds, with the mean days from the first leak day to "
         "the first flag and the longest cumulative episode in judged and calendar days:",
         "",
@@ -870,6 +949,7 @@ def _pause_lines(result):
         "| --- | --- | --- | --- | --- | --- |",
         _pause_row("T0, 63 days", h0),
         _pause_row("T1, 63 days", h1),
+        _pause_row(CAL63 + ("" if frozen_matches(ps[CAL]) else ", not an exact reproduction"), ps[CAL63]),
         "",
         "| Car | T0 as flag | T0 mean days to flag | T1 as flag | T1 mean days to flag |",
         "| --- | --- | --- | --- | --- |",

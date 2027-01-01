@@ -377,6 +377,7 @@ function FlagView({ flag, token, reload }: { flag: FlagRow; token: string; reloa
         {flag.held_label && <span className="badge"> {flag.held_label}: held back by a fleet notice</span>}
       </div>
       <p>{flag.explanation}</p>
+      {flag.earlier && <p className="note">{flag.earlier.text}</p>}
       {flag.returned_text && (
         <div className="note">
           <p>{flag.returned_text}</p>
