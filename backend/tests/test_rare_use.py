@@ -5,10 +5,16 @@ import pytest
 
 from app.config import Settings, loosens
 from app.engine.flagging import build_distance_flags
+from app.engine.used_days import NOTHING_HELD, learning_text
 from test_flagging import START, unit
 from test_report import NOW, build, report
 from test_summary import summary
 from test_upload import auth
+
+
+WEEKLY_TEXT = (
+    f"9 of 28 used days. {NOTHING_HELD} At this car's rhythm (8 used days in the last 56) about 19 more weeks."
+)
 
 
 def rhythm(step, state="gap", excess=12.0, count=10):
@@ -110,10 +116,10 @@ def test_bw7_nine_used_days_over_sixty_calendar_days_read_nine_of_28(client, aut
     (car_id,) = build(client, [letters[:60]], now=NOW + timedelta(days=60))
     row = next(c for c in report(client, auth, end="2026-12-30")["cars"] if c["vehicle_id"] == car_id)
     assert row["days_of_data"] == 9
-    assert row["learning_text"] == "9 of 28 used days; fewer than 28 means the car's own figures are still being learned."
+    assert row["learning_text"] == WEEKLY_TEXT
     body = summary(client, auth, start="2026-11-01", end="2026-12-30")
     line = next(c for c in body["cars"] if c["vehicle_id"] == car_id)["caveat_lines"]
-    assert "9 of 28 used days; fewer than 28 means the car's own figures are still being learned." in line
+    assert WEEKLY_TEXT in line
 
 
 def test_bw8_no_data_days_between_used_days_are_never_ok_or_gap(client, auth):
@@ -134,3 +140,76 @@ def test_bw_the_settings_route_refuses_values_out_of_range(client, auth):
     for key, bad in (("used_day_cap_days", 5), ("used_day_cap_days", 91), ("min_used_days", 0), ("min_used_days", 15)):
         response = client.put("/settings", json={key: bad}, headers=auth)
         assert response.status_code == 422 and key in response.text
+
+
+def test_cd1_a_car_read_every_seventh_day_for_nine_readings_gets_the_weeks_to_go(client, auth):
+    letters = ("G" + "N" * 6) * 9
+    (car_id,) = build(client, [letters[:60]], now=NOW + timedelta(days=60))
+    row = next(c for c in report(client, auth, end="2026-12-30")["cars"] if c["vehicle_id"] == car_id)
+    assert row["learning_text"] == WEEKLY_TEXT and "about 19 more weeks" in row["learning_text"]
+
+
+def test_cd2_a_daily_car_with_nine_days_gets_no_estimate(client, auth):
+    (car_id,) = build(client, ["O" * 9])
+    row = next(c for c in report(client, auth)["cars"] if c["vehicle_id"] == car_id)
+    assert row["learning_text"] == f"9 of 28 used days. {NOTHING_HELD}" and "more weeks" not in row["learning_text"]
+
+
+def test_cd3_a_daily_car_with_fifty_of_the_last_fifty_six_days_used_gets_no_estimate():
+    assert "more weeks" not in learning_text(20, 28, 50, 56)
+    assert "more weeks" not in learning_text(20, 28, 42, 56)
+    assert "more weeks" in learning_text(20, 28, 41, 56)
+
+
+def test_cd4_fewer_than_two_used_days_in_the_window_gives_no_estimate_and_no_division_by_zero():
+    for recent in (0, 1):
+        assert learning_text(1, 28, recent, 56) == f"1 of 28 used days. {NOTHING_HELD}"
+    assert learning_text(1, 28, 2, 56).endswith("about 108 more weeks.")
+    assert learning_text(1, 28, 0, 0) == f"1 of 28 used days. {NOTHING_HELD}"
+    assert learning_text(1, 28) == f"1 of 28 used days. {NOTHING_HELD}"
+
+
+def test_cd5_learning_changes_no_flag_hold_or_proposal(client, auth):
+    (car_id,) = build(client, ["OGGGGGGGGG"], now=NOW + timedelta(days=5))
+
+    def picture():
+        flags = client.get("/flags", headers=auth).json()
+        ratio = client.get(f"/vehicles/{car_id}/steady-ratio", headers=auth).json()
+        held = client.get(f"/vehicles/{car_id}/days", headers=auth).json()["held_events"]
+        return [(f["kind"], f["status"], f["first_as_of"], f["last_as_of"], f["tier"]) for f in flags], ratio, held
+
+    before = picture()
+    assert before[0]
+    for learning in (7, 180):
+        assert client.put("/settings", json={"learning_days": learning}, headers=auth).status_code == 200
+        assert client.post("/rebuild", headers=auth).status_code == 200
+        assert picture() == before
+
+
+def test_cd6_a_learned_car_has_no_learning_text(client, auth):
+    (car_id,) = build(client, ["O" * 40])
+    row = next(c for c in report(client, auth)["cars"] if c["vehicle_id"] == car_id)
+    assert row["learning"] is False and row["learning_text"] is None
+
+
+def test_cd7_the_summary_caveat_and_the_csv_caveat_equal_the_report_text(client, auth):
+    import csv
+    import io
+
+    letters = ("G" + "N" * 6) * 9
+    (car_id,) = build(client, [letters[:60]], now=NOW + timedelta(days=60))
+    body = summary(client, auth, start="2026-11-01", end="2026-12-30")
+    lines = next(c for c in body["cars"] if c["vehicle_id"] == car_id)["caveat_lines"]
+    assert WEEKLY_TEXT in lines
+    response = client.get("/fleet/summary.csv", params={"start": "2026-11-01", "end": "2026-12-30"}, headers=auth)
+    rows = list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"))))
+    car_row = next(r for r in rows if r["row_kind"] == "car")
+    assert WEEKLY_TEXT in car_row["caveats"].split(" | ")
+
+
+def test_cd8_learning_rhythm_days_has_a_range(client, auth):
+    for bad in (13, 181):
+        assert client.put("/settings", json={"learning_rhythm_days": bad}, headers=auth).status_code == 422
+    for good in (14, 56, 180):
+        assert client.put("/settings", json={"learning_rhythm_days": good}, headers=auth).status_code == 200
+    assert loosens("learning_rhythm_days", 56, 180) is False

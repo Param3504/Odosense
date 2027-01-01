@@ -1244,7 +1244,15 @@ def render(result):
         "Not scored beyond the comparison above, where episode_pause 0 now means the used-day clock. "
         "used_day_cap_days (21) and min_used_days (3) are unverified placeholders with no data behind them. "
         "The places per unit of engine/figures.py (litre 2, kg 2, kWh 2, km 1, percent 1, multiple 1, currency 2) are "
-        "unverified placeholders as well; they change only what is shown, never a flag, a threshold or a total.",
+        "unverified placeholders as well; they change only what is shown, never a flag, a threshold or a total; "
+        "engine/figures.py also has kmh 0 for a trip speed.",
+        "",
+        "## Learning text (EC-114)",
+        "",
+        "Not scored. The learning text says nothing is held back and, for a car read at a sparse rhythm, how many weeks "
+        "remain at that rhythm. learning_rhythm_days (56) is an unverified placeholder with no data behind it; the weeks "
+        "to go is one division of counts, shown only, never stored and never read by a rule. Whether weekly-read cars "
+        "exist is owner question 3.",
         "",
         "## What these numbers do not say",
         "",

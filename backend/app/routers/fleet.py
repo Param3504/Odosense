@@ -1549,6 +1549,7 @@ def fleet_report(
         )
     )
     days_of_data = used_days.days_of_data(session, owner.id)
+    rhythm_of = used_days.recent_used(session, owner.id, int(settings.learning_rhythm_days))
     learning_days = int(settings.learning_days)
     earlier = session.execute(
         select(func.count(), func.max(Flag.last_as_of)).where(
@@ -1641,7 +1642,7 @@ def fleet_report(
                 "value_withheld": vehicle.id in withheld_ids,
                 "learning": days_of_data.get(vehicle.id, 0) < learning_days,
                 "learning_text": (
-                    learning_text(days_of_data.get(vehicle.id, 0), learning_days)
+                    learning_text(days_of_data.get(vehicle.id, 0), learning_days, *rhythm_of.get(vehicle.id, (0, 0)))
                     if days_of_data.get(vehicle.id, 0) < learning_days
                     else None
                 ),

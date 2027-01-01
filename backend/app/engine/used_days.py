@@ -26,11 +26,42 @@ def too_few_text(used):
     return f"used on {used} days; too few to judge"
 
 
-def learning_text(days, learning_days):
-    return (
-        f"{days} of {learning_days} used days; fewer than {learning_days} means the car's own "
-        "figures are still being learned."
-    )
+NOTHING_HELD = (
+    "Nothing is held back while a car is learning: its flags, holds and notes are judged as for any car. "
+    "Its own efficiency, usual day and steady ratio need their own minimum, named where they are shown."
+)
+
+
+def learning_text(days, learning_days, recent=None, window=None):
+    text = f"{days} of {learning_days} used days. {NOTHING_HELD}"
+    if recent is not None and window and recent >= 2 and recent * 4 < window * 3:
+        weeks = -(-((learning_days - days) * window) // (recent * 7))
+        text += f" At this car's rhythm ({recent} used days in the last {window}) about {weeks} more weeks."
+    return text
+
+
+def recent_used(session, owner_id, window_days):
+    units = {}
+    for vehicle_id, day in session.execute(
+        select(DailyReconciliation.vehicle_id, DailyReconciliation.day).where(
+            DailyReconciliation.owner_id == owner_id,
+            DailyReconciliation.state != "no_data",
+            DailyReconciliation.interval_id.is_(None),
+        )
+    ):
+        units.setdefault(vehicle_id, []).append(day)
+    for vehicle_id, day in session.execute(
+        select(DailyReconciliation.vehicle_id, func.max(DailyReconciliation.day))
+        .where(DailyReconciliation.owner_id == owner_id, DailyReconciliation.interval_id.is_not(None))
+        .group_by(DailyReconciliation.vehicle_id, DailyReconciliation.interval_id)
+    ):
+        units.setdefault(vehicle_id, []).append(day)
+    found = {}
+    for vehicle_id, days in units.items():
+        latest = max(days)
+        window = min(int(window_days), (latest - min(days)).days + 1)
+        found[vehicle_id] = (sum(1 for d in days if (latest - d).days < window), window)
+    return found
 
 
 def days_of_data(session, owner_id):

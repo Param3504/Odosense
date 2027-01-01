@@ -577,7 +577,7 @@ def _caveat_lines(car, learning_days, hold_age_days, rhythm=None, settings_lines
     if car["too_few_to_judge"]:
         lines.append(too_few_text(car["used_days"]))
     if car["learning"]:
-        lines.append(learning_text(car["days_of_data"], learning_days))
+        lines.append(learning_text(car["days_of_data"], learning_days, car["learning_recent_used"], car["learning_window"]))
     if rhythm is not None:
         lines.append(rhythm["text"])
     lines.extend(settings_lines)
@@ -743,6 +743,7 @@ def build_summary(session: Session, owner: Owner, period, start, end, as_of=None
         else:
             flags[f.vehicle_id]["flag"] += 1
     days_of_data = used_days.days_of_data(session, owner.id)
+    rhythm_of = used_days.recent_used(session, owner.id, int(settings.learning_rhythm_days))
     learning_days = int(settings.learning_days)
     as_of = date.fromisoformat(freshness["as_of"])
     unchecked = _unchecked_ids(session, owner, int(settings.hold_age_days), as_of, int(settings.odometer_silent_days))
@@ -798,6 +799,8 @@ def build_summary(session: Session, owner: Owner, period, start, end, as_of=None
                 "retired_on": vehicle.retired_on.isoformat() if vehicle.retired_on else None,
                 "learning": days_of_data.get(vehicle.id, 0) < learning_days,
                 "days_of_data": days_of_data.get(vehicle.id, 0),
+                "learning_recent_used": rhythm_of.get(vehicle.id, (0, 0))[0],
+                "learning_window": rhythm_of.get(vehicle.id, (0, 0))[1],
                 "used_days": used,
                 "too_few_to_judge": too_few(used, settings.min_used_days),
                 "live_days": live_days,
