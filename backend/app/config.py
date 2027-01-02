@@ -100,6 +100,8 @@ class Settings:
     reject_line_share: float = 0.05
     used_day_cap_days: float = 21
     min_used_days: float = 3
+    low_proposal_windows: float = 4
+    starting_review_weeks: float = 12
 
 
 SETTING_KEYS = tuple(f.name for f in fields(Settings))
@@ -199,6 +201,8 @@ SETTING_RANGES = {
     "device_overlap_min_trips": (1, 50, True),
     "reject_line_count": (1, 1000, True),
     "reject_line_share": (0.01, 1.0, False),
+    "low_proposal_windows": (3, 12, True),
+    "starting_review_weeks": (4, 52, True),
 }
 
 READ_ONLY_KEYS = ("max_vehicles",)

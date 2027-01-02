@@ -276,7 +276,7 @@ def body_of(**changes):
 def test_m6_one_currency_one_price_per_type_and_date_and_positive_prices(client, auth):
     assert client.post("/prices", json=body_of(), headers=auth).status_code == 201
     other = client.post("/prices", json=body_of(energy_type="diesel", currency="USD"), headers=auth)
-    assert other.status_code == 422 and "INR" in other.json()["detail"]
+    assert other.status_code == 422 and "INR" in other.json()["detail"]["sentence"]
     assert client.post("/prices", json=body_of(), headers=auth).status_code == 409
     assert client.post("/prices", json=body_of(price_per_unit=0), headers=auth).status_code == 422
     assert client.post("/prices", json=body_of(price_per_unit=-3), headers=auth).status_code == 422

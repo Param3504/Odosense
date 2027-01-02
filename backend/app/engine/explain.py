@@ -113,6 +113,10 @@ LOW_CAUSES = (
 )
 
 
+def time_not_stated_label(sources):
+    return f"less certain: fill time not stated ({', '.join(sources)})"
+
+
 def low_window_text(unit, used, expected, distance, opened, closed, gap_pct):
     percent = shown(abs(gap_pct) * 100, "percent")
     return (
@@ -329,7 +333,9 @@ def _money(f):
         f"per {f['value_unit']}, price from {f['price_from']})."
     )
     if f["value_basis"] == "km_at_car_figure":
-        source = "own history" if f["value_efficiency_source"] == "own" else "model figure"
+        source = {"own": "own history", "confirmed_reference": "this car's confirmed reference"}.get(
+            f["value_efficiency_source"], "model figure"
+        )
         text += (
             f" Estimated from the car's efficiency: {km(f['value_km'])} km at "
             f"{shown(f['value_efficiency'], 'multiple')} {f['efficiency_unit']} ({source})."

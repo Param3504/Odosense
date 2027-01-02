@@ -526,7 +526,7 @@ def test_i2_a_moved_ratio_is_outside_the_band_at_once(client, auth):
     assert steady_of(client, auth, car_id)["review_state"] == "outside_band"
     refused = client.post(f"/vehicles/{car_id}/steady-ratio/review", json={"note": "checked"}, headers=auth)
     assert refused.status_code == 409
-    assert refused.json()["detail"] == "the ratio moved: confirm the new figure or remove the old one"
+    assert refused.json()["detail"]["sentence"].endswith("moved: confirm the new figure or remove the old one. Nothing was changed.")
     assert client.get("/fleet/report", headers=auth).json()["checks"]["ratio_reviews_due"] == [car_id]
     confirmed = client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth).json()
     assert confirmed["status"] == "confirmed" and confirmed["review_state"] == "ok"

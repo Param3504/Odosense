@@ -30,6 +30,7 @@ from app.models import (
     Device,
     DeviceSeen,
     EnergyEvent,
+    EnergyTimeMeaning,
     EnergyNotCounted,
     GpsTrip,
     OdometerReading,
@@ -122,7 +123,18 @@ def _read_rows(content: bytes, kind: str):
     return rows, columns
 
 
-def _scan_dates(kind: str, rows: list):
+def _bare_date_sources(rows: list, date_sources: set) -> list:
+    found = set()
+    for _, row in rows:
+        raw = (row.get("occurred_at") or "").strip()
+        if raw and not TIME_SHAPE.fullmatch(raw) and DATE_SHAPE.fullmatch(raw):
+            source = (row.get("source") or "").strip() or "manual"
+            if source not in date_sources:
+                found.add(source)
+    return sorted(found)
+
+
+def _scan_dates(kind: str, rows: list, date_sources: set = frozenset()):
     specs = DATE_COLUMNS[kind]
     if not specs:
         return None
@@ -135,6 +147,28 @@ def _scan_dates(kind: str, rows: list):
             if not raw:
                 continue
             shape = TIME_SHAPE if form == "time" else DATE_SHAPE
+            if kind == "energy" and column == "occurred_at" and DATE_SHAPE.fullmatch(raw) and not TIME_SHAPE.fullmatch(raw):
+                source = (row.get("source") or "").strip() or "manual"
+                if source in date_sources:
+                    continue
+                names = ", ".join(_bare_date_sources(rows, date_sources))
+                raise UploadError(
+                    422,
+                    {
+                        "code": "date_format",
+                        "column": column,
+                        "line": line,
+                        "value": raw,
+                        "accepted": TIME_ACCEPTED,
+                        "sources": _bare_date_sources(rows, date_sources),
+                        "message": (
+                            f"Line {line}, column {column}: '{raw}' is a date without a time. "
+                            f"Use {TIME_ACCEPTED}. Sources in this file with dates only: {names}. "
+                            "If this source states only dates, record it as 'date only' or 'posted date' "
+                            "(Fleet and sources) and send the file again. Nothing was loaded."
+                        ),
+                    },
+                )
             if not shape.fullmatch(raw):
                 accepted = TIME_ACCEPTED if form == "time" else DATE_ACCEPTED
                 raise UploadError(
@@ -495,6 +529,7 @@ def _load_not_counted(session, owner_id, parsed, tally, line):
         row_number=line,
         counted_event_id=stored.id if stored is not None else None,
         session_started_at=parsed["session_started_at"],
+        time_stated=parsed["time_stated"],
     )
     session.add(record)
     session.flush()
@@ -639,7 +674,16 @@ def _load_vehicle_event(session, owner_id, parsed, tally, line):
 
 def load_file(session: Session, owner_id: int, kind: str, filename: str, content: bytes) -> dict:
     rows, columns = _read_rows(content, kind)
-    dates_read = _scan_dates(kind, rows)
+    date_sources = {
+        m.source
+        for m in session.scalars(
+            select(EnergyTimeMeaning).where(
+                EnergyTimeMeaning.owner_id == owner_id,
+                EnergyTimeMeaning.meaning.in_(("date_only", "posted_date")),
+            )
+        )
+    }
+    dates_read = _scan_dates(kind, rows, date_sources)
     numbers_read = _scan_numbers(kind, rows, columns) if NUMBER_COLUMNS[kind] else None
     settings = load_settings(session, owner_id)
     existing = {
@@ -654,6 +698,7 @@ def load_file(session: Session, owner_id: int, kind: str, filename: str, content
     ):
         changes.setdefault(event.vehicle_id, []).append((event.effective_at, event.new_energy_type))
     context = ParseContext(
+        date_sources=date_sources,
         type_changes=changes,
         vehicles=existing,
         sources={

@@ -93,7 +93,7 @@ def test_bn3_unretire_at_the_cap_is_refused_and_changes_nothing(client, auth):
     post(client, auth, "vehicles", VEHICLE_HEADER + "KA99XX9999,Dzire,petrol,18,km/l\n")
     post(client, auth, "energy", ENERGY + f"{first['registration']},2026-11-06T10:00:00,refuel,30,litre\n")
     response = undo(client, auth, first["id"], "back")
-    assert response.status_code == 409 and response.json()["detail"] == "fleet limit of 10 cars reached"
+    assert response.status_code == 409 and response.json()["detail"]["sentence"] == "Fleet limit of 10 cars reached. Nothing was changed."
     assert client.get("/vehicles", headers=auth).json()[0]["retired_on"] == "2026-11-01"
     assert log(client) == []
 
@@ -170,5 +170,5 @@ def test_bn9_unretire_with_rows_after_the_date_and_no_body_is_422_and_stays_reti
     car = scene(client, auth)
     later(client, auth)
     response = client.delete(f"/vehicles/{car}/retire", headers=auth)
-    assert response.status_code == 422 and response.json()["detail"] == "a note is required: say why"
+    assert response.status_code == 422 and response.json()["detail"]["sentence"] == "A note is required: say why. Nothing was changed."
     assert client.get("/vehicles", headers=auth).json()[0]["retired_on"] == "2026-11-04"

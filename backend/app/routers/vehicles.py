@@ -10,7 +10,7 @@ from app.engine.figures import add_twins
 from app.auth import current_owner
 from app.config import load_settings
 from app.db import get_session
-from app.engine.explain import ASSUMED_FULL_REASON, LOW_STATE_LABEL, low_window_text
+from app.engine.explain import ASSUMED_FULL_REASON, LOW_STATE_LABEL, low_window_text, time_not_stated_label
 from app.models import (
     UNIT_FOR_EFFICIENCY,
     BaselineCheck,
@@ -23,6 +23,7 @@ from app.models import (
     EnergyNotice,
     EnergyWindow,
     Owner,
+    OwnReference,
     ReconciliationInterval,
     SteadyRatio,
     SteadyRatioConfirmation,
@@ -31,7 +32,8 @@ from app.models import (
 )
 from app.notes import RequiredNote
 from app.registration import registration_key
-from app.services import car_facts, decisions, devices, registrations, retirement, type_correction
+from app.services import car_facts, decisions, devices, references, registrations, retirement, type_correction
+from app.services.action_refusals import refuse
 from app.services.rebuild import rebuild, rebuild_with_summary
 from app.services.resolution import resolution_effect
 from app.timeutil import now_ist
@@ -225,6 +227,8 @@ def shape_window(w: EnergyWindow, fills=None) -> dict:
         "distance_km": w.distance_km,
         "uncertainty_km": w.uncertainty_km,
         "boundary_estimated": w.boundary_estimated,
+        "boundary_time_stated": w.boundary_time_stated,
+        "time_label": None if w.boundary_time_stated else time_not_stated_label(w.boundary_sources),
         "distance_basis": w.distance_basis,
         "expected_qty": w.expected_qty,
         "expected_uncertainty_qty": w.expected_uncertainty_qty,
@@ -615,7 +619,7 @@ def remove_registration(
         )
     ).first()
     if record is None:
-        raise HTTPException(status_code=404, detail="registration record not found")
+        refuse(404, f"{vehicle.registration} has no such registration record. Nothing was changed.", reload=True)
     if record.removed_at is not None:
         raise HTTPException(status_code=409, detail="that registration record is already removed")
     later = session.scalars(
@@ -905,7 +909,10 @@ def confirm_baseline(
     vehicle = owned_vehicle(session, owner, vehicle_id)
     stored = session.scalars(select(BaselineCheck).where(BaselineCheck.vehicle_id == vehicle.id)).first()
     if stored is None or stored.state not in ("worse", "confirmed") or stored.own_efficiency is None:
-        raise HTTPException(status_code=409, detail="nothing to confirm")
+        refuse(
+            409,
+            f"There is nothing to confirm for {vehicle.registration}: its own efficiency is not worse than the model figure. Nothing was changed.",
+        )
     now = now_ist()
     existing = session.scalars(
         select(BaselineConfirmation).where(BaselineConfirmation.vehicle_id == vehicle.id)
@@ -955,7 +962,7 @@ def remove_baseline(
         select(BaselineConfirmation).where(BaselineConfirmation.vehicle_id == vehicle.id)
     ).first()
     if existing is None:
-        raise HTTPException(status_code=404, detail="no confirmed baseline")
+        refuse(404, f"{vehicle.registration} has no confirmed own efficiency. Nothing was changed.", reload=True)
     now = now_ist()
     decisions.record(
         session,
@@ -975,6 +982,206 @@ def remove_baseline(
     return shape_baseline(session, vehicle)
 
 
+class ReferenceConfirm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    efficiency: float = Field(gt=0)
+    note: RequiredNote
+
+
+def _window_states(session: Session, vehicle_id: int) -> dict:
+    counts = {}
+    for state in session.scalars(
+        select(EnergyWindow.state).where(
+            EnergyWindow.vehicle_id == vehicle_id, EnergyWindow.closed_at.is_not(None)
+        )
+    ):
+        counts[state] = counts.get(state, 0) + 1
+    return counts
+
+
+def _reference_view(session: Session, owner: Owner, vehicle: Vehicle) -> dict:
+    return references.shape(session, vehicle, load_settings(session, owner.id), now_ist())
+
+
+@router.get("/vehicles/{vehicle_id}/reference")
+def get_reference(
+    vehicle_id: int,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    return _reference_view(session, owner, owned_vehicle(session, owner, vehicle_id))
+
+
+@router.post("/vehicles/{vehicle_id}/reference/confirm")
+def confirm_reference(
+    vehicle_id: int,
+    body: ReferenceConfirm,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    proposal = references.stored_proposal(session, vehicle.id)
+    if proposal is None or proposal.state != "offered" or abs(proposal.proposed_efficiency - body.efficiency) > 1e-6:
+        references.refuse_confirm(vehicle)
+    now = now_ist()
+    existing = references.current(session, vehicle.id)
+    before_figure = existing.efficiency if existing is not None else proposal.model_efficiency
+    before_source = "previous reference" if existing is not None else "model figure"
+    windows_before = _window_states(session, vehicle.id)
+    try:
+        if existing is None:
+            session.add(
+                OwnReference(
+                    owner_id=owner.id,
+                    vehicle_id=vehicle.id,
+                    efficiency=proposal.proposed_efficiency,
+                    efficiency_unit=proposal.efficiency_unit,
+                    measure_point=proposal.measure_point,
+                    model_efficiency_at_set=proposal.model_efficiency,
+                    headroom_qty=proposal.headroom_qty,
+                    window_ids=proposal.window_ids,
+                    set_at=now,
+                    note=body.note,
+                )
+            )
+        else:
+            existing.efficiency = proposal.proposed_efficiency
+            existing.efficiency_unit = proposal.efficiency_unit
+            existing.measure_point = proposal.measure_point
+            existing.model_efficiency_at_set = proposal.model_efficiency
+            existing.headroom_qty = proposal.headroom_qty
+            existing.window_ids = proposal.window_ids
+            existing.set_at = now
+            existing.note = body.note
+            existing.reviewed_at = None
+            existing.lapsed_at = None
+            existing.lapse_reason = None
+        session.flush()
+        result = rebuild_with_summary(
+            session, owner.id, {vehicle.id}, None, now, "data_changed", change_note="own reference confirmed", commit=False
+        )
+        decisions.record(
+            session,
+            owner.id,
+            vehicle.id,
+            "reference_confirmed",
+            ("reference", vehicle.id, None),
+            "confirmed",
+            body.note,
+            {
+                "efficiency": proposal.proposed_efficiency,
+                "efficiency_unit": proposal.efficiency_unit,
+                "energy_unit": proposal.energy_unit,
+                "before_efficiency": before_figure,
+                "before_source": before_source,
+                "headroom_qty": proposal.headroom_qty,
+                "windows_before": windows_before,
+                "windows_after": _window_states(session, vehicle.id),
+                "flags_added": result["summary"]["flags_added"],
+                "flags_withdrawn": result["summary"]["flags_withdrawn"],
+            },
+            True,
+            now,
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise HTTPException(status_code=500, detail="the reference could not be applied; nothing was changed")
+    return _reference_view(session, owner, vehicle)
+
+
+@router.post("/vehicles/{vehicle_id}/reference/review")
+def review_reference(
+    vehicle_id: int,
+    body: SteadyConfirm,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    reference = references.current(session, vehicle.id)
+    shown_state = references.shape(session, vehicle, load_settings(session, owner.id), now_ist())["state"]
+    if reference is None:
+        refuse(409, f"{vehicle.registration} has no confirmed reference to review. Nothing was changed.")
+    if shown_state == "lapsed":
+        refuse(
+            409,
+            f"The reference of {vehicle.registration} has lapsed; confirm a fresh offer or remove it. Nothing was changed.",
+        )
+    if shown_state != "due":
+        refuse(409, f"The review of the reference of {vehicle.registration} is not due. Nothing was changed.")
+    now = now_ist()
+    reference.reviewed_at = now
+    decisions.record(
+        session,
+        owner.id,
+        vehicle.id,
+        "reference_reviewed",
+        ("reference", vehicle.id, None),
+        "reviewed",
+        body.note,
+        {
+            "efficiency": reference.efficiency,
+            "efficiency_unit": reference.efficiency_unit,
+            "energy_unit": references_unit(reference),
+            "headroom_qty": reference.headroom_qty,
+        },
+        True,
+        now,
+    )
+    session.commit()
+    rebuild(session, owner.id, {vehicle.id}, None, now, "data_changed", change_note="own reference reviewed")
+    return _reference_view(session, owner, vehicle)
+
+
+def references_unit(reference) -> str:
+    return UNIT_FOR_EFFICIENCY[reference.efficiency_unit]
+
+
+@router.delete("/vehicles/{vehicle_id}/reference")
+def remove_reference(
+    vehicle_id: int,
+    body: SteadyConfirm,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    vehicle = owned_vehicle(session, owner, vehicle_id)
+    existing = references.current(session, vehicle.id)
+    if existing is None:
+        refuse(404, f"{vehicle.registration} has no confirmed reference. Nothing was changed.", reload=True)
+    now = now_ist()
+    windows_before = _window_states(session, vehicle.id)
+    try:
+        decisions.record(
+            session,
+            owner.id,
+            vehicle.id,
+            "reference_removed",
+            ("reference", vehicle.id, None),
+            "removed",
+            body.note,
+            {
+                "efficiency": existing.efficiency,
+                "efficiency_unit": existing.efficiency_unit,
+                "energy_unit": references_unit(existing),
+                "headroom_qty": existing.headroom_qty,
+                "windows_before": windows_before,
+            },
+            False,
+            now,
+        )
+        session.delete(existing)
+        session.flush()
+        rebuild_with_summary(
+            session, owner.id, {vehicle.id}, None, now, "data_changed", change_note="own reference removed", commit=False
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise HTTPException(status_code=500, detail="the reference could not be removed; nothing was changed")
+    return _reference_view(session, owner, vehicle)
+
+
 @router.post("/vehicles/{vehicle_id}/steady-ratio/review")
 def review_steady_ratio(
     vehicle_id: int,
@@ -988,14 +1195,14 @@ def review_steady_ratio(
         select(SteadyRatioConfirmation).where(SteadyRatioConfirmation.vehicle_id == vehicle.id)
     ).first()
     if confirmation is None or stored is None:
-        raise HTTPException(status_code=409, detail="no confirmed ratio to review")
+        refuse(409, f"{vehicle.registration} has no confirmed steady ratio to review. Nothing was changed.")
     if stored.review_state == "outside_band":
-        raise HTTPException(
-            status_code=409,
-            detail="the ratio moved: confirm the new figure or remove the old one",
+        refuse(
+            409,
+            f"The steady ratio of {vehicle.registration} moved: confirm the new figure or remove the old one. Nothing was changed.",
         )
     if stored.review_state not in ("due", "overdue"):
-        raise HTTPException(status_code=409, detail="nothing to review: the review is not due")
+        refuse(409, f"The review of the steady ratio of {vehicle.registration} is not due. Nothing was changed.")
     now = now_ist()
     confirmation.reviewed_at = now
     confirmation.lapsed_at = None
@@ -1034,7 +1241,7 @@ def remove_steady_ratio(
         select(SteadyRatioConfirmation).where(SteadyRatioConfirmation.vehicle_id == vehicle.id)
     ).first()
     if existing is None:
-        raise HTTPException(status_code=404, detail="no confirmed steady ratio")
+        refuse(404, f"{vehicle.registration} has no confirmed steady ratio. Nothing was changed.", reload=True)
     now = now_ist()
     stored = session.scalars(select(SteadyRatio).where(SteadyRatio.vehicle_id == vehicle.id)).first()
     decisions.record(

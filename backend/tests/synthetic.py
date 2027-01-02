@@ -1263,6 +1263,24 @@ def render(result):
         "Whether two low windows in a row point to missing fills or to a car better than its baseline is not known "
         "from any data here.",
         "",
+        "## An own reference for a car better than its model (EC-117)",
+        "",
+        "Not scored. After low_proposal_windows (4) closed windows in a row that read low, the product offers the median "
+        "of those windows as the car's own reference; the owner confirms that exact figure with a note, and nothing is "
+        "applied by itself. low_proposal_windows is an unverified placeholder with no data behind it, as is the 0.25 "
+        "low share it rests on. A leak inside the windows that made the offer is learned as normal once the reference is "
+        "confirmed (the text says so); no data here says how often cars are truly better than their model, or how often "
+        "fills are missing instead. The default settings line is regenerated from the settings, so it now lists "
+        "low_proposal_windows 4.",
+        "",
+        "## Starting values in use (EC-120)",
+        "",
+        "Not scored. Every flag, hold and note now lists the settings it rests on while they are still the shipped "
+        "starting values, and the report asks for a review after starting_review_weeks (12) weeks. "
+        "starting_review_weeks is an unverified placeholder with no data behind it; no data here says how long starting "
+        "values take to become wrong for a real fleet, or whether a review every 12 weeks is too often or too rare. "
+        "Nothing is called wrong by this list; it says which figures were never checked.",
+        "",
         "## What these numbers do not say",
         "",
         "They do not say that any default is right, that any placeholder is close to a real value, or that a rule "

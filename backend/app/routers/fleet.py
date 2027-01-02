@@ -39,6 +39,8 @@ from app.models import (
     EnergyEvent,
     EnergyEventResult,
     EnergyEventReview,
+    OwnReference,
+    ReferenceProposal,
     EnergyNotCounted,
     EnergyNotice,
     EnergyPrice,
@@ -61,7 +63,7 @@ from app.models import (
 from app.routers.flags import notice_rows
 from app.routers.settings import settings_in_force
 from app.services.rebuild import _owner_latest_day
-from app.services import car_facts, conflicts, flag_history, time_meaning, devices, silence, corrections, decisions, refusals, registrations, rejection_dismissals, rejections, retirement, settings_log, unknown_plates, units
+from app.services import car_facts, conflicts, flag_history, time_meaning, devices, references, silence, starting_values, waiting, corrections, decisions, refusals, registrations, rejection_dismissals, rejections, retirement, settings_log, unknown_plates, units
 from app.services.peers import peers_for_owner
 from app.services.checked import (
     building_rows,
@@ -243,6 +245,7 @@ PERIOD_TEXTS = {
     "held_odometer_high": WEEK_TEXT,
     "standby_notes": WEEK_TEXT,
     "cars_energy_low": ALL_DATES_TEXT,
+    "flags_on_starting_values": ALL_DATES_TEXT,
     "trips_undecided": WEEK_TEXT,
     "value_not_estimated": WEEK_TEXT,
     "waiting_for_you": ALL_DATES_TEXT,
@@ -411,6 +414,10 @@ def _fill_inside_trip(session: Session, owner: Owner, vehicles: list) -> list:
     return found
 
 
+def shown_moment(event) -> str:
+    return event.occurred_at.isoformat() if event.time_stated else event.occurred_at.date().isoformat()
+
+
 def _event_odometer(session: Session, owner: Owner) -> list:
     rows = session.execute(
         select(EnergyEventResult, EnergyEvent)
@@ -422,7 +429,8 @@ def _event_odometer(session: Session, owner: Owner) -> list:
         {
             "vehicle_id": result.vehicle_id,
             "event_id": event.id,
-            "occurred_at": event.occurred_at.isoformat(),
+            "occurred_at": shown_moment(event),
+            "time_stated": event.time_stated,
             "entered_km": event.odometer_km,
             "before_km": result.odometer_before_km,
             "after_km": result.odometer_after_km,
@@ -710,7 +718,8 @@ def _fills_held(session: Session, owner: Owner, vehicles: list) -> list:
             "vehicle_id": result.vehicle_id,
             "registration": registrations.get(result.vehicle_id, ""),
             "event_id": event.id,
-            "occurred_at": event.occurred_at.isoformat(),
+            "occurred_at": shown_moment(event),
+            "time_stated": event.time_stated,
             "quantity": result.quantity_used,
             "uploaded_quantity": event.quantity,
             "corrected_quantity": corrections.get(event.id),
@@ -846,7 +855,8 @@ def _energy_reported_cancelled(session: Session, owner: Owner, vehicles: list) -
             "vehicle_id": event.vehicle_id,
             "registration": registrations.get(event.vehicle_id, ""),
             "fill": {
-                "occurred_at": event.occurred_at.isoformat(),
+                "occurred_at": shown_moment(event),
+                "time_stated": event.time_stated,
                 "quantity": event.quantity,
                 "unit": event.unit,
                 "energy_type": event.energy_type,
@@ -898,6 +908,7 @@ WAITING_KINDS = (
     ("row_conflicts", "row_conflicts"),
     ("unknown_plates", "unknown_plates"),
     ("after_retirement", "after_retirement"),
+    ("reference_review", "own_references"),
 )
 
 
@@ -930,8 +941,35 @@ def _energy_status(session: Session, owner: Owner, vehicles: list) -> dict:
     }
 
 
+def _own_references(session: Session, owner: Owner, vehicles: list, settings) -> list:
+    registrations = {v.id: v.registration for v in vehicles}
+    now = now_ist()
+    found = []
+    for row in session.scalars(
+        select(OwnReference).where(OwnReference.owner_id == owner.id).order_by(OwnReference.vehicle_id)
+    ):
+        if row.vehicle_id not in registrations:
+            continue
+        state = references.state_of(row, None, settings, now)
+        found.append(
+            {
+                "vehicle_id": row.vehicle_id,
+                "registration": registrations[row.vehicle_id],
+                "state": state,
+                "review_due_on": references.review_due_at(row, settings).date().isoformat(),
+                "reference": references.reference_shape(row, settings),
+                "text": registrations[row.vehicle_id] + ": " + references.reference_text(row),
+            }
+        )
+    return found
+
+
 def _energy_low(session: Session, owner: Owner, vehicles: list) -> list:
     registrations = {v.id: v.registration for v in vehicles}
+    offers = {
+        p.vehicle_id: p
+        for p in session.scalars(select(ReferenceProposal).where(ReferenceProposal.owner_id == owner.id))
+    }
     rows = list(
         session.scalars(
             select(EnergyNotice)
@@ -946,12 +984,14 @@ def _energy_low(session: Session, owner: Owner, vehicles: list) -> list:
         shortfall = -n.net_gap_qty
         items.append(
             {
+                "kind": "energy_low",
                 "vehicle_id": n.vehicle_id,
                 "registration": registrations[n.vehicle_id],
                 "window_ids": n.window_ids,
                 "as_of_day": n.as_of_day.isoformat(),
                 "unit": n.unit,
                 "shortfall_qty": shortfall,
+                "proposal": references.proposal_shape(offers.get(n.vehicle_id)),
                 "text": (
                     f"{registrations[n.vehicle_id]}: the last two windows in a row used less energy than expected, "
                     f"{shown(shortfall, n.unit)} {n.unit} in all, up to {n.as_of_day.isoformat()}. "
@@ -960,7 +1000,59 @@ def _energy_low(session: Session, owner: Owner, vehicles: list) -> list:
                 ),
             }
         )
-    return items
+    return items + _other_car_rows(session, owner, registrations)
+
+
+def _other_car_rows(session: Session, owner: Owner, registrations: dict) -> list:
+    notices = list(
+        session.scalars(
+            select(EnergyNotice)
+            .where(EnergyNotice.owner_id == owner.id, EnergyNotice.kind == "fill_other_car")
+            .order_by(EnergyNotice.vehicle_id, EnergyNotice.as_of_day, EnergyNotice.id)
+        )
+    )
+    window_ids = {i for n in notices for i in n.window_ids}
+    windows = {
+        w.id: w for w in session.scalars(select(EnergyWindow).where(EnergyWindow.id.in_(window_ids)))
+    }
+    rows = []
+    for n in notices:
+        if n.vehicle_id not in registrations:
+            continue
+        low = windows.get(n.window_ids[0])
+        partners = [windows[i] for i in n.window_ids[1:] if i in windows][:3]
+        if low is None or not partners:
+            continue
+        names = [registrations.get(p.vehicle_id, "") for p in partners]
+        first = low.open_day.isoformat()
+        last = low.close_day.isoformat()
+        shortfall = -n.net_gap_qty
+        others = "; ".join(
+            f"{registrations.get(p.vehicle_id, '')} {shown(p.gap_qty, n.unit)} {n.unit} more" for p in partners
+        )
+        rows.append(
+            {
+                "kind": "fill_other_car",
+                "code": n.code,
+                "vehicle_id": n.vehicle_id,
+                "registration": registrations[n.vehicle_id],
+                "window_ids": n.window_ids,
+                "as_of_day": n.as_of_day.isoformat(),
+                "unit": n.unit,
+                "shortfall_qty": shortfall,
+                "partners": [
+                    {"vehicle_id": p.vehicle_id, "registration": registrations.get(p.vehicle_id, ""), "surplus_qty": p.gap_qty}
+                    for p in partners
+                ],
+                "text": (
+                    f"A fill may have been recorded against {', '.join(names)} that belongs to "
+                    f"{registrations[n.vehicle_id]}: {registrations[n.vehicle_id]} used {shown(shortfall, n.unit)} "
+                    f"{n.unit} less than expected and {others}, {first} to {last}. "
+                    "This is a guess from two figures, not a finding; check the fill records of both cars."
+                ),
+            }
+        )
+    return rows
 
 
 def _plain(value) -> str:
@@ -1203,8 +1295,8 @@ def _recent_uploads(session: Session, owner: Owner, share: float) -> list:
     return out
 
 
-def _waiting_for_you(checks: dict) -> dict:
-    items = []
+def _waiting_rows(checks: dict) -> list:
+    found = []
     for kind, key in WAITING_KINDS:
         rows = checks[key]
         if key == "car_type_refused":
@@ -1219,9 +1311,26 @@ def _waiting_for_you(checks: dict) -> dict:
             rows = [r for r in rows if r["state"] == "noted"]
         if key == "odometer_steps":
             rows = [r for r in rows if r["continues"] and r["state"] == "open"]
+        if key == "own_references":
+            rows = [r for r in rows if r["state"] in ("due", "lapsed")]
         if rows:
-            items.append({"kind": kind, "count": len(rows)})
-    return {"total": sum(i["count"] for i in items), "items": items}
+            found.append((kind, rows))
+    return found
+
+
+def _waiting_for_you(checks: dict, session: Session | None = None, owner: Owner | None = None) -> dict:
+    found = _waiting_rows(checks)
+    items = [{"kind": kind, "count": len(rows)} for kind, rows in found]
+    total = sum(i["count"] for i in items)
+    result = {"total": total, "items": items}
+    if session is not None:
+        ordered = waiting.order(session, owner.id, found)
+        result["decisions"] = len(ordered)
+        result["text"] = waiting.count_text(total, len(ordered))
+        result["ordered"] = ordered
+    else:
+        result.update(decisions=0, text=waiting.count_text(0, 0), ordered=[])
+    return result
 
 
 def _priced_order(c):
@@ -1451,6 +1560,10 @@ def fleet_report(
             "fuel_type_unchecked": _fuel_type_unchecked(session, owner, vehicles),
             "standby_notes": [],
             "energy_low": _energy_low(session, owner, vehicles),
+            "starting_values": starting_values.empty_block(
+                session, owner.id, settings, None, date.fromisoformat(freshness["as_of"])
+            ),
+            "own_references": _own_references(session, owner, vehicles, settings),
             "implausible_trips": _implausible_trips(session, owner, vehicles),
             "fills_held": _fills_held(session, owner, vehicles),
             "odometer_steps": _odometer_steps(session, owner, vehicles),
@@ -1491,8 +1604,9 @@ def fleet_report(
             "odometer_trip_meter": _named([]),
             "standby_notes": _named([]),
             "cars_energy_low": _named([]),
+            "flags_on_starting_values": _named([]),
             "trips_undecided": _named([]),
-            "waiting_for_you": {"total": 0, "items": []},
+            "waiting_for_you": {"total": 0, "items": [], "decisions": 0, "text": "0 items, 0 decisions", "ordered": []},
             "not_fully_checked": {"count": 0, "cars": []},
             "standing_notices": 0,
             "decisions": {"week_count": 0, "leaving_evidence_out": 0, "from": None, "to": None, "cars": []},
@@ -1526,8 +1640,8 @@ def fleet_report(
     )
     base["headline"]["checked_building"] = {"count": len(building), "cars": building}
     if end is None:
-        base["headline"]["waiting_for_you"] = _waiting_for_you(base["checks"])
         add_waiting(session, owner.id, base["checks"], today)
+        base["headline"]["waiting_for_you"] = _waiting_for_you(base["checks"], session, owner)
         base["checks"]["odometer_trip_meter"] = _trip_meter(base["checks"]["odometer_readings_held"])
         base["headline"]["odometer_trip_meter"] = _named(base["checks"]["odometer_trip_meter"])
         base["headline"]["not_fully_checked"] = not_fully_checked(base["checks"], vehicles, age_days)
@@ -1712,7 +1826,7 @@ def fleet_report(
     base["headline"]["cars_flagged"] = _named([c for c in cars if c["flagged"]])
     base["headline"]["cars_watched"] = _named([c for c in cars if c["watch"] and not c["flagged"]])
     base["headline"]["cars_held"] = _named([c for c in cars if c["held"]])
-    low_ids = {i["vehicle_id"] for i in base["checks"]["energy_low"]}
+    low_ids = {i["vehicle_id"] for i in base["checks"]["energy_low"] if i["kind"] == "energy_low"}
     base["headline"]["cars_energy_low"] = _named([c for c in cars if c["vehicle_id"] in low_ids])
     base["headline"]["learning_cars"] = _named([c for c in cars if c["learning"]])
     base["headline"]["earlier_flags"] = {
@@ -1767,14 +1881,31 @@ def fleet_report(
             if c["trips_undecided"] > 0
         ],
     }
-    base["headline"]["waiting_for_you"] = _waiting_for_you(base["checks"])
     add_waiting(session, owner.id, base["checks"], today)
+    base["headline"]["waiting_for_you"] = _waiting_for_you(base["checks"], session, owner)
     base["checks"]["odometer_trip_meter"] = _trip_meter(base["checks"]["odometer_readings_held"])
     base["headline"]["odometer_trip_meter"] = _named(base["checks"]["odometer_trip_meter"])
     base["headline"]["not_fully_checked"] = not_fully_checked(base["checks"], vehicles, age_days)
     base["headline"]["standing_notices"] = sum(1 for n in base["notices"] if n["standing"])
     base["cars_flagged"] = sum(1 for c in cars if c["flagged"])
     base["cars_watched"] = sum(1 for c in cars if c["watch"] and not c["flagged"])
+    starting = starting_values.starting_keys(session, owner.id)
+    resting = []
+    for c in cars:
+        on_start = False
+        for bucket in ("flags", "held", "watch"):
+            for row in c[bucket]:
+                row["rests_on"] = starting_values.rests_on(starting_values.row_kinds(row), starting, settings)
+                on_start = on_start or bool(row["rests_on"])
+        open_rows = [r for r in c["flags"] + c["held"] if r["status"] == "open"]
+        if c["learning"] and on_start and open_rows:
+            resting.append(c)
+    for row in [r for r in base["checks"]["energy_low"] if r["kind"] == "energy_low"]:
+        row["rests_on"] = starting_values.rests_on(("note:energy_low", "window:low"), starting, settings)
+    base["checks"]["starting_values"] = starting_values.block(
+        session, owner.id, settings, base["checks"], cars, base["notices"], end, today
+    )
+    base["headline"]["flags_on_starting_values"] = _named(resting)
     _add_period(
         base["headline"],
         _period_block(

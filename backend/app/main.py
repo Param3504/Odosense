@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,6 +29,37 @@ app.add_middleware(
 @app.exception_handler(RequestValidationError)
 def validation_refused(_, exc: RequestValidationError):
     return JSONResponse(status_code=422, content={"detail": validation_detail(exc.errors())})
+
+
+CHANGING = ("POST", "PUT", "PATCH", "DELETE")
+UNTOUCHED_PREFIXES = ("/uploads",)
+
+
+def _sentence(detail: str, status: int) -> str:
+    if status >= 500:
+        return detail
+    text = detail[:1].upper() + detail[1:]
+    if text[-1:] not in ".!?":
+        text += "."
+    return f"{text} Nothing was changed."
+
+
+@app.exception_handler(HTTPException)
+async def refusal_in_words(request, exc: HTTPException):
+    if (
+        isinstance(exc.detail, str)
+        and request.method in CHANGING
+        and exc.status_code != 401
+        and not request.url.path.startswith(UNTOUCHED_PREFIXES)
+    ):
+        body = {
+            "sentence": _sentence(exc.detail, exc.status_code),
+            "nothing_changed": True,
+            "reload": exc.status_code == 404,
+            "items": [],
+        }
+        return JSONResponse(status_code=exc.status_code, content={"detail": body}, headers=exc.headers)
+    return await http_exception_handler(request, exc)
 
 
 app.include_router(uploads.router)

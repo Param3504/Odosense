@@ -120,7 +120,7 @@ def test_bg6_a_car_with_a_loaded_fill_is_refused_with_the_conversion_path(client
     vid = car(client, auth)
     assert post(client, auth, "energy", fills("petrol", count=1)).json()["loaded"] == 1
     refused = correct(client, auth, vid)
-    assert refused.status_code == 422 and "record an energy type change" in refused.json()["detail"]
+    assert refused.status_code == 422 and "record an energy type change" in refused.json()["detail"]["sentence"]
     assert client.get("/vehicles", headers=auth).json()[0]["energy_type"] == "petrol"
     assert entries(client) == []
 
@@ -136,7 +136,7 @@ def test_bg7_a_car_with_a_baseline_confirmation_is_refused(client, auth):
         )
         s.commit()
     refused = correct(client, auth, vid)
-    assert refused.status_code == 422 and "remove it first" in refused.json()["detail"]
+    assert refused.status_code == 422 and "remove it first" in refused.json()["detail"]["sentence"]
     assert entries(client) == []
 
 

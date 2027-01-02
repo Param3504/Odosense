@@ -177,7 +177,7 @@ def test_11_the_page_shows_low_windows_and_the_notice_with_unit_totals_and_no_mo
     assert "not counted toward a flag" in checks[0]["text"] or "not a gap" in checks[0]["text"]
     assert body["headline"]["cars_energy_low"]["count"] == 1
     assert body["headline"]["cars_energy_low"]["period_text"] == "all dates, as of now"
-    assert {e["kind"] for e in NOTE_REGISTER if e["checks_key"] == "energy_low"} == {"energy_low"}
+    assert {e["kind"] for e in NOTE_REGISTER if e["checks_key"] == "energy_low"} == {"energy_low", "fill_other_car"}
     page = summary(client, auth, start="2026-11-01", end="2026-11-05")
     entry = next(c for c in page["cars"] if c["vehicle_id"] == car_id)["energy"][0]
     assert entry["unit"] == "litre" and entry["windows_judged"] == 3 and entry["windows_not_judged"] == 0

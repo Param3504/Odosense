@@ -44,6 +44,8 @@ DATA_TABLES = (
     "energy_prices",
     "decision_log",
     "baseline_confirmations",
+    "reference_proposals",
+    "own_references",
     "energy_event_full_reviews",
     "energy_event_odometer_reviews",
     "energy_event_time_reviews",

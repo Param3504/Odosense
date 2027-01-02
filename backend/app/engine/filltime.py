@@ -22,6 +22,17 @@ def check_fill_times(events, trips, reviews, settings):
     used = []
     fields = {}
     for event in events:
+        if getattr(event, "time_stated", True) is False:
+            fields[event.id] = {
+                "time_note": False,
+                "time_state": None,
+                "time_used_at": None,
+                "time_trip_started_at": None,
+                "time_trip_ended_at": None,
+                "time_trip_source": None,
+            }
+            used.append(event)
+            continue
         review = decided.get(event.id)
         corrected = (
             review is not None and review.status == "corrected" and review.corrected_at is not None

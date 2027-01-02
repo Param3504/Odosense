@@ -19,13 +19,18 @@ import {
   ConflictGroupRow,
   ImplausibleTripRow,
   OdometerStepRow,
+  OwnReferenceRow,
+  StartingValuesSection,
+  ReferenceOfferControl,
   RegistrationMatchRow,
   RejectionDismissalRow,
   ReportedCancelledRow,
+  NewTimeMeaning,
   TimeMeaningRow,
   UnknownPlateRow,
 } from "./Notes";
 import type {
+  WaitingEntry,
   Car,
   CarList,
   Evidence,
@@ -362,6 +367,48 @@ function Reg({ car }: { car: Car }) {
   );
 }
 
+function WaitingLine({ entry }: { entry: WaitingEntry }) {
+  return (
+    <li>
+      {entry.registration !== "" && <strong>{entry.registration} </strong>}
+      {entry.text}
+      {entry.members > 1 && ` (${entry.members} items, one decision)`}
+      {entry.age_days === null ? " Waiting: age not stated." : ` Waiting ${entry.age_days} days.`}
+      {entry.unjudged === null
+        ? " Left unjudged: not stated."
+        : ` Left unjudged: ${entry.unjudged.map((u) => `${u.qty_shown} ${u.unit}`).join(", ")}.`}
+      {entry.value !== null && ` At your recorded price: ${entry.value.shown} ${entry.value.currency}.`}
+    </li>
+  );
+}
+
+function WaitingList({ entries, total }: { entries: WaitingEntry[]; total: number }) {
+  if (entries.length === 0) {
+    return null;
+  }
+  const first = entries.filter((e) => e.first);
+  const rest = entries.filter((e) => !e.first);
+  return (
+    <>
+      <ol>
+        {first.map((e) => (
+          <WaitingLine key={e.rank} entry={e} />
+        ))}
+      </ol>
+      {rest.length > 0 && (
+        <>
+          <p className="note">All {total} are listed below.</p>
+          <ol start={first.length + 1}>
+            {rest.map((e) => (
+              <WaitingLine key={e.rank} entry={e} />
+            ))}
+          </ol>
+        </>
+      )}
+    </>
+  );
+}
+
 function FlagView({ flag, token, reload }: { flag: FlagRow; token: string; reload: () => void }) {
   return (
     <article className={flag.suppressed_by_notice ? "flag held" : "flag"}>
@@ -378,6 +425,12 @@ function FlagView({ flag, token, reload }: { flag: FlagRow; token: string; reloa
       </div>
       <p>{flag.explanation}</p>
       {flag.earlier && <p className="note">{flag.earlier.text}</p>}
+      {flag.rests_on && flag.rests_on.length > 0 && (
+        <p className="note">
+          Rests on starting values:{" "}
+          {flag.rests_on.map((r) => `${r.key.replace(/_/g, " ")} ${String(r.setting_value)} ${r.setting_unit}`.trim()).join("; ")}
+        </p>
+      )}
       {flag.returned_text && (
         <div className="note">
           <p>{flag.returned_text}</p>
@@ -646,13 +699,16 @@ export default function Report({
         </section>
 
         {(head.waiting_for_you.total > 0 || !quiet) && (
-          <p className="note waiting">
-            Waiting for your decision ({head.waiting_for_you.period_text}): {head.waiting_for_you.total}
-            {head.waiting_for_you.items.length > 0 &&
-              ` (${head.waiting_for_you.items
-                .map((i) => `${i.count} ${WAITING_LABELS[i.kind] ?? i.kind}`)
-                .join(", ")})`}
-          </p>
+          <div className="note waiting">
+            <p>
+              Waiting for your decision ({head.waiting_for_you.period_text}): {head.waiting_for_you.text}
+              {head.waiting_for_you.items.length > 0 &&
+                ` (${head.waiting_for_you.items
+                  .map((i) => `${i.count} ${WAITING_LABELS[i.kind] ?? i.kind}`)
+                  .join(", ")})`}
+            </p>
+            <WaitingList entries={head.waiting_for_you.ordered} total={head.waiting_for_you.total} />
+          </div>
         )}
 
         {(head.readings_held.count > 0 || !quiet) && (
@@ -677,6 +733,13 @@ export default function Report({
         {(head.cars_energy_low.count > 0 || !quiet) && (
           <p className="note">
             Less energy than expected, {head.cars_energy_low.period_text}: {head.cars_energy_low.count} <Names list={head.cars_energy_low} />
+          </p>
+        )}
+
+        {head.flags_on_starting_values.count > 0 && (
+          <p className="note">
+            Flags resting on a starting value, {head.flags_on_starting_values.period_text}: {head.flags_on_starting_values.count}{" "}
+            <Names list={head.flags_on_starting_values} />
           </p>
         )}
 
@@ -1089,6 +1152,7 @@ export default function Report({
         {report.checks.energy_time_meanings.items.map((i) => (
           <TimeMeaningRow key={i.source} item={i} token={token} reload={reload} />
         ))}
+        <NewTimeMeaning token={token} reload={reload} />
         <Upload token={token} reload={reload} />
         <h3>Recent uploads: dates and numbers read</h3>
         {report.checks.recent_uploads.length === 0 && <p className="note">No uploads yet.</p>}
@@ -1214,11 +1278,23 @@ export default function Report({
           <h3>Less energy than expected</h3>
           {report.checks.energy_low.length === 0 && <p className="note">No car has two windows in a row with less energy than expected.</p>}
           {report.checks.energy_low.map((n) => (
-            <p key={`${n.vehicle_id}-${n.unit}`}>
-              {n.text}
-              <Unchecked id={n.vehicle_id} />
-            </p>
+            <div key={`${n.kind}-${n.vehicle_id}-${n.unit}-${n.window_ids.join("-")}`}>
+              <p>
+                {n.text}
+                <Unchecked id={n.vehicle_id} />
+              </p>
+              <ReferenceOfferControl row={n} token={token} reload={reload} />
+            </div>
           ))}
+          <h3>Own references</h3>
+          {report.checks.own_references.length === 0 && <p className="note">No car has a confirmed reference.</p>}
+          {report.checks.own_references.map((r) => (
+            <div key={r.vehicle_id}>
+              <OwnReferenceRow row={r} token={token} reload={reload} />
+            </div>
+          ))}
+          <h3>Starting values in use</h3>
+          <StartingValuesSection block={report.checks.starting_values} token={token} reload={reload} />
           <h3>Shared meters</h3>
           <p>{report.checks.shared_meters}</p>
         </section>

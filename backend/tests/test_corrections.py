@@ -52,7 +52,7 @@ def car_row(client, auth, vid):
 def test_bb1_a_held_reading_corrected_needs_a_note_and_the_entry_has_both_figures(client, auth):
     car_id, ids = reading_scene(client, [1000, 1020, 1200], [100, 100])
     refused = review(client, auth, ids[1], status="corrected", corrected_km=1100)
-    assert refused.status_code == 422 and refused.json()["detail"] == "a note is required: say why"
+    assert refused.status_code == 422 and refused.json()["detail"]["sentence"] == "A note is required: say why. Nothing was changed."
     blank = review(client, auth, ids[1], status="corrected", corrected_km=1100, note="  ")
     assert blank.status_code == 422
     assert count(client, OdometerReadingReview) == 0 and log(client) == []
@@ -96,7 +96,7 @@ def test_bb2_a_small_correction_of_a_reviewed_reading_needs_no_note_a_large_one_
 def test_bb3_a_held_fill_corrected_needs_a_note_and_the_entry_has_both_quantities(client, auth):
     vid, event = held_fill(client, auth)
     refused = fill_review(client, auth, event, status="corrected", corrected_quantity=40)
-    assert refused.status_code == 422 and refused.json()["detail"] == "a note is required: say why"
+    assert refused.status_code == 422 and refused.json()["detail"]["sentence"] == "A note is required: say why. Nothing was changed."
     assert count(client, EnergyEventReview) == 0 and log(client, "fill_review") == []
     done = fill_review(client, auth, event, status="corrected", corrected_quantity=40, note="can was 40 litre")
     assert done.status_code == 200
@@ -126,7 +126,7 @@ def test_bb5_a_fill_odometer_needs_a_note_beyond_the_tolerance(client, auth):
     url = f"/energy-events/{event}/odometer"
     assert client.post(url, json={"status": "corrected", "reading_km": 5061}, headers=auth).status_code == 200
     refused = client.post(url, json={"status": "corrected", "reading_km": 5110}, headers=auth)
-    assert refused.status_code == 422 and refused.json()["detail"] == "a note is required: say why"
+    assert refused.status_code == 422 and refused.json()["detail"]["sentence"] == "A note is required: say why. Nothing was changed."
     ok = client.post(url, json={"status": "corrected", "reading_km": 50060, "note": "extra zero"}, headers=auth)
     assert ok.status_code == 200
     entry = log(client, "fill_odometer_review")[-1]
@@ -140,7 +140,7 @@ def test_bb5_a_fill_odometer_needs_a_note_beyond_the_tolerance(client, auth):
 def test_bb6_a_fill_time_needs_a_note_only_when_it_moves_to_another_day(client, auth):
     event = fill_scene(client, auth, "10:30:00")
     refused = time_review(client, auth, event, status="corrected", corrected_at="2026-11-05T08:00:00")
-    assert refused.status_code == 422 and refused.json()["detail"] == "a note is required: say why"
+    assert refused.status_code == 422 and refused.json()["detail"]["sentence"] == "A note is required: say why. Nothing was changed."
     assert count(client, EnergyEventTimeReview) == 0 and log(client, "fill_time_review") == []
     moved = time_review(client, auth, event, status="corrected", corrected_at="2026-11-05T08:00:00", note="clock was a day off")
     assert moved.status_code == 200

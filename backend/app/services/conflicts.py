@@ -271,13 +271,16 @@ def block(session: Session, owner, vehicles: list) -> dict:
     }
 
 
+def group_key(item: dict) -> tuple:
+    return (item["kind"], tuple(sorted(item["uploaded"])), item["upload_id"], item["unit"])
+
+
 def _groups(items: list, uploads: dict) -> list:
     found = {}
     for item in items:
         if item["state"] != "open":
             continue
-        key = (item["kind"], tuple(sorted(item["uploaded"])), item["upload_id"], item["unit"])
-        found.setdefault(key, []).append(item)
+        found.setdefault(group_key(item), []).append(item)
     groups = []
     for (kind, fields, upload_id, unit), rows in found.items():
         if len(rows) < GROUP_MINIMUM:

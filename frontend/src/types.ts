@@ -200,9 +200,17 @@ export type Headline = {
   odometer_trip_meter: CarList;
   standby_notes: CarList;
   cars_energy_low: CarList;
+  flags_on_starting_values: CarList;
   trips_undecided: CarList;
   not_fully_checked: NotFullyCheckedList;
-  waiting_for_you: { total: number; items: { kind: string; count: number }[]; period_text: string };
+  waiting_for_you: {
+    total: number;
+    items: { kind: string; count: number }[];
+    period_text: string;
+    decisions: number;
+    text: string;
+    ordered: WaitingEntry[];
+  };
   standing_notices: number;
   decisions: { period_text: string; week_count: number; leaving_evidence_out: number; from: string | null; to: string | null; cars: { vehicle_id: number; registration: string; count: number }[] };
   checked_building: { count: number; cars: CheckedBuilding[] };
@@ -296,6 +304,7 @@ export type CheckedBuilding = {
 
 export type FlagRow = {
   raised_times: number;
+  rests_on?: RestsOn[];
   returned_text: string | null;
   earlier: {
     flag_id: number;
@@ -502,7 +511,60 @@ export type TripMeterNote = {
   text: string;
 };
 
+export type ReferenceOffer = {
+  state: "offered" | "withheld";
+  reason: string | null;
+  efficiency: number;
+  energy_unit: string;
+  text: string;
+};
+
+export type RestsOn = { key: string; setting_value: number | string | boolean | null; setting_unit: string };
+
+export type StartingValueItem = {
+  key: string;
+  label: string;
+  value: number | string | boolean | null;
+  unit: string;
+  items: number;
+  kinds: string[];
+  text: string;
+};
+
+export type StartingValuesBlock = {
+  items: StartingValueItem[];
+  weeks_of_data: number;
+  last_reviewed_on: string | null;
+  review_due: boolean;
+  text: string | null;
+  link: string;
+};
+
+export type OwnReferenceItem = {
+  vehicle_id: number;
+  registration: string;
+  state: "confirmed" | "due" | "lapsed";
+  review_due_on: string;
+  text: string;
+};
+
+export type WaitingEntry = {
+  rank: number;
+  first: boolean;
+  kind: string;
+  group: string | null;
+  members: number;
+  vehicle_id: number | null;
+  registration: string;
+  age_days: number | null;
+  unjudged: { qty: number; unit: string; qty_shown: string }[] | null;
+  value: { amount: number; currency: string; shown: string } | null;
+  text: string;
+};
+
 export type EnergyLow = {
+  kind: "energy_low" | "fill_other_car";
+  proposal?: ReferenceOffer | null;
   vehicle_id: number;
   registration: string;
   window_ids: number[];
@@ -614,7 +676,10 @@ export type OdometerStep = Aged & {
 
 export type TimeMeaningItem = {
   source: string;
-  meaning: "start" | "end" | "not_stated";
+  meaning: "start" | "end" | "not_stated" | "date_only" | "posted_date";
+  lag_days: number | null;
+  fills_not_checked: number;
+  check_text: string | null;
   set_on: string | null;
   note: string | null;
 };
@@ -884,6 +949,8 @@ export type Checks = {
   fuel_type_unchecked: FuelTypeUnchecked[];
   standby_notes: StandbyNote[];
   energy_low: EnergyLow[];
+  own_references: OwnReferenceItem[];
+  starting_values: StartingValuesBlock;
   implausible_trips: ImplausibleTrip[];
   odometer_readings_held: HeldReading[];
   odometer_steps: OdometerStep[];

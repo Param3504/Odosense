@@ -13,7 +13,7 @@ from app.config import load_settings
 from app.db import get_session
 from app.engine.distance import WITHIN_ROUNDING, is_compared
 from app.engine.duplicates import LEFT_OUT
-from app.engine.explain import LOW_STATE_LABEL, low_window_text, mixed_label
+from app.engine.explain import LOW_STATE_LABEL, low_window_text, mixed_label, time_not_stated_label
 from app.engine.money import price_in_force
 from app.freshness import counted, latest_counted
 from app.models import (
@@ -384,6 +384,7 @@ def _window_row(w):
         "loss_uncertainty_qty": w.loss_uncertainty_qty,
         "label": mixed_label(w.parts) if w.parts else None,
         "state_label": LOW_STATE_LABEL if w.state == "low" else None,
+        "time_label": None if w.boundary_time_stated else time_not_stated_label(w.boundary_sources),
         "text": _low_text(w),
     }
 

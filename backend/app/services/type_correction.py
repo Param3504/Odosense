@@ -1,45 +1,43 @@
-from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.ingest.parsers import EFFICIENCY_UNITS_FOR_TYPE
 from app.models import BaselineConfirmation, EnergyEvent, EnergyNotCounted, UNIT_FOR_EFFICIENCY, Vehicle
 from app.engine.figures import exact
+from app.services.action_refusals import refuse as refused
 
 
 def refuse(session: Session, vehicle: Vehicle, energy_type: str, efficiency_unit: str) -> None:
     if vehicle.energy_type == "hybrid" or energy_type == "hybrid":
-        raise HTTPException(
-            status_code=422, detail="a hybrid car's fuel type cannot be corrected here or set here"
+        refused(
+            422,
+            f"The fuel type of {vehicle.registration} cannot be corrected here or set here: a hybrid car's fuel type is not handled by this form. Nothing was changed.",
         )
     loaded = session.scalar(select(func.count()).select_from(EnergyEvent).where(EnergyEvent.vehicle_id == vehicle.id))
     loaded += session.scalar(
         select(func.count()).select_from(EnergyNotCounted).where(EnergyNotCounted.vehicle_id == vehicle.id)
     )
     if loaded:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "this car already has fills loaded, so its type is not a mistake to correct; "
-                "if the car was converted, record an energy type change"
-            ),
+        refused(
+            422,
+            f"{vehicle.registration} already has fills loaded, so its type is not a mistake to correct; "
+            "if the car was converted, record an energy type change. Nothing was changed.",
         )
     confirmed = session.scalars(
         select(BaselineConfirmation).where(BaselineConfirmation.vehicle_id == vehicle.id)
     ).first()
     if confirmed is not None:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "this car has a confirmed own efficiency figure in the old unit; "
-                "remove it first (DELETE /vehicles/{id}/baseline)"
-            ),
+        refused(
+            422,
+            f"{vehicle.registration} has a confirmed own efficiency figure in the old unit; "
+            "remove it first. Nothing was changed.",
         )
     allowed = EFFICIENCY_UNITS_FOR_TYPE[energy_type]
     if efficiency_unit not in allowed:
-        raise HTTPException(
-            status_code=422,
-            detail=f"efficiency unit {efficiency_unit} does not fit energy type {energy_type}; use {' or '.join(allowed)}",
+        refused(
+            422,
+            f"The efficiency unit {efficiency_unit} does not fit energy type {energy_type} for {vehicle.registration}; "
+            f"use {' or '.join(allowed)}. Nothing was changed.",
         )
 
 

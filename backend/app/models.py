@@ -177,6 +177,7 @@ class EnergyEvent(Base):
     full_stated: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     source: Mapped[str] = mapped_column(String(16), default="manual")
     session_started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    time_stated: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class EnergyTimeMeaning(Base):
@@ -187,6 +188,7 @@ class EnergyTimeMeaning(Base):
     owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
     source: Mapped[str] = mapped_column(String(16))
     meaning: Mapped[str] = mapped_column(String(12))
+    lag_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     set_at: Mapped[datetime] = mapped_column(DateTime)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -213,6 +215,7 @@ class EnergyNotCounted(Base):
     row_number: Mapped[int | None] = mapped_column(nullable=True)
     counted_event_id: Mapped[int | None] = mapped_column(ForeignKey("energy_events.id"), nullable=True)
     session_started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    time_stated: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class EnergyLevel(Base):
@@ -512,6 +515,8 @@ class EnergyWindow(Base):
     distance_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     uncertainty_km: Mapped[float | None] = mapped_column(Float, nullable=True)
     boundary_estimated: Mapped[bool] = mapped_column(Boolean, default=False)
+    boundary_time_stated: Mapped[bool] = mapped_column(Boolean, default=True)
+    boundary_sources: Mapped[list] = mapped_column(JSON, default=list)
     distance_basis: Mapped[str] = mapped_column(String(16), default="odometer")
     expected_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
     expected_uncertainty_qty: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -750,6 +755,45 @@ class EnergyNotice(Base):
     unit: Mapped[str] = mapped_column(String(8))
     net_gap_qty: Mapped[float] = mapped_column(Float)
     code: Mapped[str] = mapped_column(String(32))
+
+
+class ReferenceProposal(Base):
+    __tablename__ = "reference_proposals"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), unique=True)
+    state: Mapped[str] = mapped_column(String(8))
+    reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    energy_unit: Mapped[str] = mapped_column(String(8))
+    efficiency_unit: Mapped[str] = mapped_column(String(16))
+    measure_point: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    proposed_efficiency: Mapped[float] = mapped_column(Float)
+    model_efficiency: Mapped[float] = mapped_column(Float)
+    headroom_qty: Mapped[float] = mapped_column(Float)
+    median_gap_pct: Mapped[float] = mapped_column(Float)
+    window_ids: Mapped[list] = mapped_column(JSON, default=list)
+    windows_used: Mapped[int] = mapped_column(default=0)
+    computed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
+class OwnReference(Base):
+    __tablename__ = "own_references"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), unique=True)
+    efficiency: Mapped[float] = mapped_column(Float)
+    efficiency_unit: Mapped[str] = mapped_column(String(16))
+    measure_point: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    model_efficiency_at_set: Mapped[float] = mapped_column(Float)
+    headroom_qty: Mapped[float] = mapped_column(Float)
+    window_ids: Mapped[list] = mapped_column(JSON, default=list)
+    set_at: Mapped[datetime] = mapped_column(DateTime)
+    note: Mapped[str] = mapped_column(String(500))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    lapsed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    lapse_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class OwnerSetting(Base):

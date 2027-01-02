@@ -132,7 +132,7 @@ def test_bf6_stating_the_flag_false_needs_a_note_merges_windows_and_leaves_the_r
     ids = event_ids(client)
     before = len(closed(client, auth, vid))
     refused = client.post(f"/energy-events/{ids[1]}/full", json={"is_full": False, "note": "  "}, headers=auth)
-    assert refused.status_code == 422 and refused.json()["detail"] == "a note is required: say why"
+    assert refused.status_code == 422 and refused.json()["detail"]["sentence"] == "A note is required: say why. Nothing was changed."
     assert client.post(f"/energy-events/{ids[1]}/full", json={"is_full": False}, headers=auth).status_code == 422
     with client.session_factory() as s:
         assert s.scalar(select(func.count()).select_from(EnergyEventFullReview)) == 0

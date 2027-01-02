@@ -239,7 +239,10 @@ def remove_step_reset(
         select(OdometerStepReset).where(OdometerStepReset.odometer_reading_id == reading.id)
     ).first()
     if reset is None or reset.removed_at is not None or step is None:
-        raise HTTPException(status_code=409, detail="no reset is recorded for this reading")
+        refuse(
+            409,
+            f"No reset is recorded for {item_words(session, 'reading', reading)}. Nothing was changed.",
+        )
     now = now_ist()
     reset.removed_at = now
     try:

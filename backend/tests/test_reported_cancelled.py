@@ -170,4 +170,4 @@ def test_as10_a_fill_with_no_report_still_cannot_be_left_out(client, auth):
     fill = event_id(client)
     refused = client.post(f"/energy-events/{fill}/review", json={"status": "excluded", "note": "x"}, headers=auth)
     assert refused.status_code == 422
-    assert refused.json()["detail"] == "only a possible duplicate can be left out"
+    assert refused.json()["detail"]["sentence"] == "Only a possible duplicate can be left out. Nothing was changed."

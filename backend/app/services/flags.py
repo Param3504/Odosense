@@ -6,6 +6,7 @@ from sqlalchemy import delete, select
 from app.engine.explain import flag_text
 from app.engine.fleet import SOURCE_UNIT, build_fleet, build_peers, build_source_units
 from app.engine.eras import CHANGE_KIND, build_eras, era_on
+from app.engine.energy import reference_active
 from app.engine.flagging import (
     HOLDABLE_KINDS,
     WATCH_KINDS,
@@ -20,6 +21,7 @@ from app.engine.flagging import (
 from app.engine.money import efficiency_for, estimate, price_in_force
 from app.models import (
     BaselineCheck,
+    OwnReference,
     DailyReconciliation,
     DeviceSeen,
     EnergyEvent,
@@ -570,12 +572,19 @@ def _valuer(session, vehicle, settings, prices):
         )
     )
     eras = build_eras(vehicle, changes)
+    reference = session.scalars(select(OwnReference).where(OwnReference.vehicle_id == vehicle.id)).first()
 
     def value(episode):
         if episode["facts"].get("value_withheld"):
             return None
         era = era_on(eras, episode["last_as_of"])
-        efficiency = efficiency_for(era, check if era is eras[-1] else None, settings)
+        current = era is eras[-1]
+        efficiency = efficiency_for(
+            era,
+            check if current else None,
+            settings,
+            reference if current and reference_active(reference, era) else None,
+        )
         price = price_in_force(prices, era.energy_type, episode["last_as_of"])
         return estimate(episode, era.energy_type, price, efficiency, settings)
 

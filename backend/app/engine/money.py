@@ -7,13 +7,15 @@ def price_in_force(prices, energy_type, day):
     return max(found, key=lambda p: p["effective_from"]) if found else None
 
 
-def efficiency_for(vehicle, check, settings):
+def efficiency_for(vehicle, check, settings, reference=None):
     if (
         check is not None
         and check.own_efficiency
         and check.windows_used >= settings.own_history_windows
     ):
         return {"value": check.own_efficiency, "unit": vehicle.efficiency_unit, "source": "own"}
+    if reference is not None:
+        return {"value": reference.efficiency, "unit": reference.efficiency_unit, "source": "confirmed_reference"}
     if vehicle.baseline_efficiency:
         return {"value": vehicle.baseline_efficiency, "unit": vehicle.efficiency_unit, "source": "model"}
     return None

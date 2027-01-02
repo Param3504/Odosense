@@ -18,9 +18,11 @@ from app.config import (
     validate_settings,
 )
 from app.db import get_session
-from app.notes import NOTE_MAX
+from pydantic import BaseModel, ConfigDict
+
+from app.notes import NOTE_MAX, RequiredNote
 from app.models import Owner, OwnerSetting, Vehicle
-from app.services import decisions
+from app.services import decisions, starting_values
 from app.services.rebuild import rebuild_with_summary
 from app.services.settings_log import build_effect, choice_for, last_changes, stale_car_count, updated_dates
 from app.timeutil import now_ist
@@ -102,6 +104,35 @@ def preview_settings(
         change_note=_change_note(current, merged, body),
     )
     return result["summary"]
+
+
+class ReviewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: RequiredNote
+
+
+@router.post("/settings/starting-values/reviewed")
+def starting_values_reviewed(
+    body: ReviewBody,
+    owner: Owner = Depends(current_owner),
+    session: Session = Depends(get_session),
+):
+    now = now_ist()
+    entry = decisions.record(
+        session,
+        owner.id,
+        None,
+        starting_values.NOTE,
+        ("starting_values", owner.id, None),
+        "reviewed",
+        body.note,
+        {"text": starting_values.REVIEW_TEXT},
+        False,
+        now,
+    )
+    session.commit()
+    return {"decision_id": entry.id, "reviewed_on": now.date().isoformat(), "text": starting_values.REVIEW_TEXT}
 
 
 @router.put("/settings")

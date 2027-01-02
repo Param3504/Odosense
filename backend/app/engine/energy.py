@@ -97,7 +97,8 @@ def _judge_event_odometer(event, review, series_points, resets, settings):
 
 
 class _Walk:
-    def __init__(self, readings, events, resets, vehicle, settings, odometer_reviews=None, series=None):
+    def __init__(self, readings, events, resets, vehicle, settings, odometer_reviews=None, series=None, spans=None):
+        self.spans = spans or {}
         series = series if series is not None else choose_series(readings)
         series_points = sorted(
             ((r.recorded_at, r.reading_km) for r in readings if r.source == series),
@@ -114,7 +115,7 @@ class _Walk:
                     e, reviews.get(e.id), series_points, resets, settings
                 )
                 self.event_odometer[e.id] = outcome
-                if outcome["odometer_used_km"] is not None:
+                if outcome["odometer_used_km"] is not None and e.id not in self.spans:
                     points.append((e.occurred_at, outcome["odometer_used_km"], e.id))
         points.sort(key=lambda p: (p[0], p[2] is not None))
         self.times = [p[0] for p in points]
@@ -138,6 +139,11 @@ class _Walk:
         index = self.virtual.get(event.id)
         if index is not None:
             return index, index
+        span = self.spans.get(event.id)
+        if span is not None:
+            high = bisect_right(self.times, span[0])
+            low = bisect_left(self.times, span[1])
+            return (high - 1 if high > 0 else None), (low if low < len(self.times) else None)
         high = bisect_right(self.times, event.occurred_at)
         low = bisect_left(self.times, event.occurred_at)
         before = high - 1 if high > 0 else None
@@ -322,9 +328,24 @@ def _mixed_parts(members, quantity, settings):
     return parts, equivalent, loss_qty
 
 
-def _efficiency(history, era, settings):
+def reference_active(reference, era):
+    return (
+        reference is not None
+        and reference.lapsed_at is None
+        and reference.efficiency_unit == era.efficiency_unit
+        and (era.start is None or reference.set_at >= era.start)
+    )
+
+
+def _spans_overlap(first, second):
+    return first[0] < second[1] and second[0] < first[1]
+
+
+def _efficiency(history, era, settings, reference=None):
     if len(history) >= settings.own_history_windows:
         return statistics.median(value for _, value in history), "own"
+    if reference_active(reference, era):
+        return reference.efficiency, "confirmed_reference"
     return era.baseline_efficiency, "model_baseline"
 
 
@@ -393,7 +414,7 @@ def _too_short(opener, members, walk, quantity, results, history, ctx):
         return False
     if any(results[e.id]["no_distance"] for e in members):
         return False
-    efficiency, _ = _efficiency(history, ctx["era"], settings)
+    efficiency, _ = _efficiency(history, ctx["era"], settings, ctx["reference"])
     factor = 1 + settings.ev_wall_loss if point in WALL_LIKE else 1
     return used - distance / efficiency * factor < minimum
 
@@ -417,6 +438,8 @@ def _new_window(index, energy_type, unit, opener, members, closed, held_ids, era
         "distance_km": None,
         "uncertainty_km": None,
         "boundary_estimated": False,
+        "boundary_time_stated": True,
+        "boundary_sources": [],
         "distance_basis": "odometer",
         "expected_qty": None,
         "expected_uncertainty_qty": None,
@@ -455,6 +478,10 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
     window["level_start_pct"] = start
     window["level_end_pct"] = end
     window["level_uncertainty_qty"] = _round(level)
+    spans = ctx["spans"]
+    unstated = [e for e in (opener, members[-1] if closed and members else None) if e is not None and e.id in spans]
+    window["boundary_time_stated"] = not unstated
+    window["boundary_sources"] = sorted({getattr(e, "source", None) or "manual" for e in unstated})
     held = bool(window["held_event_ids"])
     default_reason = "held_event_excluded" if held else None
     window["reason"] = default_reason
@@ -481,6 +508,9 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
         elif window["joined_windows"] > 0:
             window["reason"] = "too_short"
         return
+    if closed and len(unstated) == 2 and _spans_overlap(spans[unstated[0].id], spans[unstated[1].id]):
+        window.update(state="not_assessable", reason="time_not_stated")
+        return
     if closed:
         first_bounds = walk.bounds(opener)
         second_bounds = walk.bounds(members[-1])
@@ -501,7 +531,7 @@ def _judge(window, opener, members, closed, walk, quantity, results, history, ct
     uncertainty = boundary + effective_resolution(
         reading_resolution(vehicle), distance, settings.resolution_cap_share
     )
-    efficiency, source = _efficiency(history, ctx["era"], settings)
+    efficiency, source = _efficiency(history, ctx["era"], settings, ctx["reference"])
     factor = 1 + settings.ev_wall_loss if window["measure_point"] in WALL_LIKE else 1
     expected = distance / efficiency * factor
     expected_uncertainty = uncertainty / efficiency * factor + loss_extra
@@ -660,6 +690,8 @@ def build_energy(
     odometer_reviews=None,
     series=None,
     full_reviews=None,
+    reference=None,
+    spans=None,
 ):
     events = list(events)
     full, assumed = effective_full(events, full_reviews)
@@ -673,6 +705,7 @@ def build_energy(
         settings,
         {r.energy_event_id: r for r in (odometer_reviews or [])},
         series,
+        spans,
     )
     hybrid = vehicle.energy_type == "hybrid"
     results = {}
@@ -734,6 +767,8 @@ def build_energy(
                 "era": era,
                 "era_ended": end is not None,
                 "full": full,
+                "reference": reference,
+                "spans": spans or {},
             }
             history = []
             previous_window = None
@@ -771,6 +806,55 @@ def build_energy(
         for key in [k for k in window if k.startswith("_")]:
             del window[key]
     return windows, [results[e.id] for e in events], notices
+
+
+def propose_reference(windows, vehicle, settings, vehicle_events=(), held_dates=()):
+    if vehicle.energy_type == "hybrid":
+        return None
+    era = build_eras(vehicle, vehicle_events)[-1]
+    model = era.baseline_efficiency
+    if not model:
+        return None
+    groups = {}
+    for window in windows:
+        if window["state"] == "pending" or window["close_day"] is None or window["closed_at"] is None:
+            continue
+        if era.start is not None and (window["opened_at"] or window["closed_at"]) < era.start:
+            continue
+        if window["state"] in ("uncertain", "not_assessable", "unverifiable") or window["held_event_ids"]:
+            continue
+        groups.setdefault((window["unit"], window["measure_point"]), []).append(window)
+    needed = int(settings.low_proposal_windows)
+    best = None
+    for (unit, point), members in groups.items():
+        members.sort(key=lambda w: (w["close_day"], w["index"]))
+        last = members[-needed:]
+        if len(last) < needed or not all(w["state"] == "low" for w in last):
+            continue
+        if best is None or last[-1]["close_day"] > best[2][-1]["close_day"]:
+            best = (unit, point, last)
+    if best is None:
+        return None
+    unit, point, last = best
+    factor = 1 + settings.ev_wall_loss if point in WALL_LIKE else 1
+    values = [w["distance_km"] * factor / w["used_qty"] for w in last]
+    proposed = statistics.median(values)
+    first_day = min(w["open_day"] for w in last)
+    last_day = max(w["close_day"] for w in last)
+    withheld = any(first_day <= day <= last_day for day in held_dates)
+    return {
+        "state": "withheld" if withheld else "offered",
+        "reason": "fills_held" if withheld else None,
+        "energy_unit": unit,
+        "efficiency_unit": era.efficiency_unit,
+        "measure_point": point if era.energy_type == "ev" else None,
+        "proposed_efficiency": round(proposed, 4),
+        "model_efficiency": model,
+        "headroom_qty": round(100 / model - 100 / proposed, 4),
+        "median_gap_pct": round(statistics.median(w["gap_pct"] for w in last), 4),
+        "window_indexes": [w["index"] for w in last],
+        "windows_used": len(last),
+    }
 
 
 def apply_overlay(days, windows, settings, hybrid=False):

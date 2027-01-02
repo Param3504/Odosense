@@ -77,7 +77,7 @@ def test_bm4_add_car_respects_the_cap_then_loads_on_the_same_file_again(client, 
     post(client, auth, "energy", ENERGY + fill())
     plate_id = plates(client)[0].id
     refused = client.post(f"/unknown-plates/{plate_id}/add-car", json=CAR, headers=auth)
-    assert refused.status_code == 409 and refused.json()["detail"] == "fleet limit of 10 cars reached"
+    assert refused.status_code == 409 and refused.json()["detail"]["sentence"] == "Fleet limit of 10 cars reached. Nothing was changed."
     assert plates(client)[0].state == "open" and entries(client) == []
     other = make_owner(client, "B Cabs", "token-b")
     add_vehicles(client, other)

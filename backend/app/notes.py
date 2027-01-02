@@ -167,6 +167,27 @@ NOTE_REGISTER = (
         "action": None,
     },
     {
+        "kind": "fill_other_car",
+        "edge_case": "EC-033",
+        "checks_key": "energy_low",
+        "section": "Checks, Less energy than expected",
+        "action": None,
+    },
+    {
+        "kind": "starting_values",
+        "edge_case": "EC-120",
+        "checks_key": "starting_values",
+        "section": "Checks, Starting values in use",
+        "action": "mark as reviewed",
+    },
+    {
+        "kind": "reference_review",
+        "edge_case": "EC-117",
+        "checks_key": "own_references",
+        "section": "Checks, Own references",
+        "action": "review, remove",
+    },
+    {
         "kind": "stale_feed",
         "edge_case": "EC-049",
         "checks_key": None,

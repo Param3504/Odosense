@@ -10,8 +10,11 @@ import type {
   FlagRow,
   FullAssumedCar,
   ImplausibleTrip,
+  EnergyLow,
   OdometerStep,
+  OwnReferenceItem,
   RegistrationMatchHeld,
+  StartingValuesBlock,
   ReportedCancelled,
   RowConflictGroup,
   RowConflictItem,
@@ -915,33 +918,204 @@ export function ConflictBatchRow({ batchId, count, token, reload }: { batchId: n
   );
 }
 
-export function TimeMeaningRow({ item, token, reload }: { item: TimeMeaningItem; token: string; reload: () => void }) {
+const MEANING_OPTIONS = [
+  ["start", "start of the charge"],
+  ["end", "end of the charge"],
+  ["not_stated", "not stated"],
+  ["date_only", "date only"],
+  ["posted_date", "posted date"],
+] as const;
+
+function MeaningControl({
+  source,
+  current,
+  currentLag,
+  token,
+  reload,
+}: {
+  source: string;
+  current: TimeMeaningItem["meaning"];
+  currentLag: number | null;
+  token: string;
+  reload: () => void;
+}) {
   const { busy, problem, run } = useAction(token, reload);
   const [note, setNote] = useState("");
-  const [meaning, setMeaning] = useState(item.meaning);
+  const [meaning, setMeaning] = useState(current);
+  const [lag, setLag] = useState(currentLag === null ? "" : String(currentLag));
+  const unchanged = meaning === current && (meaning !== "posted_date" || lag === (currentLag === null ? "" : String(currentLag)));
+  return (
+    <div>
+      <label>
+        Time in the file{" "}
+        <select value={meaning} onChange={(e) => setMeaning(e.target.value as TimeMeaningItem["meaning"])}>
+          {MEANING_OPTIONS.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {meaning === "posted_date" && (
+        <label>
+          Days between the fill and the posting (optional){" "}
+          <input type="number" min={0} max={14} value={lag} onChange={(e) => setLag(e.target.value)} />
+        </label>
+      )}
+      <NoteField note={note} setNote={setNote} label={`Note (needed to set the time meaning of ${source})`} />
+      <div className="actions">
+        <button
+          type="button"
+          disabled={busy || note.trim() === "" || unchanged}
+          onClick={() =>
+            run(`/energy-sources/${encodeURIComponent(source)}/time-meaning`, {
+              meaning,
+              note: note.trim(),
+              ...(meaning === "posted_date" && lag !== "" ? { lag_days: Number(lag) } : {}),
+            })
+          }
+        >
+          Set the time meaning
+        </button>
+      </div>
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+export function TimeMeaningRow({ item, token, reload }: { item: TimeMeaningItem; token: string; reload: () => void }) {
   return (
     <div>
       <p>
         {item.source}: {item.meaning.replace("_", " ")}
+        {item.lag_days !== null ? `, ${item.lag_days} days` : ""}
         {item.set_on ? `, set on ${item.set_on}` : ""}
         {item.note ? `: ${item.note}` : ""}
       </p>
+      {item.check_text && (
+        <p className="note">
+          {item.check_text} ({item.fills_not_checked} fills)
+        </p>
+      )}
+      <MeaningControl source={item.source} current={item.meaning} currentLag={item.lag_days} token={token} reload={reload} />
+    </div>
+  );
+}
+
+export function NewTimeMeaning({ token, reload }: { token: string; reload: () => void }) {
+  const [source, setSource] = useState("");
+  return (
+    <div>
       <label>
-        Time in the file{" "}
-        <select value={meaning} onChange={(e) => setMeaning(e.target.value as TimeMeaningItem["meaning"])}>
-          <option value="start">start of the charge</option>
-          <option value="end">end of the charge</option>
-          <option value="not_stated">not stated</option>
-        </select>
+        A source that states only dates (its name, as in the source column of the file){" "}
+        <input type="text" maxLength={16} value={source} onChange={(e) => setSource(e.target.value)} />
       </label>
-      <NoteField note={note} setNote={setNote} label={`Note (needed to set the time meaning of ${item.source})`} />
+      {source.trim() !== "" && (
+        <MeaningControl source={source.trim()} current="not_stated" currentLag={null} token={token} reload={reload} />
+      )}
+    </div>
+  );
+}
+
+export function ReferenceOfferControl({ row, token, reload }: { row: EnergyLow; token: string; reload: () => void }) {
+  const { busy, problem, run } = useAction(token, reload);
+  const [note, setNote] = useState("");
+  const offer = row.proposal ?? null;
+  if (offer === null) {
+    return null;
+  }
+  return (
+    <div>
+      <p>{offer.text}</p>
+      {offer.state === "offered" && (
+        <>
+          <NoteField note={note} setNote={setNote} label="Note (required)" />
+          <div className="actions">
+            <button
+              type="button"
+              disabled={busy || note.trim() === ""}
+              onClick={() =>
+                run(`/vehicles/${row.vehicle_id}/reference/confirm`, { efficiency: offer.efficiency, note: note.trim() })
+              }
+            >
+              Use this figure as the car's own reference
+            </button>
+          </div>
+        </>
+      )}
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+export function OwnReferenceRow({ row, token, reload }: { row: OwnReferenceItem; token: string; reload: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  async function send(path: string, method: "POST" | "DELETE") {
+    setBusy(true);
+    setProblem(null);
+    const outcome = await postAction(token, path, { note: note.trim() }, method);
+    setBusy(false);
+    if (outcome.ok) {
+      reload();
+    } else {
+      setProblem(outcome.message);
+    }
+  }
+  const path = `/vehicles/${row.vehicle_id}/reference`;
+  return (
+    <div>
+      <p>{row.text}</p>
+      {row.state === "due" && <p className="note">Review due since {row.review_due_on}.</p>}
+      {row.state === "lapsed" && <p className="note">Lapsed: the model figure applies again.</p>}
+      <NoteField note={note} setNote={setNote} label="Note (required)" />
       <div className="actions">
-        <button
-          type="button"
-          disabled={busy || note.trim() === "" || meaning === item.meaning}
-          onClick={() => run(`/energy-sources/${encodeURIComponent(item.source)}/time-meaning`, { meaning, note: note.trim() })}
-        >
-          Set the time meaning
+        {row.state === "due" && (
+          <button type="button" disabled={busy || note.trim() === ""} onClick={() => send(`${path}/review`, "POST")}>
+            Review and keep
+          </button>
+        )}
+        <button type="button" disabled={busy || note.trim() === ""} onClick={() => send(path, "DELETE")}>
+          Remove the reference
+        </button>
+      </div>
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+export function StartingValuesSection({ block, token, reload }: { block: StartingValuesBlock; token: string; reload: () => void }) {
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  async function send() {
+    setBusy(true);
+    setProblem(null);
+    const outcome = await postAction(token, "/settings/starting-values/reviewed", { note: note.trim() });
+    setBusy(false);
+    if (outcome.ok) {
+      setNote("");
+      reload();
+    } else {
+      setProblem(outcome.message);
+    }
+  }
+  return (
+    <div>
+      <p className="note">Data so far: {block.weeks_of_data} weeks. Last reviewed: {block.last_reviewed_on ?? "never"}.</p>
+      {block.text && <p className="note">{block.text}</p>}
+      {block.items.length === 0 && <p className="note">Nothing this week rests on a starting value.</p>}
+      {block.items.map((i) => (
+        <p key={i.key}>{i.text}</p>
+      ))}
+      <p>
+        <a href={block.link}>See what a different value would change</a>
+      </p>
+      <NoteField note={note} setNote={setNote} label="Note (required)" />
+      <div className="actions">
+        <button type="button" disabled={busy || note.trim() === ""} onClick={send}>
+          I looked at the starting values and kept them
         </button>
       </div>
       {problem && <p className="error">{problem}</p>}

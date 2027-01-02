@@ -84,7 +84,7 @@ def test_p4_unretiring_at_the_cap_is_refused(client, auth):
     retire(client, auth, first, "2026-11-01")
     post(client, auth, "vehicles", VEHICLE_HEADER + "KA99XX9999,Dzire,petrol,18,km/l\n")
     response = client.delete(f"/vehicles/{first}/retire", headers=auth)
-    assert response.status_code == 409 and response.json()["detail"] == "fleet limit of 10 cars reached"
+    assert response.status_code == 409 and response.json()["detail"]["sentence"] == "Fleet limit of 10 cars reached. Nothing was changed."
     last = [v for v in client.get("/vehicles", headers=auth).json() if v["registration"] == "KA99XX9999"][0]
     retire(client, auth, last["id"], "2026-11-02")
     freed = client.delete(f"/vehicles/{first}/retire", headers=auth)

@@ -92,6 +92,7 @@ class ParseContext:
     vehicles: dict = field(default_factory=dict)
     sources: set = field(default_factory=set)
     type_changes: dict = field(default_factory=dict)
+    date_sources: set = field(default_factory=set)
 
 
 def _text(row, key):
@@ -125,6 +126,20 @@ def _time(row, key):
         return to_ist(datetime.fromisoformat(raw)), None
     except ValueError:
         return None, f"{key} is not an ISO 8601 time"
+
+
+def _day_start(row, key):
+    raw = _text(row, key)
+    if raw is None:
+        return None, f"{key} is missing"
+    if TIME_SHAPE.fullmatch(raw):
+        return None, "this source is recorded as date only; the row has a time"
+    if not DATE_SHAPE.fullmatch(raw):
+        return None, f"{key} is not in the accepted format"
+    try:
+        return datetime.combine(date.fromisoformat(raw), datetime.min.time()), None
+    except ValueError:
+        return None, f"{key} is not an ISO 8601 date"
 
 
 def _flag(raw):
@@ -279,7 +294,14 @@ def _energy_row(row, context):
     vehicle, error = _vehicle_for(row, context)
     if error:
         return _vehicle_rejection(error)
-    occurred_at, error = _time(row, "occurred_at")
+    source = _text(row, "source") or "manual"
+    time_stated = source not in context.date_sources
+    if time_stated:
+        occurred_at, error = _time(row, "occurred_at")
+    else:
+        occurred_at, error = _day_start(row, "occurred_at")
+        if error is None and _text(row, "started_at") is not None:
+            error = "started_at is not accepted for a source recorded as date only"
     if error:
         return Rejection(error, reason_code="bad_value")
     event_type = (_text(row, "event_type") or "").lower()
@@ -393,7 +415,8 @@ def _energy_row(row, context):
         "charge_level_pct": charge_level_pct,
         "session_started_at": session_started_at,
         "status": status,
-        "source": _text(row, "source") or "manual",
+        "source": source,
+        "time_stated": time_stated,
         "device_serial": _text(row, "device_serial"),
     }
 

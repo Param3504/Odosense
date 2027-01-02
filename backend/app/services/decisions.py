@@ -15,16 +15,19 @@ FAMILY = {
     "baseline_removed": "baseline_confirmed",
     "odometer_reset_removed": "odometer_reset_recorded",
     "registration_removed": "registration_recorded",
+    "reference_removed": "reference_confirmed",
 }
-ALSO_REVERSED = {"ratio_removed": ("ratio_reviewed",)}
+ALSO_REVERSED = {"ratio_removed": ("ratio_reviewed",), "reference_removed": ("reference_reviewed",)}
 NEVER_REVERSES = (
     "ratio_reviewed",
+    "reference_reviewed",
     "car_fact_changed",
     "source_recorded",
     "setting_changed",
     "car_type_corrected",
     "primary_device",
     "energy_time_meaning",
+    "starting_values_reviewed",
 )
 
 CORRECTION_KINDS = ("fill_review", "fill_odometer_review", "fill_time_review", "reading_review", "fill_full_review")
@@ -42,12 +45,16 @@ DECISION_ENDPOINTS = {
     ("POST", "/vehicles/{vehicle_id}/steady-ratio"): ("ratio_confirmed",),
     ("POST", "/vehicles/{vehicle_id}/steady-ratio/review"): ("ratio_reviewed",),
     ("DELETE", "/vehicles/{vehicle_id}/steady-ratio"): ("ratio_removed",),
+    ("POST", "/vehicles/{vehicle_id}/reference/confirm"): ("reference_confirmed",),
+    ("POST", "/vehicles/{vehicle_id}/reference/review"): ("reference_reviewed",),
+    ("DELETE", "/vehicles/{vehicle_id}/reference"): ("reference_removed",),
     ("POST", "/vehicles/{vehicle_id}/baseline/confirm"): ("baseline_confirmed",),
     ("DELETE", "/vehicles/{vehicle_id}/baseline"): ("baseline_removed",),
     ("PATCH", "/vehicles/{vehicle_id}"): ("resolution_recorded", "car_fact_changed"),
     ("POST", "/sources"): ("source_recorded",),
     ("POST", "/energy-sources/{source}/time-meaning"): ("energy_time_meaning",),
     ("PUT", "/settings"): ("setting_changed",),
+    ("POST", "/settings/starting-values/reviewed"): ("starting_values_reviewed",),
     ("POST", "/vehicles/{vehicle_id}/registration"): ("registration_recorded",),
     ("POST", "/vehicles/{vehicle_id}/type-correction"): ("car_type_corrected",),
     ("POST", "/vehicles/{vehicle_id}/primary-device"): ("primary_device",),
@@ -141,6 +148,12 @@ def _times(effect):
     return f"trip {first} to {last}{held}"
 
 
+def _states(counts):
+    if not counts:
+        return "none"
+    return ", ".join(f"{state} {count}" for state, count in sorted(counts.items()))
+
+
 def _energy(effect):
     if effect.get("unexplained_energy") is not None:
         return f"{figure(effect, 'unexplained_energy', effect['energy_unit'])} {effect['energy_unit']}"
@@ -227,6 +240,21 @@ def decision_text(entry) -> str:
         body = f"Confirmed the car's own efficiency of {figure(e, 'own_efficiency', 'multiple')} {e['efficiency_unit']}."
     elif kind == "baseline_removed":
         body = f"Removed the confirmed own efficiency of {figure(e, 'own_efficiency', 'multiple')} {e['efficiency_unit']}."
+    elif kind == "reference_confirmed":
+        body = (
+            f"Confirmed {figure(e, 'efficiency', 'multiple')} km per {e['energy_unit']} as the car's own reference "
+            f"instead of the {e['before_source']} of {figure(e, 'before_efficiency', 'multiple')} km per {e['energy_unit']}; "
+            f"closed windows by state before {_states(e['windows_before'])}, after {_states(e['windows_after'])}."
+        )
+    elif kind == "reference_reviewed":
+        body = (
+            f"Reviewed the car's own reference of {figure(e, 'efficiency', 'multiple')} km per {e['energy_unit']} and kept it."
+        )
+    elif kind == "reference_removed":
+        body = (
+            f"Removed the car's own reference of {figure(e, 'efficiency', 'multiple')} km per {e['energy_unit']}; "
+            "the model figure applies again."
+        )
     elif kind == "resolution_recorded":
         if choice == "recorded":
             body = f"Recorded an odometer step of {figure(e, 'step_km', 'km')} km. {e['text']}"
@@ -236,6 +264,7 @@ def decision_text(entry) -> str:
         "car_fact_changed",
         "source_recorded",
         "energy_time_meaning",
+        "starting_values_reviewed",
         "setting_changed",
         "registration_recorded",
         "registration_removed",

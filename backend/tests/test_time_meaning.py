@@ -98,7 +98,15 @@ def test_by4_without_a_meaning_the_note_says_the_meaning_is_not_stated(client, a
     found = notes(client, auth)
     assert len(found) == 1 and "charge time meaning not stated" in found[0]["text"] and found[0]["time_meaning"] is None
     assert report(client, auth, end="2026-11-10")["checks"]["energy_time_meanings"]["items"] == [
-        {"source": "charger", "meaning": "not_stated", "set_on": None, "note": None}
+        {
+            "source": "charger",
+            "meaning": "not_stated",
+            "lag_days": None,
+            "set_on": None,
+            "note": None,
+            "fills_not_checked": 0,
+            "check_text": None,
+        }
     ]
 
 

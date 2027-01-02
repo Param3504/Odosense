@@ -111,7 +111,7 @@ def test_k2_review_of_an_outside_band_ratio_is_refused(client, auth):
     client.post("/rebuild", headers=auth)
     refused = client.post(f"/vehicles/{car_id}/steady-ratio/review", json={"note": "checked"}, headers=auth)
     assert refused.status_code == 409
-    assert refused.json()["detail"] == "the ratio moved: confirm the new figure or remove the old one"
+    assert refused.json()["detail"]["sentence"].endswith("moved: confirm the new figure or remove the old one. Nothing was changed.")
 
 
 def test_k2_outside_band_is_immediate_and_sticky_until_the_owner_confirms(client, auth):
@@ -129,7 +129,7 @@ def test_k2_outside_band_is_immediate_and_sticky_until_the_owner_confirms(client
     assert body["status"] == "changed" and body["proposed_ratio"] is None
     refused = client.post(f"/vehicles/{car_id}/steady-ratio", json={"note": "checked"}, headers=auth)
     assert refused.status_code == 409
-    assert refused.json()["detail"] == "no proposal to confirm: remove the old figure"
+    assert refused.json()["detail"]["sentence"] == "No proposal to confirm: remove the old figure. Nothing was changed."
     with client.session_factory() as s:
         owner = s.scalars(select(Owner)).one()
         car = s.get(Vehicle, car_id)

@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.config import load_settings
 from app.engine.distance import build_days, choose_series, reset_times, set_apart_km
-from app.engine.energy import apply_overlay, baseline_check, build_energy, with_field_reviews
+from app.engine.cross_car import pair_windows
+from app.engine.energy import apply_overlay, baseline_check, build_energy, propose_reference, with_field_reviews
 from app.engine.eras import build_eras, mark_baseline_changed
 from app.engine.filltime import check_fill_times
 from app.engine.trips import (
@@ -22,6 +23,7 @@ from app.engine.readings import check_readings, mark_joined_days
 from app.engine.steps import StepPoint, find_steps
 from app.engine.ratio import ignored_km_week, lapse_reason_for, propose_ratio, review_state
 from app.freshness import counted, latest_counted
+from app.services import references, time_meaning
 from app.services.flags import run_flag_pass, run_fleet_pass, run_peer_pass
 from app.services.holds import sync_hold_marks
 from app.models import (
@@ -206,6 +208,46 @@ def _store_energy(session, vehicle, windows, results, notices, old_windows, now)
             )
         )
     return ids
+
+
+def store_cross_car_notices(session, owner_id):
+    session.execute(
+        delete(EnergyNotice).where(EnergyNotice.owner_id == owner_id, EnergyNotice.kind == "fill_other_car")
+    )
+    rows = list(
+        session.scalars(
+            select(EnergyWindow).where(
+                EnergyWindow.owner_id == owner_id, EnergyWindow.state.in_(("low", "gap"))
+            )
+        )
+    )
+    windows = [
+        {
+            "id": r.id,
+            "vehicle_id": r.vehicle_id,
+            "unit": r.unit,
+            "state": r.state,
+            "open_day": r.open_day,
+            "close_day": r.close_day,
+            "gap_qty": r.gap_qty,
+            "expected_uncertainty_qty": r.expected_uncertainty_qty,
+        }
+        for r in rows
+    ]
+    for pair in pair_windows(windows):
+        low = pair["low"]
+        session.add(
+            EnergyNotice(
+                owner_id=owner_id,
+                vehicle_id=low["vehicle_id"],
+                kind="fill_other_car",
+                window_ids=[low["id"]] + [g["id"] for g in pair["partners"]],
+                as_of_day=low["close_day"],
+                unit=low["unit"],
+                net_gap_qty=low["gap_qty"],
+                code="maybe_other_car",
+            )
+        )
 
 
 def _mark_settling(days, intervals, settings, now):
@@ -464,6 +506,8 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
         )
     )
     energy_events, time_fields = check_fill_times(energy_events, trips, time_reviews, settings)
+    reference = references.current(session, vehicle.id)
+    references.lapse_overdue(session, vehicle, reference, events, settings, now)
     windows, results, notices = build_energy(
         energy_events,
         reviews,
@@ -475,6 +519,11 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
         odometer_reviews,
         series,
         full_reviews,
+        reference,
+        time_meaning.spans_for(session, owner_id, energy_events),
+    )
+    reference_offer = propose_reference(
+        windows, vehicle, settings, events, references.held_dates(session, vehicle, results, energy_events)
     )
     baseline_confirmation = session.scalars(
         select(BaselineConfirmation).where(BaselineConfirmation.vehicle_id == vehicle.id)
@@ -530,6 +579,7 @@ def _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason):
     session.execute(delete(EnergyNotice).where(EnergyNotice.vehicle_id == vehicle.id))
     session.execute(delete(EnergyWindow).where(EnergyWindow.vehicle_id == vehicle.id))
     window_ids = _store_energy(session, vehicle, windows, results, notices, old_windows, now)
+    references.store_proposal(session, vehicle, reference_offer, window_ids, latest)
     interval_ids = []
     for interval in intervals:
         record = ReconciliationInterval(owner_id=owner_id, vehicle_id=vehicle.id, **interval)
@@ -704,6 +754,7 @@ def rebuild_with_summary(
     for vehicle in vehicles:
         total += _rebuild_vehicle(session, vehicle, sources, settings, latest, now, reason)
     session.flush()
+    store_cross_car_notices(session, owner_id)
     fleet = run_fleet_pass(session, owner_id, settings, latest)
     run_peer_pass(session, owner_id, settings, latest, now)
     notice_open = any(
